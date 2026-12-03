@@ -93,6 +93,9 @@ fn main() {
     let target: f64 = num(&args, "--target", 0.0);
     let threads: usize = num(&args, "--threads", 1usize).max(1);
     let out = arg(&args, "--out").unwrap_or_else(|| "out/size-ev.jsonl".into());
+    // REFACTOR_PLAN 4-4 (experiment): round the regrets and strategy sums to binary16 after every update
+    let half = args.iter().any(|a| a == "--half");
+    tessera_solver::half::SIMULATE.store(half, std::sync::atomic::Ordering::Relaxed);
     // the scenarios of gen_postflop (SCENARIOS): the preflop paths of the two players and the pot and stack at the flop
     let (oop, ip, pot, stack): (Line, Line, f32, f32) = match scenario.as_str() {
         "srp-btn-bb" => (("FFFRF", &[1]), ("FFF", &[2, 3]), 5.5, 97.5),
@@ -116,7 +119,8 @@ fn main() {
     for name in &sizes {
         let (bets, raise_sizes) = size_set(name).unwrap_or_else(|| panic!("--sizes {}: current, plan or two", name));
         let key = format!(
-            "\"mode\":\"size-ev\",\"scenario\":\"{}\",\"flop\":\"{}\",\"sizes\":\"{}\",\"turnCards\":{},\"riverCards\":{},\"flopRunouts\":{},\"seed\":{},\"update\":\"{}\",\"maxIters\":{},\"target\":{}",
+            "\"mode\":\"size-ev\",\"half\":{},\"scenario\":\"{}\",\"flop\":\"{}\",\"sizes\":\"{}\",\"turnCards\":{},\"riverCards\":{},\"flopRunouts\":{},\"seed\":{},\"update\":\"{}\",\"maxIters\":{},\"target\":{}",
+            half,
             scenario,
             flop,
             name,

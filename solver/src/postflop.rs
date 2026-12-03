@@ -1707,6 +1707,9 @@ impl<'w> Part<'w> {
                                 };
                             }
                         }
+                        if crate::half::simulate() {
+                            crate::half::round_block(regret);
+                        }
                         if has_avg {
                             let ssum = &mut self.ssum[li];
                             for a in 0..na {
@@ -1717,6 +1720,9 @@ impl<'w> Part<'w> {
                                         Some((_, _, keep)) => ssum[a * k + j] * keep + rp[h] * sigma[a * NC + h],
                                     };
                                 }
+                            }
+                            if crate::half::simulate() {
+                                crate::half::round_block(ssum);
                             }
                         }
                     }
