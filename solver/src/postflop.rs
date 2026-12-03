@@ -245,6 +245,19 @@ impl Default for Config {
     }
 }
 
+/// Named sets of bet sizes (`Config::bets`, `Config::raise_sizes`), REFACTOR_PLAN 3-4: `current` (= `Config::default()`,
+/// what the shipped data is solved with), `plan` (flop 33/75/125%, turn 50/100/150%, river 33/75/150%) and `two` (flop
+/// 33/75%, turn and river 50/100%).  The all-in and the raise rules are those of `Config::default()` in all of them.
+pub fn size_set(name: &str) -> Option<([Vec<f32>; 3], [bool; 3])> {
+    let raises = [true, false, false];
+    match name {
+        "current" => Some(([vec![0.33, 0.75], vec![0.66], vec![0.5, 1.0]], raises)),
+        "plan" => Some(([vec![0.33, 0.75, 1.25], vec![0.5, 1.0, 1.5], vec![0.33, 0.75, 1.5]], raises)),
+        "two" => Some(([vec![0.33, 0.75], vec![0.5, 1.0], vec![0.5, 1.0]], raises)),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ActInfo {
     /// 0 fold, 1 check / call, 2 bet / raise, 3 all-in
@@ -1694,6 +1707,9 @@ impl<'w> Part<'w> {
                                 };
                             }
                         }
+                        if crate::half::simulate() {
+                            crate::half::round_block(regret);
+                        }
                         if has_avg {
                             let ssum = &mut self.ssum[li];
                             for a in 0..na {
@@ -1704,6 +1720,9 @@ impl<'w> Part<'w> {
                                         Some((_, _, keep)) => ssum[a * k + j] * keep + rp[h] * sigma[a * NC + h],
                                     };
                                 }
+                            }
+                            if crate::half::simulate() {
+                                crate::half::round_block(ssum);
                             }
                         }
                     }
@@ -2158,6 +2177,16 @@ mod tests {
     fn board(s: &str) -> Vec<u8> {
         s.split_whitespace().map(card).collect()
     }
+    #[test]
+    fn the_current_size_set_is_the_default_config() {
+        let d = Config::default();
+        assert_eq!(size_set("current"), Some((d.bets.clone(), d.raise_sizes)));
+        let (plan, raises) = size_set("plan").unwrap();
+        assert_eq!(plan, [vec![0.33, 0.75, 1.25], vec![0.5, 1.0, 1.5], vec![0.33, 0.75, 1.5]]);
+        assert_eq!(raises, d.raise_sizes);
+        assert!(size_set("two").is_some() && size_set("none").is_none());
+    }
+
     fn combo(a: &str, b: &str) -> usize {
         ct().index(card(a), card(b))
     }

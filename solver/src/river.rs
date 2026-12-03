@@ -245,6 +245,9 @@ impl RiverWalk {
                                 };
                             }
                         }
+                        if crate::half::simulate() {
+                            crate::half::round_block(reg);
+                        }
                         if has_avg[i] {
                             let rp = &self.reach[self.reach_of[i][p] as usize][..k];
                             let ss = &mut ssum[i];
@@ -255,6 +258,9 @@ impl RiverWalk {
                                         Some((_, _, keep)) => *s = *s * keep + r * x,
                                     }
                                 }
+                            }
+                            if crate::half::simulate() {
+                                crate::half::round_block(ss);
                             }
                         }
                     }
@@ -608,6 +614,9 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                             };
                         }
                     }
+                    if crate::half::simulate() {
+                        crate::half::round_block(reg);
+                    }
                     if ctx.has_avg[i] {
                         let rp = &sc.reach[sc.reach_of[li][p] as usize][..kp];
                         let ss = &mut ssum[i - base];
@@ -618,6 +627,9 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                                     Some((_, _, keep)) => *s * keep + rr * x,
                                 };
                             }
+                        }
+                        if crate::half::simulate() {
+                            crate::half::round_block(ss);
                         }
                     }
                 }
