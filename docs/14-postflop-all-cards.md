@@ -857,3 +857,17 @@ G2' の和（配るラインの中、ポット比 %）。括弧の中はリバ�
   - `regen-g2`: 作り直したデータの G2'。`srp-btn-bb` の 3 フロップを、量産と同じ反復数で作り直し、`alt-dcfr`・N = 1,000 で解き直して測る。
   - `regen-publish`: `pc-publish.sh` で Release に上げる。
 - その後はクラウドの Claude が、`data-pack` ワークフローで梱包し、`web/data.lock.json` と `index.json` を差し替える PR を作る。あわせて `docs/QUALITY.md` §8 の G1・G2' の表を作り直す。
+
+### 18-5. 作り直しの結果と差し替え（2026-12-03）
+
+- PC で `regen-dcfr`・`regen-g2`・`regen-publish` が済んだ（2026-12-02 0:39〜12-03 4:39、WSL2 のメモリ 20 GB）。結果は `solver/exp-results/pc-2026-12-03/`。
+- **63 / 63 フロップが G1 ≤ 0.3%**（最大 0.2987%）。反復数は SRP 375〜750、3 ベットポット 250〜500、合計 27,500 反復（3-3-7 の最初のデータは 121,000）。解く時間は合計約 5.1 時間。表は `docs/QUALITY.md` §8。
+- **G2'**（端末と同じ `alt-dcfr`・N = 1,000 の解き直し）: #0 0.171%、#8 0.260%、#12 0.220%。
+- 差し替え: Actions「Data pack」で Release `data-postflop-v3-20261203` を作り、`web/data.lock.json` を向けた。
+- **見つかった問題**: `pc-run.sh` はシナリオごとに `gen_postflop` を流すので、生の `index.json` が最後のシナリオ（`3bp-btn-bb`）の分だけだった。そのため Release の `index.json`（梱包の副産物）も 21 フロップ分しかない。`postflop.tar` は 63 ファイルそろっていた。
+  - 直し方: 生の結果をクラウドで展開し、`gen_postflop --all-cards --g1-target 0.3`（シナリオを指定しない）で 3 シナリオ分の `index.json` を作り直した。全フロップが書いてあるので、解かずに `index.json` だけを書く。
+  - 確かめたこと: それを `pack-postflop.mjs` で梱包すると、`postflop.tar` の SHA-256 が Release と同じ（`998502ad…`）になった。作り直した `index.json` を `web/public/postflop/index.json` に置いた。シナリオの項目（`pre` など）は前のものと同じ。
+- 再発の防止:
+  - `pc-run.sh all` の最後に、シナリオを指定しない `gen_postflop` を 1 回流して、`index.json` を 3 シナリオ分にする。
+  - `pc-publish.sh` は、`index.json` に載っているフロップの数が `.bin` の数と違えば止まる。
+  - `regen-g2` は、`regen-dcfr` の `.g1.json` が無ければ止まる。7 つ同時に流れたときに、`.g1.json` の無いまま 8 反復で測った行が `g2.jsonl` に残ったため。反復数が違うので、結果の読み違いは無い。
