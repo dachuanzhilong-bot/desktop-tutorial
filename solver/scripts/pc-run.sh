@@ -86,4 +86,9 @@ for sc in srp-btn-bb srp-co-bb 3bp-btn-bb; do
     exit "$rc"
   fi
 done
+# 1 つのシナリオを解く gen_postflop は、index.json をそのシナリオの分だけで書き直す。最後に、シナリオを指定せずに 1 回
+# 流して、3 シナリオ分の index.json にする（全フロップが書いてあるので、解かずに飛ばして index.json だけを書く）。
+# 2026-12-03 の作り直しでは、これが無くて 3bp-btn-bb の分だけになった（docs/14 §18-5）。
+# shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
+./target/release/gen_postflop --all-cards --g1-target "$g1_target" --pre "$pre" --out "$out" $extra 2>&1 | tail -n 3 | tee -a "$out_dir/gen-index.log"
 echo "全シナリオが済みました。"

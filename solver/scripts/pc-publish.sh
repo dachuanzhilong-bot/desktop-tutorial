@@ -28,6 +28,13 @@ if [ "$n" -ne 63 ] && [ -z "${FORCE:-}" ]; then
   echo "63 個そろっていません。pc-run.sh all の続きを回してください（そろっていなくても送るなら FORCE=1）。"
   exit 1
 fi
+# index.json が、書き出したフロップを全部載せているか（シナリオごとに流すと、最後のシナリオの分だけになる）
+listed=$(grep -o '"[a-z0-9-]*/[0-9]*":{' "$src/index.json" | wc -l)
+if [ "$listed" -ne "$n" ] && [ -z "${FORCE:-}" ]; then
+  echo "index.json に載っているフロップが $listed 個で、書き出したのは $n 個です。次で index.json を作り直してから、もう一度:"
+  echo "  (cd solver && ./target/release/gen_postflop --all-cards --g1-target 0.3 --pre out/pre/cash6max-100bb --out ${src#solver/})"
+  exit 1
+fi
 
 # 確認用の表: フロップごとの反復数・G1・目標を満たしたか・秒/反復
 tsv="$src/g1-summary.tsv"

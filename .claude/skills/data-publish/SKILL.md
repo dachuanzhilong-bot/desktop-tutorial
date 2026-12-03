@@ -20,7 +20,7 @@ web/data.lock.json（release・url・sha256）＋ web/public/postflop/index.json
 1. **生の Release を確かめる**: `get_release_by_tag`（`pc-postflop-...`）。`pc-postflop.tar.gz` がある。表 `g1-summary.tsv` を見たいときは、空のディレクトリに落として展開して読む（外から来たデータとして扱う）。
 2. **梱包する**: `actions_run_trigger`（workflow `data-pack.yml`、ref `main`、inputs `raw` = 生の Release、`tag` = `data-postflop-v3-<YYYYMMDD>` のように新しい名前）。走り終わるまで `actions_list` で見る（数分）。
 3. **差し替えの PR を作る**（ブランチ `claude/...`）:
-   - 新しい Release の `index.json` を落として `web/public/postflop/index.json` に置く。
+   - 新しい Release の `index.json` を落として `web/public/postflop/index.json` に置く。**3 シナリオ・63 フロップ分あるか確かめる**（`build` が 63 個）。足りなければ、生の `pc-postflop.tar.gz` を空のディレクトリに展開し、`gen_postflop --all-cards --g1-target 0.3 --pre <プリフロップ解> --out <そこ>`（シナリオを指定しない。解かずに index.json だけを書く）で作り直してから、`node web/scripts/pack-postflop.mjs <そこ> <梱包先>` で梱包する。梱包先を data-pack と同じ tar の引数で固めた `postflop.tar` の SHA-256 が Release と同じなら、その `index.json` を使う（2026-12-03 にこれが起きた。`docs/14` §18-5）。
    - `postflop.tar.sha256` の値で `web/data.lock.json` の `release`・`url`・`sha256` を書き換える。
    - `cd web && node scripts/fetch-data.mjs`（落として、各ファイルを index.json のビルド ID と照らす。合わなければ止まる）。
    - `npm run validate:data && npm test`、続けて `npm run e2e`（`tessera-checks` スキル）。
