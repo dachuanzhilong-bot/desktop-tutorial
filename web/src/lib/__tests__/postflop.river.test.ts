@@ -8,7 +8,7 @@ import { boardAt, decodeFlop, denseRange } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { postflopKey, resolvePostflopKey } from "../postflop/positionKey";
 import { contextAt, labelEdge } from "../postflop/replay";
-import { graftRiver, openLine, RIVER_INPUT_VERSION, RIVER_ITERATIONS, RIVER_UPDATE, riverCacheKey, riverCards, riverJob, RiverLayer, riverOf, riverPos, riverRestartAt, riverSolveInput } from "../postflop/river";
+import { graftRiver, openLine, RIVER_INPUT_VERSION, RIVER_ITERATIONS, RIVER_SETTINGS, RIVER_UPDATE, riverBets, riverCacheKey, riverCards, riverJob, RiverLayer, riverOf, riverPos, riverRestartAt, riverSolveInput } from "../postflop/river";
 import type { RiverBackend, RiverJob, RiverStore } from "../postflop/river";
 import { rpcRiverBackend } from "../postflop/riverSolver";
 import { keysToEvict, readRiverRecord, RIVER_RECORD_VERSION } from "../postflop/riverStore";
@@ -86,6 +86,25 @@ describe("river solved on the device (3-3-6)", () => {
     expect(riverSolveInput(f, want.riverStart, want.card)![0]).toEqual(job.r0);
     expect(riverJob(f, want.riverStart, boardAt(f, want.riverStart)[3])).toBeNull(); // the turn card
     expect(riverJob(f, 0, want.card)).toBeNull(); // not a river start
+  });
+
+  it("solves the river with the bet sizes the data was solved with (index.json `bets`, REFACTOR_PLAN 3-4)", () => {
+    // buildConfig puts the bets last: per street its count, then the sizes
+    const betsOf = (cfg: number[]) => cfg.slice(12);
+    const before = v3(); // data without `bets` in its index: the sizes of RIVER_SETTINGS
+    expect(before.bets).toBeUndefined();
+    expect(riverBets(before)).toEqual([0.5, 1]);
+    expect(betsOf(riverJob(before, want.riverStart, want.card)!.cfg)).toEqual([2, 0.33, 0.75, 1, 0.66, 2, 0.5, 1]);
+    const plan: [number[], number[], number[]] = [[0.33, 0.75, 1.25], [0.5, 1, 1.5], [0.33, 0.75, 1.5]];
+    const f = { ...v3(), bets: plan };
+    expect(riverBets(f)).toEqual([0.33, 0.75, 1.5]);
+    expect(betsOf(riverJob(f, want.riverStart, want.card)!.cfg)).toEqual([3, 0.33, 0.75, 1.25, 3, 0.5, 1, 1.5, 3, 0.33, 0.75, 1.5]);
+    // the cache key: unchanged for the sizes of RIVER_SETTINGS, the river's sizes otherwise
+    expect(riverCacheKey("b", "p")).toBe("river|b|p|n1000|in1|alt-dcfr");
+    expect(riverCacheKey("b", "p", RIVER_ITERATIONS, RIVER_INPUT_VERSION, RIVER_UPDATE, RIVER_SETTINGS.bets[2])).toBe("river|b|p|n1000|in1|alt-dcfr");
+    expect(riverCacheKey("b", "p", RIVER_ITERATIONS, RIVER_INPUT_VERSION, RIVER_UPDATE, riverBets(f))).toBe("river|b|p|n1000|in1|alt-dcfr|b0.33,0.75,1.5");
+    // the shipped index: a scenario's `bets`, when there, has a size list per street
+    for (const sc of PF_INDEX.scenarios) if (sc.bets) expect(sc.bets.length).toBe(3);
   });
 
   it("after bets on the flop or turn: the river's pot, stack, investments and EV count the chips put in before", () => {

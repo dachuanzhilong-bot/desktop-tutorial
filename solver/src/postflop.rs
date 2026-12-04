@@ -259,6 +259,23 @@ pub fn size_set(name: &str) -> Option<([Vec<f32>; 3], [bool; 3])> {
     }
 }
 
+/// `--sizes <name>` of the command-line tools that build a scenario's tree (`gen_postflop`, `measure_exploit`): the name
+/// and the bets and raise rules of `size_set(name)`; `current` (= `Config::default()`, what the shipped data is solved
+/// with) when not given.  Panics on a name `size_set` does not know.
+pub fn sizes_from_args(args: &[String]) -> (String, [Vec<f32>; 3], [bool; 3]) {
+    let name = args.iter().position(|a| a == "--sizes").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "current".to_string());
+    let (bets, raises) = size_set(&name).unwrap_or_else(|| panic!("--sizes {}: current, plan or two", name));
+    (name, bets, raises)
+}
+
+/// The bets of a configuration as JSON (`[[0.33,0.75],[0.66],[0.5,1]]`): what `gen_postflop` writes as a scenario's
+/// `"bets"` in `index.json`, so the app's river solve (web/src/lib/postflop/river.ts) uses the sizes the data was
+/// solved with.
+pub fn bets_json(bets: &[Vec<f32>; 3]) -> String {
+    let street = |b: &Vec<f32>| format!("[{}]", b.iter().map(|x| format!("{}", x)).collect::<Vec<_>>().join(","));
+    format!("[{}]", bets.iter().map(street).collect::<Vec<_>>().join(","))
+}
+
 #[derive(Clone, Debug)]
 pub struct ActInfo {
     /// 0 fold, 1 check / call, 2 bet / raise, 3 all-in
@@ -2195,6 +2212,19 @@ mod tests {
         assert_eq!(plan, [vec![0.33, 0.75, 1.25], vec![0.5, 1.0, 1.5], vec![0.33, 0.75, 1.5]]);
         assert_eq!(raises, d.raise_sizes);
         assert!(size_set("two").is_some() && size_set("none").is_none());
+    }
+
+    #[test]
+    fn sizes_come_from_the_command_line_and_go_to_index_json_as_the_app_reads_them() {
+        let args = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let d = Config::default();
+        assert_eq!(sizes_from_args(&args(&["--iters", "5"])), ("current".to_string(), d.bets.clone(), d.raise_sizes));
+        let (name, plan, raises) = sizes_from_args(&args(&["--sizes", "plan", "--half"]));
+        assert_eq!((name.as_str(), &plan, raises), ("plan", &size_set("plan").unwrap().0, d.raise_sizes));
+        // the JSON the web reads (web/src/lib/postflop/river.ts: `bets` of a scenario in index.json)
+        assert_eq!(bets_json(&d.bets), "[[0.33,0.75],[0.66],[0.5,1]]");
+        assert_eq!(bets_json(&plan), "[[0.33,0.75,1.25],[0.5,1,1.5],[0.33,0.75,1.5]]");
+        assert!(std::panic::catch_unwind(|| sizes_from_args(&args(&["--sizes", "huge"]))).is_err());
     }
 
     fn combo(a: &str, b: &str) -> usize {

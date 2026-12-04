@@ -63,6 +63,12 @@ export interface PfFlop {
   nodes: PfNode[];
   /** build ID of the shipped file this came from (lib/postflop/loader.ts); absent for a flop solved on the device */
   build?: string;
+  /**
+   * the bet sizes the shipped file was solved with (flop, turn, river; fractions of the pot): the scenario's `bets` in
+   * index.json (REFACTOR_PLAN 3-4, lib/postflop/loader.ts). Absent for data written before (the sizes of
+   * `RIVER_SETTINGS`, lib/postflop/river.ts) and for a flop solved on the device.
+   */
+  bets?: [number[], number[], number[]];
 }
 
 export function decodeLoss(c: number): number {
