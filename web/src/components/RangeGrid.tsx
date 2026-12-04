@@ -2,7 +2,9 @@
 import { KeyboardEvent, PointerEvent, memo, useCallback, useRef } from "react";
 import { ALL_CLASSES, NUM_CLASSES } from "@/lib/poker/hands";
 import { ActionKind } from "@/lib/solution/types";
-import type { NodeSolution } from "@/lib/solution/types";
+import type { NodeMeta, NodeSolution, PublicState } from "@/lib/solution/types";
+import { actionLabel, fmtBB } from "@/lib/solution/tree";
+import type { Key } from "@/lib/i18n/ja";
 
 export type GridMode = "strategy" | "ev" | "equity" | "weight";
 export type Tone = "fold" | "call" | "raise1" | "raise2" | "allin";
@@ -19,6 +21,22 @@ export function toneFor(kind: ActionKind, levelBefore: number): Tone {
   if (kind === ActionKind.Call) return "call";
   if (kind === ActionKind.AllIn) return "allin";
   return levelBefore >= 2 ? "raise2" : "raise1";
+}
+
+/**
+ * The actions of a preflop decision for the grid, the legend and the answer. A node with two raise sizes (REFACTOR_PLAN
+ * 3-4: a 3-bet comes in two sizes) tells them apart: the larger takes the darker raise tone and every raise names its
+ * size ("Raise 9", "Raise 11"); a node with one raise is shown as before.
+ */
+export function preflopGridActions(node: Pick<NodeMeta, "actions" | "actor">, state: PublicState, t: (k: Key) => string): GridAction[] {
+  const raises = node.actions.filter((a) => a.kind === ActionKind.Raise).length;
+  let seen = 0;
+  return node.actions.map((a) => {
+    const nth = a.kind === ActionKind.Raise ? seen++ : 0;
+    const tone = nth > 0 ? "raise2" : toneFor(a.kind, state.level);
+    const label = actionLabel(a, node.actor, state, t);
+    return { kind: a.kind, tone, label: raises > 1 && a.kind === ActionKind.Raise ? `${label} ${fmtBB(a.to)}` : label };
+  });
 }
 
 const STOPS = [

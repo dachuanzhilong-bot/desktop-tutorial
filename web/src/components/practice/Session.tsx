@@ -3,7 +3,7 @@ import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, BarAction } from "@/components/ActionBar";
 import { PokerTable } from "@/components/PokerTable";
-import { GridAction, toneFor } from "@/components/RangeGrid";
+import { GridAction, preflopGridActions } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
 import { PendingStep, shortcutFor } from "@/lib/practice/engine";
 import type { DrillState } from "@/lib/practice/drill";
@@ -94,20 +94,23 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
     if (!round?.q) return [];
     const meta = m.nodes[round.q.nodeId];
     const st = stateAt(m, round.q.nodeId);
-    return meta.actions.map((a) => ({ kind: a.kind, tone: toneFor(a.kind, st.level), label: actionLabel(a, meta.actor, st, t) }));
+    return preflopGridActions(meta, st, t);
   }, [round, m, t]);
 
   const barActions: BarAction[] = useMemo(() => {
     if (!round?.q) return [];
     const meta = m.nodes[round.q.nodeId];
+    const st = stateAt(m, round.q.nodeId);
     let raiseIdx = 0;
     return meta.actions.map((a, i) => ({
       ...actions[i],
+      // the bar writes the amount under the label
+      label: actionLabel(a, meta.actor, st, t),
       to: a.to,
-      key: shortcutFor(a, a.kind === ActionKind.Raise ? raiseIdx++ : 0),
+      key: shortcutFor(a, a.kind === ActionKind.Raise ? raiseIdx++ : 0, i),
       hint: hintIdx === i ? `${Math.round(round.q!.stats[i].freq * 100)}%` : null,
     }));
-  }, [round, actions, m, hintIdx]);
+  }, [round, actions, m, hintIdx, t]);
 
   if (phase === "summary") return <SessionSummary results={results} onAgain={ses.again} onExit={onExit} />;
 

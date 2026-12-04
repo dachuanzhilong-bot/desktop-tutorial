@@ -4,7 +4,7 @@ import { HandPanel, FreqBars } from "@/components/HandPanel";
 import { LineBar } from "@/components/LineBar";
 import { DepthPicker } from "@/components/DepthPicker";
 import { StudyTabs } from "@/components/StudyTabs";
-import { ActionLegend, GridAction, RangeGrid, GridMode, toneFor } from "@/components/RangeGrid";
+import { ActionLegend, GridAction, RangeGrid, GridMode, preflopGridActions } from "@/components/RangeGrid";
 import { SolutionGate } from "@/components/SolutionGate";
 import { GridSkeleton } from "@/components/Skeleton";
 import { Histogram } from "@/components/Charts";
@@ -17,7 +17,7 @@ import { ApproxNote } from "@/components/ApproxNote";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useNodeSolution, useSolutionStore } from "@/lib/solution/context";
 import { DEFAULT_SOLUTION, DEPTHS } from "@/lib/solution/loader";
-import { actionLabel, fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
+import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
 import { ActionKind, Terminal } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 import { actionCombos, actionMix, actionRange, equityBins, rangeCombosOf, rangeWidth } from "@/lib/study/summary";
@@ -121,7 +121,7 @@ function Study({ store }: { store: SolutionStore }) {
   const { sol, loading, error } = useNodeSolution(nodeId);
 
   const actions: GridAction[] = useMemo(
-    () => node.actions.map((a) => ({ kind: a.kind, tone: toneFor(a.kind, state.level), label: actionLabel(a, node.actor, state, t) })),
+    () => preflopGridActions(node, state, t),
     [node, state, t],
   );
 
