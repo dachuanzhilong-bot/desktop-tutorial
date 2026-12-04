@@ -46,8 +46,13 @@ trap report EXIT
 
 echo "ビルド中..."
 cargo build --release --bin measure_exploit || exit 1
-if [ -z "$(ls -A "$pre" 2> /dev/null)" ]; then
-  for f in ../web/public/solutions/cash6max-100bb/*.gz; do gzip -dc "$f" > "$pre/$(basename "$f" .gz)"; done
+# 出荷済みのプリフロップ解（100bb）を展開する。出荷物が変わったら（3-4 で 3 ベットを 2 サイズにした解など）展開し直す
+pre_src=../web/public/solutions/cash6max-100bb
+pre_stamp=$(cksum < "$pre_src/manifest.json.gz")
+if [ "$(cat "$pre/.from" 2>/dev/null)" != "$pre_stamp" ]; then
+  rm -f "$pre"/*.bin "$pre/manifest.json"
+  for f in "$pre_src"/*.gz; do gzip -dc "$f" > "$pre/$(basename "$f" .gz)"; done
+  echo "$pre_stamp" > "$pre/.from"
 fi
 
 set -- $specs

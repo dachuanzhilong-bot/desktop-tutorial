@@ -284,7 +284,7 @@
 
 ### ステップ 3-5: 範囲を広げる
 
-- 変更: `SCENARIOS`（`gen_postflop.rs:27`）に SB vs BB、BTN vs SB、HJ vs BB、UTG vs BB、CO vs BTN の SRP と主要な 3 ベットポットを足す。フロップは代表 100 前後（テクスチャの層ごとに選ぶ。選び方を `docs/08` に書く）。
+- 変更: `SCENARIOS`（`solver/src/scenarios.rs`。3-4 で `gen_postflop` と測定の道具の写しを 1 つにまとめた）に SB vs BB、BTN vs SB、HJ vs BB、UTG vs BB、CO vs BTN の SRP と主要な 3 ベットポットを足す。フロップは代表 100 前後（テクスチャの層ごとに選ぶ。選び方を `docs/08` に書く）。
 - 他の深度（40bb、200bb）のポストフロップも作る。
 - 完了条件: `validate:data` が全件通る。通しプレイ（`postflopLink`）が、足したシナリオすべてでフロップに進める。
 - 追加（3-3 のレビューより）: 今の速度では、100 フロップ × 多シナリオ × 複数深度は数千〜1 万 CPU 時間で、そのままでは非現実的。範囲は計算予算から逆算して決める。

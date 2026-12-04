@@ -10,7 +10,7 @@ description: 持ち主の PC（Ryzen 9 7900X・24 スレッド・WSL2 のメモ�
 ## pc.sh の動き（`solver/scripts/pc.sh`）
 
 1. `git checkout -B main origin/main`（**PC は main しか見ない**。仕事を足した PR をマージしてから頼む）。
-2. `cargo build --release --bin gen_postflop --bin measure_exploit`。出荷済みのプリフロップ解を `out/pre/cash6max-100bb` に展開。
+2. `cargo build --release --bin gen_postflop --bin measure_exploit`。出荷済みのプリフロップ解を `out/pre/cash6max-100bb` に展開（出荷物の `manifest.json.gz` が変わったら展開し直す。印は `.from`）。
 3. `pc-queue.txt` を上から順に流す。済んだ仕事（`$OUT/pc-done/<名前>` がある）は飛ばす。
 4. `$OUT/q/*/` の小さなファイル（`*.g1.json`・`*.stats.json`・`*.jsonl`・`index.json`、2 MB 未満）とログを `pc-results/` に集め、ブランチ `pc/results` に push する。
 

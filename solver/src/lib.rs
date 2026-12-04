@@ -10,6 +10,7 @@
 //! * `measure` – exploitability of a shipped postflop file over every turn / river card
 //! * `allcards` – one flop over every card: checkpoints, full-card values, the river re-solved (REFACTOR_PLAN 3-3-3)
 //! * `rake`    – the rake of a pot: x% of it, at most y bb, none without a flop (REFACTOR_PLAN 3-2)
+//! * `scenarios` – the postflop scenarios: their preflop lines (position keys), pot and stack
 //! * `icm`     – ICM push/fold for up to nine players
 //! * `games`   – tiny reference games (Kuhn, clairvoyant half street, push/fold)
 // The numerical kernels walk several parallel arrays (hands x actions) with one index;
@@ -32,4 +33,5 @@ pub mod preflop;
 pub mod rake;
 mod river;
 pub mod rng;
+pub mod scenarios;
 pub mod solution_io;

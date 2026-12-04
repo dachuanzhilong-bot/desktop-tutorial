@@ -43,6 +43,8 @@ fn main() {
     cfg.stack = arg(&args, "--stack", cfg.stack);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
+    // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
+    cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = format!("cash6max-{}bb{}", cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
@@ -118,7 +120,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let path = args[i + 1].clone();
         let hands: Vec<String> = args[i + 2].split(',').map(|s| s.to_string()).collect();
-        if let Some(n) = find_node(&pf, &path) {
+        if let Some(n) = find_key(&pf, &path).or_else(|| find_node(&pf, &path)) {
             let e = ev[n].as_ref().unwrap();
             let k = pf.game.k;
             println!("node {} path {} actions {:?}", n, path, pf.meta[n].actions);

@@ -1,45 +1,41 @@
 import type { SolutionStore } from "../solution/loader";
 import { NUM_CLASSES } from "../poker/hands";
 import { ActionKind } from "../solution/types";
+import { ROOT_KEY, resolvePreflopKey } from "../solution/positionKey";
 
 export interface RangePreset {
   id: string;
   /** i18n-free title (positions are the same in every language) */
   title: string;
-  /** preflop path from the root: F fold, C call, R raise / all-in */
+  /**
+   * the acting player's node as a position key (docs/03 "局面キー", lib/solution/positionKey.ts): raises are named by
+   * their size, so "BTN vs BB 3-bet" stays on the 3-bet to 11 now that a 3-bet comes in two sizes (REFACTOR_PLAN 3-4)
+   */
   path: string;
-  /** which of the acting player's actions the range consists of */
+  /** which of the acting player's actions the range consists of (all of them: both 3-bet sizes for a 3-bet range) */
   kinds: ActionKind[];
 }
 
 const RAISE = [ActionKind.Raise, ActionKind.AllIn];
 
 export const RANGE_PRESETS: RangePreset[] = [
-  { id: "utg-open", title: "UTG open", path: "", kinds: RAISE },
+  { id: "utg-open", title: "UTG open", path: ROOT_KEY, kinds: RAISE },
   { id: "hj-open", title: "HJ open", path: "F", kinds: RAISE },
-  { id: "co-open", title: "CO open", path: "FF", kinds: RAISE },
-  { id: "btn-open", title: "BTN open", path: "FFF", kinds: RAISE },
-  { id: "sb-open", title: "SB open", path: "FFFF", kinds: RAISE },
-  { id: "bb-call-btn", title: "BB call vs BTN", path: "FFFRF", kinds: [ActionKind.Call] },
-  { id: "bb-3bet-btn", title: "BB 3-bet vs BTN", path: "FFFRF", kinds: RAISE },
-  { id: "bb-call-co", title: "BB call vs CO", path: "FFRFF", kinds: [ActionKind.Call] },
-  { id: "bb-call-utg", title: "BB call vs UTG", path: "RFFFF", kinds: [ActionKind.Call] },
-  { id: "bb-call-sb", title: "BB call vs SB open", path: "FFFFR", kinds: [ActionKind.Call] },
-  { id: "btn-call-3bet", title: "BTN call vs BB 3-bet", path: "FFFRFR", kinds: [ActionKind.Call] },
-  { id: "btn-4bet", title: "BTN 4-bet vs BB 3-bet", path: "FFFRFR", kinds: RAISE },
+  { id: "co-open", title: "CO open", path: "F-F", kinds: RAISE },
+  { id: "btn-open", title: "BTN open", path: "F-F-F", kinds: RAISE },
+  { id: "sb-open", title: "SB open", path: "F-F-F-F", kinds: RAISE },
+  { id: "bb-call-btn", title: "BB call vs BTN", path: "F-F-F-R2.5-F", kinds: [ActionKind.Call] },
+  { id: "bb-3bet-btn", title: "BB 3-bet vs BTN", path: "F-F-F-R2.5-F", kinds: RAISE },
+  { id: "bb-call-co", title: "BB call vs CO", path: "F-F-R2.5-F-F", kinds: [ActionKind.Call] },
+  { id: "bb-call-utg", title: "BB call vs UTG", path: "R2.5-F-F-F-F", kinds: [ActionKind.Call] },
+  { id: "bb-call-sb", title: "BB call vs SB open", path: "F-F-F-F-R3", kinds: [ActionKind.Call] },
+  { id: "btn-call-3bet", title: "BTN call vs BB 3-bet", path: "F-F-F-R2.5-F-R11", kinds: [ActionKind.Call] },
+  { id: "btn-4bet", title: "BTN 4-bet vs BB 3-bet", path: "F-F-F-R2.5-F-R11", kinds: RAISE },
 ];
 
-/** walk "FFFRF" from the root; returns the node id or null when that line is not in the solution */
+/** the node of a preset's position key, or null when that line is not in the solution (the trees differ by stack depth) */
 export function findNode(store: Pick<SolutionStore, "manifest">, path: string): number | null {
-  let id = 0;
-  for (const ch of path) {
-    const n = store.manifest.nodes[id];
-    const want = ch === "F" ? [ActionKind.Fold] : ch === "C" ? [ActionKind.Call] : RAISE;
-    const a = n.actions.find((x) => want.includes(x.kind));
-    if (!a || a.child < 0) return null;
-    id = a.child;
-  }
-  return id;
+  return resolvePreflopKey(store.manifest, path);
 }
 
 /** the preset range (weight x frequency of the chosen actions) from the preflop solution */

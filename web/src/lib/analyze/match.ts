@@ -90,7 +90,9 @@ function actionIndex(m: Manifest, nodeId: number, act: NormAction, stack: number
     const i = find(ActionKind.Call);
     return i < 0 ? null : { index: i, sizeNote: null };
   }
-  const raise = find(ActionKind.Raise);
+  // the tree's raise nearest the real size, compared as ratios (REFACTOR_PLAN 3-4: a 3-bet comes in two sizes)
+  const off = (i: number) => Math.abs(Math.log(act.bb / acts[i].to));
+  const raise = acts.reduce((b, a, i) => (a.kind === ActionKind.Raise && (b < 0 || off(i) < off(b)) ? i : b), -1);
   const allIn = find(ActionKind.AllIn);
   const jam = act.allIn || act.bb >= 0.9 * stack;
   if (jam && allIn >= 0) return { index: allIn, sizeNote: null };
@@ -105,7 +107,7 @@ function actionIndex(m: Manifest, nodeId: number, act: NormAction, stack: number
 
 /**
  * Walk the hero's preflop line through the solution and grade every hero decision by EV loss.
- * Raise sizes are mapped to the solution's single raise size (and the all-in); a size that differs a lot is flagged.
+ * A raise is mapped to the solution's raise size nearest it (or the all-in); a size that differs a lot is flagged.
  */
 export async function analyzeHand(src: SolutionSource, hand: NormHand): Promise<HandAnalysis> {
   const m = src.manifest;
