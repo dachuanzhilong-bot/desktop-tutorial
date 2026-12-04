@@ -155,6 +155,10 @@ node × nNodes (DFS順):
 - **読み込み**: Rust は `measure.rs` の `parse_tsp1`（v2・v3 両方。`FileNode::ranges`、`QRange::dense`）、web は `lib/postflop/decode.ts` の `decodeFlop`（v2・v3 両方。`PfFlop.version`、リバー開始点は `type: "chance"`・辺なし・`riverStart`）。`riverStartRanges(flop, nodeId, riverCard)` が、選んだリバーのカードのコンボを 0 にした両者のレンジ（1,326 幅）を返す（ボード上のカードや、リバー開始点でないノードは `null`）。固定データ: `web/src/lib/__tests__/fixtures/tsp1-v3.bin`（Rust のテスト `v3_fixture_for_the_web_tests` が書き、一致を検査する）。
 - **互換**: v2 のファイルはそのまま読める。v2 の読み手（3-3-5 より前のアプリ）は version 3 を拒否する。`index.json` の形は変えない（`turnCards` 49・`riverCards` 48 で全カードの解と分かる）。`gen_postflop --all-cards` はフロップごとに `<n>.bin` と `<n>.stats.json` をすぐ書き、`index.json` を書き直す（中断しても済んだフロップは失わず、再実行で飛ばす）。
 
+### ベットのサイズ（`scenarios[].bets`）
+
+各シナリオは、解いたときのベットのサイズを `bets` に持つ（REFACTOR_PLAN 3-4。`gen_postflop --sizes` が書く）。フロップ・ターン・リバーの順に、ポットに対する割合の一覧（例: 今のサイズは `[[0.33,0.75],[0.66],[0.5,1]]`）。端末のリバーの解き直しは、このリバーのサイズで木を作る（`lib/postflop/river.ts` の `riverBets`）。`measure_exploit` も、このサイズで木を作り直して測る。**`bets` の無い `index.json`（3-4 より前に書いたもの）は今のサイズ**として読む（`RIVER_SETTINGS`・`Config::default()`）。項目を足しただけで、ほかの項目の意味は変えていない。リバーの解き直しのキャッシュのキーは、リバーのサイズが今のサイズと違うときだけ、その一覧を含む（今のデータで解いたリバーのキーは変わらない）。
+
 ### シナリオの接続条件（`scenarios[].pre`）
 
 各シナリオは、どのプリフロップのラインの続きかを `pre` に持つ（REFACTOR_PLAN 2-4。`gen_postflop` が `SCENARIOS` とプリフロップ解の金額から書く）。

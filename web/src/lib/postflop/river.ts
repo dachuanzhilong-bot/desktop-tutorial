@@ -10,7 +10,8 @@
  *
  * What is solved, exactly as `river_tree_of` / `resolve_rivers_alone` of solver/src/allcards.rs (checked against the
  * solver by the fixture `tsp1-v3-river.bin`): the 5 card board, the pot of the river start (`pot + inv0 + inv1`), the
- * stack behind (`stack - inv0`), the precomputation's river settings (`RIVER_SETTINGS`), the ranges of the river start
+ * stack behind (`stack - inv0`), the precomputation's river settings (`RIVER_SETTINGS`, with the bet sizes the file was
+ * solved with when its index names them: `riverBets`), the ranges of the river start
  * with the river card's combos at 0 (`riverSolveInput`), `RIVER_ITERATIONS` iterations updated as `RIVER_UPDATE` says
  * (alternating DCFR, no average restart).
  */
@@ -67,6 +68,12 @@ export const RIVER_SETTINGS: Omit<SolveConfig, "pot" | "stack"> = {
 };
 
 /**
+ * The river's bet sizes (fractions of the pot) of a flop: those it was solved with (`PfFlop.bets`, from index.json,
+ * REFACTOR_PLAN 3-4), else those of `RIVER_SETTINGS` (data written before the sizes were in the index).
+ */
+export const riverBets = (flop: PfFlop): number[] => flop.bets?.[2] ?? RIVER_SETTINGS.bets[2];
+
+/**
  * The ranges [OOP, IP] (1326 wide) the river is solved from after `card` at the river start `nodeId`: today the file's
  * reach ranges with the card's combos at 0 (`riverStartRanges`). The one place to pre-process them (RIVER_INPUT_VERSION).
  * null when the node is not a river start or the card is not live there.
@@ -111,17 +118,21 @@ export function riverJob(flop: PfFlop, nodeId: number, card: number, iterations 
   const ranges = node?.riverStart ? riverSolveInput(flop, nodeId, card) : null;
   if (!node || !ranges) return null;
   // a street starts with equal investments: the pot of the river and the stack behind
-  const cfg: SolveConfig = { ...RIVER_SETTINGS, pot: flop.pot + node.inv[0] + node.inv[1], stack: flop.stack - node.inv[0] };
+  const cfg: SolveConfig = { ...RIVER_SETTINGS, bets: flop.bets ?? RIVER_SETTINGS.bets, pot: flop.pot + node.inv[0] + node.inv[1], stack: flop.stack - node.inv[0] };
   return { cfg: buildConfig(cfg), board: [...boardAt(flop, nodeId), card], r0: ranges[0], r1: ranges[1], iterations, restartAt: riverRestartAt(iterations, update), update };
 }
 
+const sameSizes = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+
 /**
  * The cache key of a river: build ID of the flop file, the river's position key, the iterations, the input's version,
- * and the update when it is not `sim-cfr+` (the keys written before `RIVER_UPDATE` existed are those of `sim-cfr+`, and
- * stay theirs: a river solved one way is never read as one solved the other way).
+ * the update when it is not `sim-cfr+` (the keys written before `RIVER_UPDATE` existed are those of `sim-cfr+`, and
+ * stay theirs: a river solved one way is never read as one solved the other way), and the river's bet sizes when they
+ * are not those of `RIVER_SETTINGS` (`riverBets`; the keys of the data solved with those stay as they were).
  */
-export const riverCacheKey = (build: string, pos: string, iterations = RIVER_ITERATIONS, input = RIVER_INPUT_VERSION, update: SolverUpdate = RIVER_UPDATE): string =>
-  `river|${build}|${pos}|n${iterations}|in${input}${update === "sim-cfr+" ? "" : `|${update}`}`;
+export const riverCacheKey = (build: string, pos: string, iterations = RIVER_ITERATIONS, input = RIVER_INPUT_VERSION, update: SolverUpdate = RIVER_UPDATE, bets: number[] = RIVER_SETTINGS.bets[2]): string =>
+  `river|${build}|${pos}|n${iterations}|in${input}${update === "sim-cfr+" ? "" : `|${update}`}${sameSizes(bets, RIVER_SETTINGS.bets[2]) ? "" : `|b${bets.join(",")}`}`;
+
 
 /** sum over pairs of combos that share no card of r0[h0] * r1[h1] */
 function pairMass(r0: Float32Array, r1: Float32Array): number {
@@ -244,7 +255,7 @@ export class RiverLayer {
   /** the solved river if it is in memory or in the store (nothing is solved); null when it is not there */
   async cached(flop: PfFlop, nodeId: number, card: number): Promise<RiverOpened | null> {
     const t0 = now();
-    const key = riverCacheKey(flop.build ?? "", riverPos(flop, nodeId, card), this.iterations);
+    const key = riverCacheKey(flop.build ?? "", riverPos(flop, nodeId, card), this.iterations, RIVER_INPUT_VERSION, RIVER_UPDATE, riverBets(flop));
     const hit = this.mem.get(key);
     if (hit) return { ...graftRiver(flop, nodeId, card, decodeFlop(hit)), source: "memory", ms: now() - t0 };
     const stored = await this.store?.get(key).catch(() => undefined);
@@ -268,7 +279,7 @@ export class RiverLayer {
     if (known) return { flop, root: known.code, source: "memory", ms: 0 };
     const hit = await this.cached(flop, nodeId, card);
     if (hit) return hit;
-    const key = riverCacheKey(flop.build ?? "", riverPos(flop, nodeId, card), this.iterations);
+    const key = riverCacheKey(flop.build ?? "", riverPos(flop, nodeId, card), this.iterations, RIVER_INPUT_VERSION, RIVER_UPDATE, riverBets(flop));
     let p = this.running.get(key);
     if (!p) {
       this.computed++;

@@ -39,3 +39,11 @@ regen-dcfr	OUT_DIR="$OUT" POSTFLOP_DIR=postflop-dcfr G1_TARGET=0.3 bash scripts/
 regen-g2	S=""; for f in 0 8 12; do [ -f "$OUT/postflop-dcfr/srp-btn-bb/$f.g1.json" ] || { echo "regen-dcfr が済んでいません（$f.g1.json が無い）"; exit 1; }; S="$S $f $(sed -n 's/^{"target":[^,]*,"iterations":\([0-9]*\),"g1Pct":\([0-9.]*\),.*/\1 \2/p' "$OUT/postflop-dcfr/srp-btn-bb/$f.g1.json")"; done; echo "SPECS=$S"; NO_PUSH=1 OUT_DIR="$OUT/g2-regen" SPECS="$S" AVG_RESTART=0 EXTRA_ARGS="--update alt-dcfr --resolve-update alt-dcfr" bash scripts/pc-g2.sh && mkdir -p "$OUT/q/regen-g2" && cp "$OUT/g2-regen/g2.jsonl" "$OUT/q/regen-g2/"
 # 作り直したデータを GitHub の Release に上げる（gh のログインが要る。pc-publish.sh の先頭）。クラウドの Claude が梱包して差し替える
 regen-publish	cd .. && SRC="solver/$OUT/postflop-dcfr" bash solver/scripts/pc-publish.sh
+#
+# REFACTOR_PLAN 3-4（2026-12-04）: 計画のサイズ（フロップ 33・75・125 / ターン 50・100・150 / リバー 33・75・150%）の 49×48 が、
+# 16 ビット（--half、4-4）で PC に載るかを確かめる。As7d2c・srp-btn-bb を G1 0.3% まで解き、最大 RSS（ログ）・1 反復の時間・反復数を見る。
+# メモリは約 17 GB の見込み（WSL 20 GB）。1 時間前後。量産（63 フロップ）の時間の見積もりに使う。
+3-4-plan-g1	./target/release/gen_postflop --all-cards --sizes plan --half --g1-target 0.3 --update alt-dcfr --check-every 125 --max-iters 2000 --pre "$PRE" --out "$OUT/q/3-4-plan-g1" --scenario srp-btn-bb --only-flop 0 --threads 1 --solve-threads "$THREADS"
+# 3-4 の事前確認（docs/14 §19。リバー 8 枚の木）を全カード（49×48）で測り直す: As7d2c と 8c7d5s を今のサイズと計画のサイズで解き、取り分を比べる。
+# exploitability 0.1% 以下で止める。16 ビット（--half）。1 フロップ 1〜1.5 時間、全部で 2〜3 時間。済んだ組は飛ばす（止めても続きから）。
+3-4-size-ev	cargo build --release --bin size_ev && for f in "As 7d 2c" "8c 7d 5s"; do ./target/release/size_ev --pre "$PRE" --scenario srp-btn-bb --flop "$f" --sizes current,plan --turn-cards 49 --river-cards 48 --flop-runouts 1176 --half --update alt-dcfr --iters 3000 --every 250 --target 0.1 --threads "$THREADS" --out "$OUT/q/3-4-size-ev/size-ev.jsonl" || exit 1; done

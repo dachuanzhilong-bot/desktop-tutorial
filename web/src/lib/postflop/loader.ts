@@ -17,6 +17,8 @@ export interface PfScenario {
   iterations: number;
   turnCards: number;
   riverCards: number;
+  /** the bet sizes it was solved with (flop, turn, river; fractions of the pot; REFACTOR_PLAN 3-4). Absent in data written before: those of `RIVER_SETTINGS` */
+  bets?: [number[], number[], number[]];
   /** where the scenario joins the preflop solution (REFACTOR_PLAN 2-4; lib/postflop/link.ts) */
   pre?: PfPreLink;
 }
@@ -124,7 +126,8 @@ export function loadFlop(scenario: string, flop: number): Promise<PfFlop> {
           w.postMessage({ id, url: new URL(url, location.href).href });
         }).catch(() => fetchAndDecode(url)) // a worker that cannot start or fetch: decode here
       : fetchAndDecode(url);
-    p = decoded.then((f) => ({ ...f, build }));
+    const bets = PF_INDEX.scenarios.find((s) => s.id === scenario)?.bets;
+    p = decoded.then((f) => ({ ...f, build, ...(bets ? { bets } : {}) }));
     p.catch(() => flopCache.delete(key));
     flopCache.set(key, p);
   }
