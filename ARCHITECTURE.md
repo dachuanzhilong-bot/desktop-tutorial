@@ -128,4 +128,4 @@ solver/ (Rust, 依存なし)                    web/ (Next.js 16 静的書き出
 - **画面の見た目と操作感**。スクリーンショットが無く、この環境では `npm ci` が実行できなかったためビルドもしていない。UI については構造（部品の分け方、ナビの構成）だけを見た。
 - **web 側のテスト**（Vitest・Playwright）は実行していない。`HANDOFF.md` の「CI 成功」をそのまま信じている。
 - 実 Supabase、実機、スクリーンリーダー、GGPoker の実ファイル（`docs/AUDIT.md` §6 と同じ）。
-- `HANDOFF.md` は「PR #3 はドラフトのまま、マージしない」と書いているが、`main` の先頭は PR #3 のマージコミット。HANDOFF の記述が古い。
+- `HANDOFF.md` は「PR #3 はドラフトのまま、マージしない」と書いているが、`main` の先頭は PR #3 のマージコミット。HANDOFF の記述が古い。（2026-12-04 に書き直した。古い記録は `docs/archive/handoff-2026-11.md`）

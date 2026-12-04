@@ -29,6 +29,8 @@ Tailwind からは `bg-surface` `text-muted` `border-line` `bg-accent` などで
 
 文字の大きさは Tailwind の標準段階（`text-xs`〜`text-2xl`）だけを使い、全体の倍率は設定の「文字サイズ」（`--text-scale`）で変えます。
 
+日本語の改行は `globals.css` の `html:lang(ja)` で決めています（2026-12-04）。文節の切れ目で改行し（`word-break: auto-phrase`。Chromium のみ。ほかのブラウザでは今までどおり 1 文字ごと）、行頭に「ー」・小さいかな・閉じ括弧を置かず（`line-break: strict`）、1 行に収まらない文節だけを途中で折ります（`overflow-wrap: anywhere`）。見出し（`h1`〜`h3`）は行の長さをそろえ（`text-wrap: balance`）、`p`・`li` は最後の行が 1 語だけにならないようにします（`text-wrap: pretty`）。要素ごとに `break-all` などで上書きしないでください。
+
 ### 44px の例外（理由つき）
 
 `e2e/ergonomics.spec.ts` が全画面で44px未満の操作要素を探します。例外は次だけです（WCAG 2.5.8 の最小24pxは満たす）。

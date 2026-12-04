@@ -129,6 +129,25 @@ body {
   -webkit-tap-highlight-color: transparent;
   font-variant-numeric: tabular-nums;
 }
+/* Japanese line breaks (docs/12): at phrase boundaries where the browser can (word-break: auto-phrase, Chromium; others
+   ignore it and break between any two characters as before), never a line starting with ー, a small kana or closing
+   punctuation (line-break: strict), and inside a phrase only when it does not fit on a line at all (overflow-wrap:
+   anywhere also keeps the min-content widths of grids and flex items as they were). All three are inherited. */
+html:lang(ja) {
+  word-break: auto-phrase;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+/* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported) */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p,
+li {
+  text-wrap: pretty;
+}
 :focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
