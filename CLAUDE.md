@@ -17,7 +17,7 @@
 | `solver/` | Rust。外部 crate なし（方針。`docs/04`）。CFR+ ソルバー、事前計算ツール（`src/bin/gen_*`）、WASM 用の C ABI（`src/ffi.rs`） |
 | `web/src/lib/` | React に依存しないロジック。**`components/` や `app/` を import しない** |
 | `web/src/components/`, `web/src/app/` | 画面。1 ルート = `app/<name>/page.tsx` |
-| `web/public/solutions`, `postflop`, `wasm`, `data` | 生成物。手で編集しない（`npm run solutions:pack` / `npm run wasm` で作る） |
+| `web/public/solutions`, `postflop`, `wasm`, `data` | 生成物。手で編集しない（`npm run solutions:pack` / `npm run wasm` で作る）。ポストフロップの `.bin.gz` は git に入れず Release に置く（`web/data.lock.json`、`npm run data:fetch`） |
 | `supabase/schema.sql` | 同期用テーブルの正本。冪等に書く |
 
 ## コマンド
@@ -25,6 +25,7 @@
 ```bash
 cd web
 npm run typecheck && npm run lint && npm test   # 毎回
+npm run data:fetch                               # ポストフロップの解データを Release から取る（test・build の前に自動）
 npm run validate:data                            # 解データを触ったら
 npm run e2e                                      # 画面の動きを変えたら（ビルド込みで数分）
 npm run e2e:subpath                              # ルーティングや sw.js を触ったら
@@ -36,22 +37,50 @@ cargo test --release                             # 約 2〜3 分
 
 ## 作業のルール
 
-- **1 回の依頼で REFACTOR_PLAN の 1 ステップだけ。** 完了条件を満たしたらコミットして止まる。
+- **REFACTOR_PLAN のステップを順に進める。** 1 ステップごとにコミットする。完了条件を満たし、持ち主の判断が要らなければ、止まらずに次のステップへ進んでよい（2026-11-21、持ち主の決定）。止まるのは、持ち主の判断が要るとき（計画に無い設計・画面の文言・利用者データの形式・外に出る操作）と、ステップの「止まる条件」に当たったとき。
 - 計画と違うやり方が必要だと思ったら、実装せずに理由を書いて止まる。
 - 既存のテストを弱めない・消さない。期待値を変えるときは理由をコミット本文に書く。
 - lint は警告 0、`any` 0、`eslint-disable` を増やさない（増やすなら理由を同じ行に書く。既存の書き方に合わせる）。
 - 利用者のデータ（IndexedDB・localStorage・Supabase）の形式を変えるときは、古い形式を読むテストを足す。項目は足すだけにし、既存のキーや意味を変えない。
-- 解データを再生成するのは、REFACTOR_PLAN のステップ 1-4 が終わってから。それまで `web/public/solutions`・`postflop` の中身を変えない。
+- 解データは REFACTOR_PLAN の量産のステップでだけ作り直す。`web/public/solutions`・`postflop` は手で編集しない。
 - 画面の文言は `web/src/lib/i18n/ja.ts` と `en.ts` の両方に足す（`i18n.test.ts` がキーの一致と表記を検査する）。
 - 押せる要素は 44px 以上（`min-h-tap`）。色や大きさは `globals.css` のトークンを使い、数値を直書きしない（`docs/12`）。
 - 他社のツール名・UI・解データを使わない。近似であることは画面と文書に明記する（`docs/README.md` の大原則）。
 - 目標は「測れる数字で最高品質」。解の精度に関わる変更は、`docs/QUALITY.md`（REFACTOR_PLAN ステップ 3-0 で作る）の数字で前後を比べる。
 - 自分用 + 知り合いに配る程度のアプリ。クラウド同期の作り込みは後回し（REFACTOR_PLAN「後回しにしたもの」）。
-- push は作業ブランチだけ。`main` へのマージ、公開、リポジトリ設定の変更は持ち主が行う。
+- push は作業ブランチだけ。`main` へのマージは、CI が緑で完了条件を確かめた PR に限って行ってよい（持ち主の委任。画面の文言を変える PR は、持ち主の確認の後）。公開の設定とリポジトリの設定は持ち主が行う。
+- 文書には、決めたこと・数字・理由を書く。実験の経過は短くまとめ、長い記録は `docs/archive/` に置く（毎回読む量を増やさない）。
+
+## スキル（作業ごとに使うもの）
+
+このリポジトリの手順は `.claude/skills/` にある。該当する作業の前に読む。
+
+| 作業 | スキル |
+|------|--------|
+| 変更を確かめる・PR・マージ・公開の確認 | `tessera-checks` |
+| 持ち主の PC で重い計算を流す（`pc-queue.txt`） | `pc-job` |
+| PC から届いた結果（`pc/results`）を読んで記録する | `pc-results` |
+| 作り直した解データを Release から差し替える | `data-publish` |
+
+このアカウントで有効な汎用のスキルのうち、ここで役に立つもの（無い環境では飛ばす）:
+
+| 場面 | スキル |
+|------|--------|
+| 計画に無い機能・設計を考える | `superpowers:brainstorming`、設計判断の記録は `engineering:architecture` |
+| 複数の手順がある実装の前 | `superpowers:writing-plans` |
+| 実装 | `superpowers:test-driven-development`、`karpathy-guidelines`（変更を小さく、確かめられる完了条件） |
+| テストの失敗・不具合 | `superpowers:systematic-debugging`（直す前に原因を確かめる） |
+| 「できた」と言う前 | `superpowers:verification-before-completion` |
+| PR の前の見直し | `/code-review`、`/simplify`、同期・ログインを変えたら `/security-review` |
+| 画面（HTML/CSS/クライアント JS） | `modern-web-guidance:modern-web-guidance`、見た目の確認は `run` |
+| 画面の使いやすさ・文言・a11y | `design:accessibility-review`（44px・コントラスト）、`design:ux-copy`（文言。変えるのは持ち主の確認の後） |
+| 成績画面などのグラフ | `dataviz` |
+| テストの組み立て | `engineering:testing-strategy` |
+| 別のセッションに引き継ぐ | `handoff` |
 
 ## モデルの使い分け
 
-- 実装: Sonnet。REFACTOR_PLAN のステップを 1 つずつ。
+- 実装: Sonnet。REFACTOR_PLAN のステップを順に。
 - 設計の見直し: 上位モデル。使うのは、フェーズの区切りのレビュー、計画に無い設計判断、同じ所で 2 回詰まったとき。
 
 ## 用語

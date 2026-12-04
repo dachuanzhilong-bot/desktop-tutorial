@@ -14,11 +14,13 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ALL_CLASSES, NUM_CLASSES } from "../poker/hands";
 import { COMBOS, NC } from "../postflop/combos";
-import { decodeFlop } from "../postflop/decode";
+import { boardAt, decodeFlop, riverStartRanges } from "../postflop/decode";
 import { decodeChunk, parseManifest } from "../solution/decode";
 import { flopBuild } from "../postflop/loader";
 import { DEPTHS, solutionBuild, solutionId } from "../solution/loader";
-import { applyAction, initialState, stateAt as stateAtNode } from "../solution/tree";
+import { SOLUTIONS } from "../solution/catalog";
+import { rakeKey } from "../solution/rake";
+import { applyAction, history as historyOf, initialState, stateAt as stateAtNode } from "../solution/tree";
 import { ActionKind } from "../solution/types";
 import type { Manifest, NodeSolution, PublicState } from "../solution/types";
 
@@ -78,11 +80,17 @@ describe.each(DEPTHS)("preflop solution %dbb", (depth) => {
     for (const n of m.nodes) {
       expect(nodes.get(n.id)?.na, `node ${n.id}`).toBe(n.actions.length);
       if (n.actions.length < 2) {
-        // the model allows one caller of an all-in: anyone after that call can only fold (never asked in practice)
+        // only fold (never asked in practice), either
+        //   against an all-in that one player has called: the model allows one caller of an all-in, or
+        //   from the 3-bet on, for a player with less in than the bet before the last raise: nobody calls or raises a
+        //   3-bet or later cold (REFACTOR_PLAN 3-4)
         const st = stateAtNode(m, n.id);
         expect(n.actions.map((a) => a.kind), `node ${n.id}`).toEqual([ActionKind.Fold]);
-        expect(st.cur).toBeCloseTo(depth, 6);
-        expect(st.callers.length).toBeGreaterThan(0);
+        const raises = historyOf(m, n.id).filter((s) => s.action.kind === ActionKind.Raise || s.action.kind === ActionKind.AllIn);
+        const betBefore = raises[raises.length - 1].before.cur;
+        const calledAllIn = Math.abs(st.cur - depth) < 1e-6 && st.callers.length > 0;
+        const cold = st.level >= 2 && st.inv[n.actor] < betBefore - 1e-6;
+        expect(calledAllIn || cold, `node ${n.id}`).toBe(true);
       }
       n.actions.forEach((a, i) => {
         if (a.child >= 0) {
@@ -195,6 +203,18 @@ describe("build IDs of the solution data", () => {
     expect(solutionBuild(id), "the loader asks for this build").toBe(build);
   });
 
+  it("every solution's rake in the catalog is its manifest's, and no two share a table, a depth and a rake (REFACTOR_PLAN 3-2)", () => {
+    const seen = new Set<string>();
+    for (const s of SOLUTIONS) {
+      const m = parseManifest(JSON.parse(gunzipSync(readFileSync(path.join(dir, s.id, "manifest.json.gz"))).toString("utf8")));
+      expect(m.id).toBe(s.id);
+      expect(s.rake, s.id).toEqual(m.rake);
+      const key = `${s.game}/${s.players}/${s.stack}/${rakeKey(s.rake)}`;
+      expect(seen.has(key), key).toBe(false);
+      seen.add(key);
+    }
+  });
+
   it("no two solutions share a build", () => {
     expect(new Set(index.solutions.map((s) => s.build)).size).toBe(index.solutions.length);
   });
@@ -247,6 +267,32 @@ describe("postflop solutions", () => {
         rows++;
       }
     }
+    // TSP1 v3 (the river is solved on the device): no river node is stored, every river start has its two reach ranges
+    if (f.version === 3) {
+      let starts = 0;
+      for (const n of f.nodes) {
+        check(n.street !== 2, () => `node ${n.id}: a river node in a v3 file`);
+        if (!n.riverStart) continue;
+        starts++;
+        const free = Array.from({ length: 52 }, (_, c) => c).filter((c) => !boardAt(f, n.id).includes(c));
+        const ranges = riverStartRanges(f, n.id, free[0]);
+        check(ranges !== null, () => `node ${n.id}: no river start ranges`);
+        if (!ranges) continue;
+        for (let p = 0; p < 2; p++) {
+          check(ranges[p].length === NC, () => `node ${n.id}: range ${p} is not ${NC} wide`);
+          let mass = 0;
+          for (let h = 0; h < NC; h++) {
+            const v = ranges[p][h];
+            check(v >= 0 && v <= 1 + 1e-6, () => `node ${n.id}: range ${p} value ${v}`);
+            const { c1, c2 } = COMBOS[h];
+            if (v > 0) check(!boardAt(f, n.id).includes(c1) && !boardAt(f, n.id).includes(c2) && c1 !== free[0] && c2 !== free[0], () => `node ${n.id}: range ${p} holds a dead combo ${h}`);
+            mass += v;
+          }
+          check(mass > 0, () => `node ${n.id}: range ${p} is empty`);
+        }
+      }
+      check(starts > 0, () => "no river start in a v3 file");
+    }
     // raw byte sums: re-read the frequency block of every decision node
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let o = 5;
@@ -260,6 +306,16 @@ describe("postflop solutions", () => {
       o += 1 + 4;
       const ne = bytes[o++];
       o += ne * 9;
+      if (kind === 2) {
+        // TSP1 v3 river start (docs/03): per player f32 scale | u8 bitmap[166] | u16 q[n]
+        for (let p = 0; p < 2; p++) {
+          o += 4;
+          let m = 0;
+          for (let h = 0; h < NC; h++) if (bytes[o + (h >> 3)] & (1 << (h & 7))) m++;
+          o += Math.ceil(NC / 8) + 2 * m;
+        }
+        continue;
+      }
       if (kind !== 0) continue;
       let n = 0;
       for (let h = 0; h < NC; h++) if (bytes[o + (h >> 3)] & (1 << (h & 7))) n++;

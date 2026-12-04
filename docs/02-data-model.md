@@ -31,6 +31,7 @@
 `SrsItem`: `box`(0–5)、`due`、`seen`、`lapses`、`lastGrade`、`updated`。
 ボックス間隔は 0 / 10分 / 1日 / 3日 / 7日 / 21日。ミスで box 0 に戻る。
 
+- 端末で解いたリバー（REFACTOR_PLAN 3-3-6、[14 §12](14-postflop-all-cards.md)）は、利用者の記録とは**別の IndexedDB `tessera-river` v1** に置く（`web/src/lib/postflop/riverStore.ts`）。ストア `rivers`（キー `key`、索引 `ts`）、行は `{ key, v: 1, bytes: TSP1 のバイト列, ts: 最後に使った時刻 }`。キーは `river|<フロップのファイルのビルド ID>|<局面キー>|n<反復数>|in<入力の前処理の版>`。捨てても再計算するだけのキャッシュで、書き出し・同期・`tessera` の版には入らない。上限 120 行（1 行 約 10〜60 KB）、超えたら最後に使った時刻が古い順に消す。`v` が無い・違う、`bytes` が `TSP1` でない行は読まず、先に消す（`postflop.river.test.ts`）。
 - 設定（言語・テーマ等）は `localStorage["tessera.settings.v1"]`。起動前スクリプトでちらつきを防ぐ。
 - IndexedDBが使えない環境（プライベートモード等）は `MemoryRepo` にフォールバック。
 - 書き出し/読み込み: JSON（`ExportBlob`）。読み込みは `ts:pos:hand` で重複排除、SRSは新しい方を採用。局面キーの無い記録（下の「古い形式の記録」）は取り込まず、除いた件数を画面に出す。
@@ -46,7 +47,10 @@
 | `study.bookmarkDeletions` | 保存局面の削除墓標 | **消す** | 統合 |
 | `sync.state.<userId>` | 同期のカーソルと端末 ID | **消す**（次の同期は最初から。重複は排除される） | 取り込まない |
 | `practiceSet:<id>` | 用意した出題リスト（復習の 1 ラウンド、Analyze のミス）。問題は `{ pos, hand }` | **消す**（必要なときに作り直される） | 取り込まない |
+| `stats.daily.v1` | 成績・ホームの集計（全体・日ごと・席×スポットごとの合計、判定ごとの件数、ミスノートの 8 件）。`attempts` から作る派生データ（REFACTOR_PLAN ステップ 2-7、`lib/storage/statsCache.ts`） | （v4 より後にできたキー） | 書き出さない・取り込まない。同期もしない |
 | その他 | – | 残す | 置き換え |
+
+`stats.daily.v1` は正本ではない。数えた件数 `n` と最後の記録の `id`（`lastId`）とタイムゾーンを持ち、読むときに `lastId` より後の記録（この端末の回答・別タブ・バックアップの読み込み・同期の取得）を足す。足したあとの `n` が記録の件数と合わない（記録が消えた、2 つのタブが同時に書いた）、無い（この仕組みより前からの利用者、`clear()` の後）、形が読めない、別のタイムゾーンで作った、のどれかなら全件から 1 回作り直す。回答のたびに `recordAnswer` が同じ処理をするので、ふだんは 1 件足すだけ。数字は全件から集計した場合と完全に同じ（`statsCache.test.ts`）。
 
 ### 古い形式の記録（v4 で消す。REFACTOR_PLAN ステップ 1-4）
 

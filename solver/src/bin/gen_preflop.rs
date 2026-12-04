@@ -1,8 +1,12 @@
 //! Generates a 6-max preflop solution (default 100bb) consumed by the web app.
 //!
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
+//!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
+//!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
+//!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
+//!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
 use std::time::Instant;
-use tessera_solver::{equity, preflop::*};
+use tessera_solver::{equity, preflop::*, rake};
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
     args.iter()
@@ -24,13 +28,18 @@ fn main() {
     let iters: u32 = arg(&args, "--iters", 2000);
     let samples: u32 = arg(&args, "--eq-samples", 60_000);
     let threads: usize = arg(&args, "--threads", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
-    let out_default = format!("out/cash6max-{}bb", arg(&args, "--stack", 100.0f32).round() as i64);
+    // rake (REFACTOR_PLAN 3-2): `--rake-pct 5 --rake-cap 3` = 5% of the pot of a hand that sees the flop, at most 3bb.
+    // It is part of the id (`cash6max-100bb-r5c3`); without it the id and the output are those made before rake existed.
+    let (rake_pct, rake_cap) = rake::from_args(&args);
+    let out_default = format!("out/cash6max-{}bb{}", arg(&args, "--stack", 100.0f32).round() as i64, rake::id_suffix(rake_pct, rake_cap));
     let out: String = arg(&args, "--out", out_default);
     let seed: u64 = arg(&args, "--seed", 20260101);
     let log_every: u32 = arg(&args, "--log-every", 250);
     let explore: f32 = arg(&args, "--explore", 0.2);
     let lambda: f32 = arg(&args, "--lambda", 3.0);
-    let polish: u32 = arg(&args, "--polish", 4000);
+    // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
+    // (docs/07 §3).  The data shipped before 3-4 used 4,000.
+    let polish: u32 = arg(&args, "--polish", 32000);
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
@@ -38,12 +47,25 @@ fn main() {
     cfg.stack = arg(&args, "--stack", cfg.stack);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
-    let id = format!("cash6max-{}bb", cfg.stack.round() as i64);
+    // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
+    cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
+    cfg.cold_play = args.iter().any(|x| x == "--cold-play");
+    cfg.rake_pct = rake_pct;
+    cfg.rake_cap = rake_cap;
+    let id = format!("cash6max-{}bb{}", cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
     cfg.real.ip_mean = arg(&args, "--ip-mean", cfg.real.ip_mean);
     cfg.real.ip_slope = arg(&args, "--ip-slope", cfg.real.ip_slope);
     cfg.real.oop_mean = arg(&args, "--oop-mean", cfg.real.oop_mean);
     cfg.real.oop_slope = arg(&args, "--oop-slope", cfg.real.oop_slope);
     cfg.real.spr_scale = arg(&args, "--spr-scale", cfg.real.spr_scale);
+    // REFACTOR_PLAN 3-1: the realisation measured on solved flops (`gen_eqr --table-out`) instead of the hand-made one
+    let eqr_path: String = arg(&args, "--eqr", String::new());
+    if !eqr_path.is_empty() {
+        let text = std::fs::read_to_string(&eqr_path).unwrap_or_else(|e| panic!("{}: {}", eqr_path, e));
+        let table = tessera_solver::eqr::EqrTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", eqr_path, e));
+        eprintln!("EQR table: {}", eqr_path);
+        cfg.real.table = Some(std::sync::Arc::new(table));
+    }
 
     std::fs::create_dir_all("cache").ok();
     let cache = format!("cache/equity-{}-{}.bin", samples, seed);
@@ -103,7 +125,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let path = args[i + 1].clone();
         let hands: Vec<String> = args[i + 2].split(',').map(|s| s.to_string()).collect();
-        if let Some(n) = find_node(&pf, &path) {
+        if let Some(n) = find_key(&pf, &path).or_else(|| find_node(&pf, &path)) {
             let e = ev[n].as_ref().unwrap();
             let k = pf.game.k;
             println!("node {} path {} actions {:?}", n, path, pf.meta[n].actions);

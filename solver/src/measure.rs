@@ -25,7 +25,7 @@ pub struct FileEdge {
 pub struct FileNode {
     pub street: u8,
     pub inv: [f32; 2],
-    /// 0 decision, 1 chance
+    /// 0 decision, 1 chance, 2 river start (v3: the river is solved on the device; no edges)
     pub kind: u8,
     pub actor: u8,
     pub reach: f32,
@@ -34,9 +34,18 @@ pub struct FileNode {
     pub hands: Vec<u16>,
     pub weight: Vec<u8>,
     pub freq: Vec<u8>,
+    /// decision nodes: per hand of the bitmap, the raw equity against the opponent's range at the node (x255), the EV of
+    /// the best action (bb x64) and, per action, the loss against it (`postflop::decode_loss`; na x n)
+    pub eq: Vec<u8>,
+    pub best: Vec<i16>,
+    pub loss: Vec<u8>,
+    /// river starts (v3): both players' reach ranges (OOP, IP), quantized
+    pub ranges: Option<[QRange; 2]>,
 }
 
 pub struct Tsp1 {
+    /// 2, or 3 (REFACTOR_PLAN 3-3-5: no river node; the river starts hold the reach ranges)
+    pub version: u8,
     pub board: Vec<u8>,
     pub pot: f32,
     pub stack: f32,
@@ -74,14 +83,14 @@ impl Rd<'_> {
     }
 }
 
-/// Read a raw (not gzipped) `TSP1` v2 file (`docs/03-solution-format.md`).
+/// Read a raw (not gzipped) `TSP1` v2 or v3 file (`docs/03-solution-format.md`).
 pub fn parse_tsp1(bytes: &[u8]) -> Result<Tsp1, String> {
     let mut r = Rd { b: bytes, o: 0 };
     if r.take(4)? != b"TSP1" {
         return Err("not a TSP1 file".into());
     }
     let ver = r.u8()?;
-    if ver != 2 {
+    if ver != 2 && ver != 3 {
         return Err(format!("unsupported TSP1 version {}", ver));
     }
     let nb = r.u8()? as usize;
@@ -102,22 +111,40 @@ pub fn parse_tsp1(bytes: &[u8]) -> Result<Tsp1, String> {
             edges.push(FileEdge { kind: r.u8()?, amount: r.f32()?, code: r.i32()? });
         }
         let (mut hands, mut weight, mut freq) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut eq, mut best, mut loss) = (Vec::new(), Vec::new(), Vec::new());
+        let mut ranges = None;
+        if kind == 2 {
+            if ver < 3 || street != 1 || ne != 0 {
+                return Err("a river start in a file that cannot have one".into());
+            }
+            let mut one = || -> Result<QRange, String> {
+                let scale = r.f32()?;
+                let bm = r.take(NC.div_ceil(8))?.to_vec();
+                let hands: Vec<u16> = (0..NC).filter(|&h| (bm[h / 8] >> (h % 8)) & 1 == 1).map(|h| h as u16).collect();
+                let q = (0..hands.len()).map(|_| r.u16()).collect::<Result<Vec<u16>, String>>()?;
+                Ok(QRange { scale, hands, q })
+            };
+            ranges = Some([one()?, one()?]);
+        } else if kind > 2 {
+            return Err(format!("unknown node kind {}", kind));
+        }
         if kind == 0 {
             let bm = r.take(NC.div_ceil(8))?.to_vec();
             hands = (0..NC).filter(|&h| (bm[h / 8] >> (h % 8)) & 1 == 1).map(|h| h as u16).collect();
             let k = hands.len();
             weight = r.take(k)?.to_vec();
-            r.take(k)?; // equity
+            eq = r.take(k)?.to_vec();
             freq = r.take(ne * k)?.to_vec();
-            r.take(2 * k)?; // best EV
-            r.take(ne * k)?; // losses
+            let bb = r.take(2 * k)?;
+            best = (0..k).map(|j| i16::from_le_bytes([bb[2 * j], bb[2 * j + 1]])).collect();
+            loss = r.take(ne * k)?.to_vec();
         }
-        nodes.push(FileNode { street, inv, kind, actor, reach, edges, hands, weight, freq });
+        nodes.push(FileNode { street, inv, kind, actor, reach, edges, hands, weight, freq, eq, best, loss, ranges });
     }
     if r.o != bytes.len() {
         return Err(format!("{} trailing bytes", bytes.len() - r.o));
     }
-    Ok(Tsp1 { board, pot, stack, nodes })
+    Ok(Tsp1 { version: ver, board, pot, stack, nodes })
 }
 
 /// Pair every node of the rebuilt tree with its node in the file (`None` = not written: a rare line).
@@ -149,6 +176,8 @@ pub fn match_tree(tree: &Tree, f: &Tsp1) -> Result<Vec<Option<usize>>, String> {
                 }
                 children
             }
+            // v3: the river start holds ranges, no river card
+            (PKind::Chance { .. }, 2) if is_river_start(tn) => &[],
             (PKind::Chance { cards, children, .. }, 1) => {
                 if cards.len() != fnd.edges.len() || cards.iter().zip(&fnd.edges).any(|(&c, e)| c != e.kind) {
                     return bad("sampled cards");
@@ -284,7 +313,8 @@ pub enum Source {
 }
 
 pub struct Shipped {
-    /// starting ranges (OOP: weights of the root node; IP: weights of its first decision)
+    /// starting ranges (OOP: weights of the root node; IP: weights of its first decision, after
+    /// OOP's check or, if the file left that line out, after OOP's first kept action)
     pub prior: [Vec<f32>; 2],
     /// per tree node: na x NC (empty for non-decision nodes)
     pub strat: Vec<Vec<f32>>,
@@ -444,10 +474,17 @@ pub fn shipped_strategy(tree: &Tree, f: &Tsp1, map: &[Option<usize>], fallback: 
             source[ti] = Some(Source::Default);
         }
     }
-    // starting ranges
+    // starting ranges.  IP has not acted and no card is dealt before IP's first decision, so IP's
+    // weights there are its starting range whatever OOP did first.  Read them after OOP's check if
+    // the file has that node, else after the first OOP action that the file kept (OOP almost never
+    // checks: the check line is below `min_reach` and not written).
     let root = map[0].ok_or("root missing")?;
     let PKind::Decision { children, .. } = &tree.nodes[0].kind else { return Err("root is not a decision".into()) };
-    let ip_first = map[children[0] as usize].ok_or("IP's first decision missing")?;
+    let ip_first = children
+        .iter()
+        .filter(|&&c| matches!(tree.nodes[c as usize].kind, PKind::Decision { player: 1, .. }))
+        .find_map(|&c| map[c as usize])
+        .ok_or("IP's first decision missing")?;
     let mut prior = [vec![0f32; NC], vec![0f32; NC]];
     for (p, fi) in [(0usize, root), (1, ip_first)] {
         let fnd = &f.nodes[fi];
@@ -566,7 +603,8 @@ impl<'a> FullBr<'a> {
     fn walk(&mut self, ni: usize, board: &[u8], hp: &[u16], r0: &[f32], r1: &[f32], mode: Mode) -> Res {
         let tree: &'a Tree = self.tree;
         let node = &tree.nodes[ni];
-        let pot_total = tree.cfg.pot + node.inv[0] + node.inv[1];
+        // what a terminal pays out (the pot minus the rake, as `postflop.rs` pays it)
+        let pot_total = tree.cfg.pot_paid(node.inv);
         let rs = [r0, r1];
         match &node.kind {
             PKind::Fold { winner } => {
@@ -836,6 +874,46 @@ mod tests {
         assert!(got.pct > 0.0 && got.pct < 5.0, "{}", got.pct);
     }
 
+    /// OOP always bets, so the line "OOP checks" is never played and the file leaves out IP's decision
+    /// after a check (the one the starting ranges used to be read from; `3bp-btn-bb` 5c3d2h / 5c5d2h).
+    /// IP's starting range then comes from IP's decision after a bet, and the value still agrees
+    /// with `Solver::exploitability`.
+    #[test]
+    fn ip_range_without_the_check_line_in_the_file() {
+        let cfg = river_cfg();
+        let tree = build_tree(&cfg, &board("Ah 8d 7c 2s 3d"));
+        let PKind::Decision { acts, children, .. } = &tree.nodes[0].kind else { panic!("root is not a decision") };
+        assert_eq!(acts[0].kind, 1, "first root action is the check");
+        let mut lock = vec![0f32; acts.len() * NC];
+        lock[NC..2 * NC].iter_mut().for_each(|x| *x = 1.0);
+        let mut s = Solver::new(&tree, &ranges());
+        s.lock_node(0, lock).unwrap();
+        for _ in 0..200 {
+            s.iterate();
+        }
+        s.finalize_avg();
+        let ev = s.evaluate();
+        let f = parse_tsp1(&export(&tree, &ev, 0.004)).unwrap();
+        let map = match_tree(&tree, &f).unwrap();
+        assert!(map[children[0] as usize].is_none(), "the check line must be missing from the file");
+        assert!(map[children[1] as usize].is_some());
+        let sh = shipped_strategy(&tree, &f, &map, Fallback::Passive).unwrap();
+        // the range read from the file is the solver's starting range, quantized like the file
+        for p in 0..2 {
+            for h in 0..NC {
+                let w = s.prior[p][h];
+                let want = if w >= 0.01 { (w.clamp(0.0, 1.0) * 255.0).round() / 255.0 } else { 0.0 };
+                assert!((sh.prior[p][h] - want).abs() < 1e-6, "player {} hand {}: {} vs {}", p, h, sh.prior[p][h], want);
+            }
+        }
+        let mut ref_solver = Solver::new(&tree, &sh.prior);
+        ref_solver.avg = sh.strat.clone();
+        let want = 100.0 * ref_solver.exploitability() / cfg.pot;
+        let got = FullBr::new(&tree, &sh.strat, &sh.prior, Assign::Nearest).exploitability();
+        assert!(close(got.pct, want), "measured {}% vs Solver::exploitability {}%", got.pct, want);
+        assert!((got.base[0] + got.base[1] - cfg.pot).abs() < 1e-3, "constant sum {:?}", got.base);
+    }
+
     /// a strategy far from equilibrium (everybody always checks / calls) is heavily exploitable,
     /// and the value still agrees with `Solver::exploitability`
     #[test]
@@ -873,6 +951,21 @@ mod tests {
         let got = FullBr::new(&tree, &s.avg, &s.prior, Assign::Nearest).exploitability();
         assert!(close(got.pct, want), "{} vs {}", got.pct, want);
         assert!(want > 0.05, "the test needs an unconverged strategy: {}", want);
+    }
+
+    /// REFACTOR_PLAN 3-2: with rake the measure pays the same terminals as the solver (turn start, every river, bets
+    /// and all-ins), so it still equals `Solver::exploitability`, and the base values add up to less than the pot
+    #[test]
+    fn all_cards_tree_with_rake_matches_in_sample() {
+        let cfg = Config { pot: 8.0, stack: 20.0, bets: [vec![], vec![0.5], vec![0.75]], raise_sizes: [false; 3], allow_allin: true, river_cards: 48, rake_pct: 5.0, rake_cap: 1.5, ..Config::default() };
+        let tree = build_tree(&cfg, &board("Ks 9h 5h 2d"));
+        let mut s = solve(&tree, 40);
+        let want = 100.0 * s.exploitability() / cfg.pot;
+        let got = FullBr::new(&tree, &s.avg, &s.prior, Assign::Nearest).exploitability();
+        assert!(close(got.pct, want), "{} vs {}", got.pct, want);
+        // every terminal pays 5% of its pot (0.4bb for the 8bb pot) up to 1.5bb
+        let sum = got.base[0] + got.base[1];
+        assert!(sum < cfg.pot - 0.4 + 1e-3 && sum > cfg.pot - 1.5 - 1e-3, "base {:?}", got.base);
     }
 
     /// same from the flop: every turn and river card, flop all-ins over all 1,176 run-outs
@@ -939,5 +1032,259 @@ mod tests {
         // the stratum rule takes the sample of the card's own stratum
         assert_eq!(assign_card(&fl, &cards, card("Ac"), Assign::Stratum), 0);
         assert_eq!(assign_card(&fl, &cards, card("2s"), Assign::Stratum), 5);
+    }
+
+    /// a flop tree with 5 turn x 2 river cards, solved without river averages (plan B's precomputation)
+    fn v3_tree() -> Tree {
+        let cfg = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: true, turn_cards: 5, river_cards: 2, flop_runouts: 24, ..Config::default() };
+        build_tree(&cfg, &board("Ks 7d 2c"))
+    }
+
+    fn solve_b<'t>(tree: &'t Tree, ranges: &[Vec<f32>; 2], iters: u32) -> Solver<'t> {
+        let mut s = Solver::with_options(tree, ranges, SolverOptions { no_average_from: 2, ..Default::default() });
+        for _ in 0..iters {
+            s.iterate();
+        }
+        s.finalize_avg();
+        s
+    }
+
+    /// a decision node's street, investments, actor, reach, actions (kind, amount) and hands / weights / frequencies
+    type DecisionFields<'a> = (u8, [u32; 2], u8, u32, Vec<(u8, u32)>, &'a [u16], &'a [u8], &'a [u8]);
+
+    /// the fields of a decision node that v2 and v3 write alike (not the child codes)
+    fn decision_fields(n: &FileNode) -> DecisionFields<'_> {
+        (n.street, n.inv.map(f32::to_bits), n.actor, n.reach.to_bits(), n.edges.iter().map(|e| (e.kind, e.amount.to_bits())).collect(), &n.hands, &n.weight, &n.freq)
+    }
+
+    /// (3-3-5) `TSP1` v3 written and read back: the flop / turn decision nodes are v2's, no river node, every river
+    /// start holds both reach ranges (u16 to within half a step, the combos quantized to 0 left out), and the file
+    /// pairs with the tree (`match_tree`)
+    #[test]
+    fn v3_round_trip() {
+        let tree = v3_tree();
+        let mut s = solve_b(&tree, &ranges(), 40);
+        let ev = s.evaluate();
+        let starts = s.river_starts().unwrap();
+        assert_eq!(starts.len(), tree.nodes.iter().filter(|n| is_river_start(n)).count());
+        let f2 = parse_tsp1(&export(&tree, &ev, 0.0)).unwrap();
+        let bytes = export_v3(&tree, &ev, &starts, 0.0);
+        let f3 = parse_tsp1(&bytes).unwrap();
+        assert_eq!((f2.version, f3.version), (2, 3));
+        assert_eq!((&f3.board, f3.pot, f3.stack), (&tree.board, tree.cfg.pot, tree.cfg.stack));
+        assert!(f3.nodes.iter().all(|n| n.street < 2), "no river node");
+        let d2: Vec<_> = f2.nodes.iter().filter(|n| n.kind == 0).map(decision_fields).collect();
+        let d3: Vec<_> = f3.nodes.iter().filter(|n| n.kind == 0).map(decision_fields).collect();
+        assert!(d2.len() > 50);
+        assert!(d2 == d3, "the decision nodes are v2's");
+        // v2 has no river start: its edges there are "not stored"
+        let to_start = |f: &Tsp1| f.nodes.iter().flat_map(|n| &n.edges).filter(|e| e.code >= 0 && f.nodes[e.code as usize].kind == 2).count();
+        assert_eq!(to_start(&f3), starts.len());
+        assert_eq!(to_start(&f2), 0);
+        let map = match_tree(&tree, &f3).unwrap();
+        let mut widest = 0;
+        for rs in &starts {
+            let fnode = &f3.nodes[map[rs.node as usize].expect("every river start is written at min_reach 0")];
+            assert_eq!((fnode.kind, fnode.street, fnode.actor, fnode.reach.to_bits()), (2, 1, 255, rs.reach.to_bits()));
+            assert_eq!(fnode.inv, tree.nodes[rs.node as usize].inv);
+            let fr = fnode.ranges.as_ref().unwrap();
+            for p in 0..2 {
+                let (want, got) = (&rs.ranges[p], &fr[p]);
+                let scale = want.iter().copied().fold(0f32, f32::max);
+                assert_eq!(got.scale.to_bits(), scale.to_bits());
+                let dense = got.dense();
+                for h in 0..NC {
+                    assert!((dense[h] - want[h]).abs() <= scale * (0.5 / RANGE_Q + 1e-6), "start {} player {} combo {}: {} vs {}", rs.node, p, h, dense[h], want[h]);
+                    assert_eq!(got.hands.contains(&(h as u16)), (want[h] / scale * RANGE_Q).round() >= 1.0);
+                }
+                assert_eq!(QRange::new(&dense), *got, "stable when written again");
+                widest = widest.max(got.hands.len());
+            }
+        }
+        assert!(widest > 100, "{}", widest);
+        // truncated or with a river start in a v2 file: refused
+        assert!(parse_tsp1(&bytes[..bytes.len() - 1]).is_err());
+        let mut v2 = bytes.clone();
+        v2[4] = 2;
+        assert!(parse_tsp1(&v2).is_err());
+    }
+
+    /// (3-3-5) v3's `min_reach` is the reach given the dealt cards: a turn line played often enough on its card stays,
+    /// though its share of the whole deal (the v2 measure) is smaller
+    #[test]
+    fn v3_min_reach_is_conditional_on_the_cards() {
+        let tree = v3_tree();
+        let mut s = solve_b(&tree, &ranges(), 40);
+        let ev = s.evaluate();
+        let starts = s.river_starts().unwrap();
+        let min = 0.05;
+        let f2 = parse_tsp1(&export(&tree, &ev, min)).unwrap();
+        let f3 = parse_tsp1(&export_v3(&tree, &ev, &starts, min)).unwrap();
+        let map = match_tree(&tree, &f3).unwrap();
+        let cond = |i: usize| match &tree.nodes[i].kind {
+            PKind::Decision { .. } => ev[i].as_ref().map(|e| e.reach / tree.nodes[i].chance_p),
+            _ => starts.iter().find(|x| x.node as usize == i).map(|x| x.cond_reach),
+        };
+        let (mut kept, mut cut) = (0, 0);
+        for (i, n) in tree.nodes.iter().enumerate() {
+            if n.street == 2 || !(matches!(n.kind, PKind::Decision { .. }) || is_river_start(n)) {
+                continue;
+            }
+            match map[i] {
+                Some(_) => {
+                    assert!(cond(i).unwrap() >= min, "node {} kept below the threshold", i);
+                    kept += 1;
+                }
+                // a node left out under a written parent is below the threshold
+                None if (0..i).any(|p| map[p].is_some() && matches!(&tree.nodes[p].kind, PKind::Decision { children, .. } | PKind::Chance { children, .. } if children.contains(&(i as u32)))) => {
+                    assert!(cond(i).unwrap_or(0.0) < min, "node {} left out above the threshold", i);
+                    cut += 1;
+                }
+                None => {}
+            }
+        }
+        assert!(kept > 20 && cut > 5, "{} kept, {} cut", kept, cut);
+        let turn = |f: &Tsp1| f.nodes.iter().filter(|n| n.kind == 0 && n.street == 1).count();
+        assert!(turn(&f3) > turn(&f2), "v3 {} turn nodes, v2 {}", turn(&f3), turn(&f2));
+    }
+
+    /// the starting ranges of the web test's `TSP1` v3 file: few combos, mixed weights
+    fn fixture_ranges() -> [Vec<f32>; 2] {
+        let mut r = [vec![0f32; NC], vec![0f32; NC]];
+        for h in 0..NC {
+            if h % 53 == 0 {
+                r[0][h] = (h % 4 + 1) as f32 / 4.0;
+            }
+            if h % 59 == 3 {
+                r[1][h] = (h % 3 + 1) as f32 / 3.0;
+            }
+        }
+        r
+    }
+
+    /// (3-3-5) the small `TSP1` v3 file read by the web tests (`web/src/lib/__tests__/fixtures/tsp1-v3.bin`) and what
+    /// they expect of it (`tsp1-v3.json`, from this reader): both must be what this code writes now.  After a deliberate
+    /// format change, rewrite them with `TESSERA_WRITE_FIXTURES=1 cargo test --release v3_fixture`.
+    #[test]
+    fn v3_fixture_for_the_web_tests() {
+        let cfg = Config { pot: 6.0, stack: 30.0, bets: [vec![], vec![0.5], vec![0.5]], raise_sizes: [false; 3], allow_allin: false, turn_cards: 2, river_cards: 2, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&cfg, &board("Qs Jd 6s"));
+        let mut s = solve_b(&tree, &fixture_ranges(), 50);
+        let ev = s.evaluate();
+        let starts = s.river_starts().unwrap();
+        let bytes = export_v3(&tree, &ev, &starts, 0.0);
+        let f = parse_tsp1(&bytes).unwrap();
+        let mut boards: Vec<Vec<u8>> = vec![f.board.clone(); f.nodes.len()];
+        for (i, n) in f.nodes.iter().enumerate() {
+            for e in n.edges.iter().filter(|e| e.code >= 0) {
+                let mut b = boards[i].clone();
+                if n.kind == 1 {
+                    b.push(e.kind);
+                }
+                boards[e.code as usize] = b;
+            }
+        }
+        let num = |x: f64| format!("{}", (x * 1e6).round() / 1e6);
+        let mut dec = Vec::new();
+        let mut rs = Vec::new();
+        for (i, n) in f.nodes.iter().enumerate() {
+            if n.kind == 0 {
+                let w: f64 = n.weight.iter().map(|&x| x as f64 / 255.0).sum();
+                dec.push(format!("{{\"id\":{},\"street\":{},\"actor\":{},\"n\":{},\"weightSum\":{}}}", i, n.street, n.actor, n.hands.len(), num(w)));
+            }
+            if let Some(r) = &n.ranges {
+                let dense = [r[0].dense(), r[1].dense()];
+                // a river card that removes combos of OOP's range: a card of its heaviest combo
+                let top = r[0].hands[(0..r[0].q.len()).max_by_key(|&j| r[0].q[j]).unwrap()];
+                let card = ct().cards[top as usize].0;
+                let dealt = [zero_card(&dense[0], card), zero_card(&dense[1], card)];
+                let sum = |v: &[f32]| v.iter().map(|&x| x as f64).sum::<f64>();
+                let cnt = |v: &[f32]| v.iter().filter(|&&x| x > 0.0).count();
+                rs.push(format!(
+                    "{{\"id\":{},\"inv\":[{},{}],\"reach\":{},\"board\":{:?},\"n\":[{},{}],\"sum\":[{},{}],\"card\":{},\"dealtN\":[{},{}],\"dealtSum\":[{},{}]}}",
+                    i,
+                    n.inv[0],
+                    n.inv[1],
+                    num(n.reach as f64),
+                    boards[i],
+                    r[0].hands.len(),
+                    r[1].hands.len(),
+                    num(sum(&dense[0])),
+                    num(sum(&dense[1])),
+                    card,
+                    cnt(&dealt[0]),
+                    cnt(&dealt[1]),
+                    num(sum(&dealt[0])),
+                    num(sum(&dealt[1]))
+                ));
+            }
+        }
+        let json = format!("{{\n\"version\":3,\"board\":{:?},\"pot\":{},\"stack\":{},\"nodes\":{},\n\"decisions\":[\n{}\n],\n\"riverStarts\":[\n{}\n]\n}}\n", f.board, f.pot, f.stack, f.nodes.len(), dec.join(",\n"), rs.join(",\n"));
+        assert!(rs.len() == 6 && dec.len() == 10, "{} river starts, {} decisions", rs.len(), dec.len());
+        assert!(bytes.len() < 8000, "{} bytes", bytes.len());
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/lib/__tests__/fixtures");
+        let (bin, js) = (dir.join("tsp1-v3.bin"), dir.join("tsp1-v3.json"));
+        if std::env::var_os("TESSERA_WRITE_FIXTURES").is_some() {
+            std::fs::write(&bin, &bytes).unwrap();
+            std::fs::write(&js, &json).unwrap();
+        }
+        assert!(std::fs::read(&bin).ok().as_deref() == Some(&bytes[..]), "{} is not what the writer makes now", bin.display());
+        assert_eq!(std::fs::read_to_string(&js).unwrap_or_default(), json, "{}", js.display());
+    }
+
+    /// wide deterministic ranges (~45 % of the combos, partial weights): river solves about as big as the shipped SRP's
+    fn wide_ranges() -> [Vec<f32>; 2] {
+        let oop = (0..NC).map(|h| (h * 7919 + 13) % 100).map(|x| if x < 48 { (x % 4 + 1) as f32 / 4.0 } else { 0.0 }).collect();
+        let ip = (0..NC).map(|h| (h * 104_729 + 7) % 100).map(|y| if y < 42 { (y % 3 + 1) as f32 / 3.0 } else { 0.0 }).collect();
+        [oop, ip]
+    }
+
+    /// (3-3-6) The `TSP1` v3 file that the web tests open in place of `srp-btn-bb`'s As7d2c
+    /// (`web/src/lib/__tests__/fixtures/tsp1-v3-e2e.bin`; never shipped): that scenario's pot and stack, a small flop /
+    /// turn (no flop bet, 2 turn cards) and `Config::default()`'s river settings, which are what the device solves the
+    /// river with (`RIVER_SETTINGS` in web/src/lib/postflop/river.ts).  Plus one river solved alone from the file's
+    /// (quantized) ranges exactly as the device does it (`river_tree_of`, `Solver::new` set to `alt-dcfr` with no
+    /// average restart (REFACTOR_PLAN 3-3-4, `docs/14` §18), export with `min_reach` 0): `tsp1-v3-river.bin`, its river
+    /// start / card / iterations / update in `tsp1-v3-river.json`.  The web test solves the same river with the WebAssembly build and compares.
+    /// Rewrite with `TESSERA_WRITE_FIXTURES=1 cargo test --release v3_e2e_fixture`.
+    #[test]
+    fn v3_e2e_fixture_for_the_web_tests() {
+        use crate::allcards::{river_tree_of, run_iterations, Plan};
+        let d = Config::default();
+        let cfg = Config { bets: [vec![], d.bets[1].clone(), d.bets[2].clone()], raise_sizes: [false, false, d.raise_sizes[2]], turn_cards: 2, river_cards: 2, flop_runouts: 24, ..d };
+        let tree = build_tree(&cfg, &board("As 7d 2c"));
+        let mut s = solve_b(&tree, &wide_ranges(), 30);
+        let ev = s.evaluate();
+        let starts = s.river_starts().unwrap();
+        let (bytes, map) = export_v3_with_map(&tree, &ev, &starts, 0.004);
+        let f = parse_tsp1(&bytes).unwrap();
+        let n_starts = f.nodes.iter().filter(|n| n.ranges.is_some()).count();
+        assert!(n_starts >= 4, "{} river starts", n_starts);
+        assert!(bytes.len() < 160_000, "{} bytes", bytes.len());
+
+        // the device's solve of one river: the first river start after a turn check-check, river card Kh (or the next free one)
+        let at = f.nodes.iter().position(|n| n.ranges.is_some() && n.inv == [0.0, 0.0]).unwrap();
+        let node = map[at] as usize;
+        let on_board = &tree.nodes[node].board;
+        let card = ["Kh", "Qh", "Jh", "Th"].into_iter().map(card).find(|c| !on_board.contains(c)).unwrap();
+        let r = f.nodes[at].ranges.as_ref().unwrap();
+        let alone = river_tree_of(&tree, node, card);
+        let iters = 300;
+        let mut a = Solver::new(&alone, &[zero_card(&r[0].dense(), card), zero_card(&r[1].dense(), card)]);
+        a.set_update(Update::AltDcfr);
+        run_iterations(&mut a, &Plan { iters, reset_at: None, every: 0 }, None, None, &mut |_| {}).unwrap();
+        a.finalize_avg();
+        let river = export(&alone, &a.evaluate(), 0.0);
+        assert!(river.len() < 80_000, "{} bytes", river.len());
+        let json = format!("{{\"riverStart\":{},\"card\":{},\"iterations\":{},\"resetAt\":0,\"update\":\"{}\",\"pot\":{},\"stack\":{}}}\n", at, card, iters, Update::AltDcfr.name(), alone.cfg.pot, alone.cfg.stack);
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/src/lib/__tests__/fixtures");
+        let files = [(dir.join("tsp1-v3-e2e.bin"), bytes), (dir.join("tsp1-v3-river.bin"), river), (dir.join("tsp1-v3-river.json"), json.into_bytes())];
+        for (path, b) in &files {
+            if std::env::var_os("TESSERA_WRITE_FIXTURES").is_some() {
+                std::fs::write(path, b).unwrap();
+            }
+            assert!(std::fs::read(path).ok().as_deref() == Some(&b[..]), "{} is not what the writer makes now", path.display());
+        }
     }
 }

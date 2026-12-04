@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { loadManifest, loadNode, walk } from "./helpers";
-import { buildQuestion, judge, playOutOpponents, rngOrder, sampleHandClass, stepsTo } from "../practice/engine";
+import { loadManifest, loadManifestFor, loadNode, walk } from "./helpers";
+import { buildQuestion, judge, playOutOpponents, rngOrder, sampleHandClass, shortcutFor, stepsTo } from "../practice/engine";
 import { DEFAULT_FILTER, candidateNodes, pickHand, pickNode } from "../practice/sampler";
 import { sessionStats } from "../practice/session";
 import { classByName } from "../poker/hands";
 import { mulberry32 } from "../util/rng";
-import { ActionKind } from "../solution/types";
+import { ActionKind, Terminal } from "../solution/types";
 
 const m = loadManifest();
 const src = { manifest: m, node: async (id: number) => loadNode(m, id) };
@@ -98,6 +98,17 @@ describe("practice engine", () => {
     expect(Math.floor(h / 13)).toBe(h % 13); // pairs only
   });
 
+  it("at 40bb every question for the big blind facing an open has five options (what e2e/sizes.spec.ts relies on)", () => {
+    // no open-shove above 25bb (open_jam_max), so the BB always faces a raise: fold, call, the two 3-bets, the re-shove.
+    // At 20bb a quarter of these questions face an open-shove (fold or call only)
+    const m40 = loadManifestFor(40);
+    const nodes = candidateNodes(m40, { ...DEFAULT_FILTER, seats: [5], spots: ["vsOpen"] });
+    expect(nodes.length).toBe(5);
+    for (const id of nodes) {
+      expect(m40.nodes[id].actions.map((a) => a.kind), `node ${id}`).toEqual([ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.Raise, ActionKind.AllIn]);
+    }
+  });
+
   it("session statistics", () => {
     const s = sessionStats([
       { grade: "best", score: 100, evLoss: 0 },
@@ -111,5 +122,18 @@ describe("practice engine", () => {
     expect(s.totalScore).toBe(325);
     expect(s.accuracy).toBe(0.75);
     expect(s.byGrade.mistake).toBe(1);
+  });
+});
+
+describe("keyboard shortcuts", () => {
+  it("a second 3-bet size is answered by the number key of its place (REFACTOR_PLAN 3-4)", () => {
+    // the big blind facing a button open at 20bb: fold, call, 3-bet to 9 or 11, all-in
+    const act = (kind: ActionKind, to: number) => ({ kind, to, child: -1, term: Terminal.Fold });
+    const acts = [act(ActionKind.Fold, 0), act(ActionKind.Call, 2.5), act(ActionKind.Raise, 9), act(ActionKind.Raise, 11), act(ActionKind.AllIn, 20)];
+    let raises = 0;
+    const keys = acts.map((a, i) => shortcutFor(a, a.kind === ActionKind.Raise ? raises++ : 0, i));
+    expect(keys).toEqual(["F", "C", "R", "4", "A"]);
+    // the number keys pick the action at that place (preflopDrill.shortcuts: "1" is the first action)
+    expect(acts[Number(keys[3]) - 1].to).toBe(11);
   });
 });

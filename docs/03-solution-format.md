@@ -31,7 +31,7 @@
   "id": "cash6max-100bb",
   "players": ["UTG","HJ","CO","BTN","SB","BB"],
   "stack": 100, "blinds": [0.5, 1],
-  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 4000, "brGainMax": 0.001, "real": {…} },
+  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 32000, "brGainMax": 0.00001, "real": {…} },
   "chunks": ["root","sb-limp","sb-open","btn-open","co-open","hj-open","utg-open"],
   "nodes": [
     // [actor, reach, chunkIndex, [[kind, to, child, term], ...]]
@@ -48,8 +48,16 @@
 | `to` | レイズ後の総額(bb)。コールは合わせる額。フォールドは0 |
 | `child` | 次のノードID。`-1`=終端、`-2`=ほぼ選ばれず枝刈り |
 | `term` | 終端の種類: 0 全員フォールド / 1 ヘッズアップでフロップ / 2 オールイン / 3 3人でフロップ / `-1` 非終端 |
+| `rake` | （REFACTOR_PLAN 3-2 で追加。レーキありの解だけ）解を求めたときのレーキ `{"pct":5,"cap":3}`。`pct` はポットの %、`cap` は上限（bb、`null` は上限なし）。**項目が無ければレーキなし**（3-2 より前に作った解はすべてこれ。`blinds` の直後に書く） |
 
 ポット・各人の投入額・フォールド状況は、ルートからアクションを再生して**クライアントで計算**する（`web/src/lib/solution/tree.ts`）。マニフェストが小さく保てる。
+
+### 解の ID とレーキ（REFACTOR_PLAN 3-2）
+
+- 解の ID は `cash6max-<stack>bb` に、レーキありのときだけ `-r<pct>` と、上限があれば `c<cap>` を続ける（`solver/src/rake.rs` の `id_suffix`。数は小数 2 桁まで、末尾の 0 は書かない）。例: `cash6max-100bb-r5c3`（ポットの 5%、上限 3bb）、`cash6max-100bb-r5`（5%、上限なし）、`cash6max-100bb-r4.5c0.6`。
+- **レーキなしの ID は今までどおり**（`cash6max-100bb`）。記録の `solution` に入っている旧 ID の意味は変わらない。
+- レーキの取り方（ソルバーの終端利得）: プリフロップで全員フォールドして終わる手は 0（no flop, no drop）。フロップへ進む終端（EQR で評価するもの・オールイン）は、その終端のポット（降りた人の投入額を含む）の `pct`%、上限 `cap`。ポストフロップの解は全終端がフロップを見ているので、勝った人が受け取るポット（フロップ前のポット + 2 人がそろえた額。誰もコールしなかったベットは戻るので含めない）の `pct`%、上限 `cap`。2 人の受け取りの合計 = ポット − レーキ。
+- アプリはこの ID を組み立てない。どの深度・レーキの解があるかは `index.json` のカタログ（下）から引く。
 
 席の数は `players` の長さ n で決まる（REFACTOR_PLAN 2-5、`web/src/lib/solution/seats.ts`）。席番号はプリフロップの手番順で、後ろ 2 席がブラインド（SB = n-2、BB = n-1）、BTN は SB の 1 つ前（2 人のときは SB が BTN）。フロップ以降は SB から（2 人のときは BB から）。今の出荷データは 6 席だけで、記録の席番号（0 = UTG … 5 = BB）の意味は変わらない。プリフロップソルバー（`solver/src/preflop.rs`）はまだ 6 席固定。
 
@@ -88,9 +96,12 @@ record:
 | `game` | `"cash"`（プリフロップソルバーはキャッシュゲームだけを作る。マニフェストには項目が無い） |
 | `players` | 席の数（`manifest.players` の長さ） |
 | `stack` | 有効スタック（bb、`manifest.stack`） |
+| `rake` | （REFACTOR_PLAN 3-2 で追加）`manifest.rake` の写し。**レーキありの解だけ**に付く。無ければレーキなし（今の出荷データはすべて無し） |
 | `build` | ビルド ID（上記。各項目の最後に書く） |
 
 アプリの深度の一覧（`DEPTHS`）・解の ID（`solutionId`）・深度（`depthOf`）・「プリフロップの解か」は、すべて `lib/solution/catalog.ts` がこの一覧から作る。解の ID の文字列をほかで組み立てたり、正規表現で深度を取り出したりしない。今は 1 深度に 1 つの解（`data` のテストが検査する）。
+
+レーキ（REFACTOR_PLAN 3-2）: 解は「深度 + レーキ」で選ぶ（`solutionIdWithRake(depth, rakeKey)`。そのレーキの解がその深度に無ければレーキなしの解）。設定（`Settings.rake`）はレーキの短い名前（`rakeKey`: レーキなし `"0"`、`"5/3"` = 5%・上限 3bb、`"5/-"` = 上限なし）を持つ。画面のレーキの選択（`RakePicker`）は、**同じ深度・同じ卓（`game`・`players`）に 2 種類以上のレーキの解があるときだけ**出る（`rakeChoices`）。今の出荷データはレーキなしだけなので出ない。`data` のテストが「カタログの `rake` = マニフェストの `rake`」と「卓・深度・レーキの組が重複しない」を検査する。
 
 ## ポストフロップ: `TSP1` v2（1フロップ=1ファイル）
 
@@ -118,11 +129,39 @@ node × nNodes (DFS順):
 ```
 - コンボ番号は `a<b` の順に 0..1325（`a=rank*4+suit`）。ボードと重なるコンボはレンジに入らない。
 - EV(action) = `best − loss`。ハンド単位で「その手でこのノードに来た条件付き」の期待値（初期ポットの取り分を含む）。
-- 1フロップ(全ライン)で約0.15〜0.3MB(gzip)、3シナリオ×21フロップで計14.3MB。PWAでは `index.json` のみ事前キャッシュし、各フロップは開いたときにキャッシュする。
+- 1フロップ(全ライン)で約0.15〜0.3MB(gzip)、3シナリオ×21フロップで計14.3MB（3-3-7 より前の出荷データ。いまの出荷データは下の v3 で、1 フロップ 0.7〜4.6MB、計 113MB）。PWAでは `index.json` のみ事前キャッシュし、各フロップは開いたときにキャッシュする。
+
+## ポストフロップ: `TSP1` v3（リバーは端末で解く。REFACTOR_PLAN 3-3-5）
+
+3-3 の B 案（[14](14-postflop-all-cards.md)）のための形式。全ターン 49 枚 × 全リバー 48 枚で解いた解のうち、**フロップ・ターンの決定ノードだけ**を書き、リバーのノードは書かない。代わりに、各ラインの「リバー開始点」（ターンが終わってリバーのカードを配るチャンスノード）に**両者の到達レンジ**を書く。利用者がリバーのカードを選ぶと、端末はそのカードを含むコンボを 0 にしたレンジでリバー単独の木を WASM で解く（3-3-6）。出荷データ（`web/public/postflop`）は、3-3-7 で `gen_postflop --all-cards` が書いた v3（63 フロップ、gzip で計 113MB）に差し替えた。**`.bin.gz` は git に入れず、GitHub の Release に置く**（REFACTOR_PLAN 4-5）。`web/data.lock.json` が Release と tar の SHA-256 を名指しし、`npm run data:fetch`（`test`・`validate:data`・`build` の前に自動）が取ってきて、各ファイルを `index.json` の `build` と照らす。`index.json` は git に入れる。v2 は読めるまま（Solve 画面の保存データ・テストの固定ファイル）。
+
+```
+"TSP1" | u8 version=3 | u8 nBoard(3) | u8 board[nBoard] | f32 pot | f32 stack | u16 nNodes      ← v2 と同じ
+node × nNodes (DFS順):
+  u8 street | f32 inv0 | f32 inv1 | u8 kind | u8 actor | f32 reach | u8 nEdges | edge × nEdges   ← v2 と同じ
+  kind 0 (decision): v2 と同じ（bitmap・weight・eq・freq・best・loss）
+  kind 1 (chance)  : v2 と同じ（フロップの終わりでターンを配るノード。edge.kind = ターンのカード）
+  kind 2 (リバー開始点): street=1、actor=255、nEdges=0（リバーのカードは書かない）。続けて OOP、IP の順に:
+    f32 scale                 このレンジの最大値
+    u8 bitmap[166]            量子化した値が 0 でないコンボ(1326bit。v2 の bitmap と同じ並び)
+    u16 q[n]                  bitmap のコンボごとの値。到達 = q / 65535 × scale
+```
+
+- **v2 との違いは 3 点だけ**: version が 3、ノードの種類 2（リバー開始点）がある、street 2（リバー）のノードが無い。決定ノードとターンのチャンスノードのバイト列は、同じ解から書いた v2 と同じ（子の番号を除く。テスト `v3_round_trip`）。ターンのチャンスノードは 49 枚すべての辺を持つ（低い到達で書かないターンは code -2）。決定ノードの辺がリバー開始点を指すときは、その番号（≥0）。書かないリバー開始点は v2 と同じく -2。ノード数は u16 のまま（SRP の As7d2c で 838。`min_reach` 0 で全部書いても決定 約 2,700 + リバー開始点 1,323 で 65,535 に遠い）。
+- **到達レンジの定義**: そのリバー開始点に来たときの各プレイヤーの到達。開始時のレンジ（ボードと重なるコンボは 0）× そのラインでの自分の戦略（フロップ・ターンの平均戦略）の積で、ターンのカードを含むコンボは 0。**リバーのカードはまだ配っていない**ので、カード r のリバーを解くときは r を含むコンボを 0 にする（リバーのカードで変わるのはこのブロックだけなので、リバー開始点ごとに 1 組で足りる）。ソルバーの walk が運ぶ値とビット単位で同じ計算（`postflop.rs` の `river_starts`、`allcards.rs` の `upstream_river_starts`。テスト `upstream_ranges_are_the_ranges_of_the_resolve` が、`resolve_river` の解き直しで各リバーに入るレンジと全カードでビット一致することを確かめる）。相手の信念の更新は、相手の到達レンジそのものに含まれている（端末はこの 2 本から、リバーの開始時のポット・スタックで解く）。
+- **量子化**: プレイヤーごとに最大値 `scale` で割って 0..65535 に丸める（線形、`round(r / scale × 65535)`）。0 に丸まったコンボは bitmap に入れない。誤差はコンボごとに `scale / 131070` 以下。既存の `weight`（u8、0.01 未満を捨てる）は低い到達のラインで粗すぎるので使わない（[14](14-postflop-all-cards.md) §3）。1,326 幅の u16 を密に書く案とサイズを比べ、bitmap + u16 にした（[14](14-postflop-all-cards.md) §10）。
+- **reach**: 決定ノードとリバー開始点は v2 と同じ定義（両者のレンジとカードの確率を含む、そのラインが起きる確率）。v2 のチャンスノードは常に 1.0。
+- **書き出す範囲（`min_reach`）**: v3 では「**配ったカードを条件にした到達**」（`reach / そこまでのカードの確率`。ターンのノードならそのターンのカードが出たときにそのラインに来る確率）で判定する（既定 0.4%）。v2 の判定（カード込みの到達）のままだと、ターンが 49 枚になると 1 枚あたりの到達が 1/49 になり、ほぼ全部落ちる（テスト `v3_min_reach_is_conditional_on_the_cards`）。リバー開始点も同じ条件つきの到達で判定する。
+- **読み込み**: Rust は `measure.rs` の `parse_tsp1`（v2・v3 両方。`FileNode::ranges`、`QRange::dense`）、web は `lib/postflop/decode.ts` の `decodeFlop`（v2・v3 両方。`PfFlop.version`、リバー開始点は `type: "chance"`・辺なし・`riverStart`）。`riverStartRanges(flop, nodeId, riverCard)` が、選んだリバーのカードのコンボを 0 にした両者のレンジ（1,326 幅）を返す（ボード上のカードや、リバー開始点でないノードは `null`）。固定データ: `web/src/lib/__tests__/fixtures/tsp1-v3.bin`（Rust のテスト `v3_fixture_for_the_web_tests` が書き、一致を検査する）。
+- **互換**: v2 のファイルはそのまま読める。v2 の読み手（3-3-5 より前のアプリ）は version 3 を拒否する。`index.json` の形は変えない（`turnCards` 49・`riverCards` 48 で全カードの解と分かる）。`gen_postflop --all-cards` はフロップごとに `<n>.bin` と `<n>.stats.json` をすぐ書き、`index.json` を書き直す（中断しても済んだフロップは失わず、再実行で飛ばす）。
+
+### ベットのサイズ（`scenarios[].bets`）
+
+各シナリオは、解いたときのベットのサイズを `bets` に持つ（REFACTOR_PLAN 3-4。`gen_postflop --sizes` が書く）。フロップ・ターン・リバーの順に、ポットに対する割合の一覧（例: 今のサイズは `[[0.33,0.75],[0.66],[0.5,1]]`）。端末のリバーの解き直しは、このリバーのサイズで木を作る（`lib/postflop/river.ts` の `riverBets`）。`measure_exploit` も、このサイズで木を作り直して測る。**`bets` の無い `index.json`（3-4 より前に書いたもの）は今のサイズ**として読む（`RIVER_SETTINGS`・`Config::default()`）。項目を足しただけで、ほかの項目の意味は変えていない。リバーの解き直しのキャッシュのキーは、リバーのサイズが今のサイズと違うときだけ、その一覧を含む（今のデータで解いたリバーのキーは変わらない）。
 
 ### シナリオの接続条件（`scenarios[].pre`）
 
-各シナリオは、どのプリフロップのラインの続きかを `pre` に持つ（REFACTOR_PLAN 2-4。`gen_postflop` が `SCENARIOS` とプリフロップ解の金額から書く）。
+各シナリオは、どのプリフロップのラインの続きかを `pre` に持つ（REFACTOR_PLAN 2-4）。シナリオのラインは `solver/src/scenarios.rs` の `SCENARIOS` に局面キーで書いてあり、`gen_postflop` はそれをプリフロップ解でたどって（無ければ止まる）、アプリと同じ書き方に直して書く。レンジも同じラインの最後のアクションから切り出す。3 ベットが 2 サイズになってから（REFACTOR_PLAN 3-4）は、キーがサイズを名指しするので、`3bp-btn-bb` は 11bb の 3 ベットの続き（9bb の 3 ベットのポットはまだ解いていない）。
 
 ```json
 "pre": { "stack": 100, "oopSeat": "BB", "ipSeat": "BTN", "oopPath": "F-F-F-R2.5-F-C", "ipPath": "F-F-F-R2.5" }

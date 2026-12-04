@@ -204,9 +204,52 @@ impl PfSolution {
 
     /// range (weight x frequency) of the hands that take the first action of `kinds` at `node`
     pub fn range(&self, node: u32, kinds: &[u8]) -> Option<Vec<f32>> {
+        let ai = self.nodes[node as usize].actions.iter().position(|a| kinds.contains(&a.kind))?;
+        self.range_at(node, ai)
+    }
+
+    /// range (weight x frequency) of the hands that take action `ai` at `node`
+    pub fn range_at(&self, node: u32, ai: usize) -> Option<Vec<f32>> {
         let n = &self.nodes[node as usize];
         let d = self.data[n.chunk].get(&node)?;
-        let ai = n.actions.iter().position(|a| kinds.contains(&a.kind))?;
+        if ai >= d.na {
+            return None;
+        }
         Some((0..K).map(|h| d.weight[h] * d.freq[ai * K + h]).collect())
+    }
+
+    /// The node and the action a line ends with: `key` is a position key (docs/03 "局面キー") whose last token is the
+    /// action taken at the node the tokens before it lead to ("F-F-F-R2.5-F-C": the big blind's call of a BTN open).
+    /// Raises are named by their size, so the line is the same whatever other sizes the tree has. None if the
+    /// solution has no such line.
+    pub fn line_end(&self, key: &str) -> Option<(u32, usize)> {
+        let mut node = 0usize;
+        let tokens: Vec<&str> = key.split('-').collect();
+        for (i, token) in tokens.iter().enumerate() {
+            let ai = self.nodes[node].actions.iter().position(|a| key_token_matches(a.kind, a.to, token))?;
+            if i + 1 == tokens.len() {
+                return Some((node as u32, ai));
+            }
+            let child = self.nodes[node].actions[ai].child;
+            if child < 0 {
+                return None;
+            }
+            node = child as usize;
+        }
+        None
+    }
+}
+
+/// Is the action (`kind`, total `to` in bb) the one a token of a position key names? The format of docs/03
+/// "局面キー" (web/src/lib/solution/positionKey.ts): F fold, C call and X check (both the call action), R<to> raise,
+/// A<to> all-in, amounts compared at 0.01bb.
+pub fn key_token_matches(kind: u8, to: f32, token: &str) -> bool {
+    let Some(first) = token.chars().next() else { return false };
+    let rest = &token[first.len_utf8()..];
+    let amount = || rest.parse::<f64>().map(|x| (x * 100.0).round() == (to as f64 * 100.0).round()).unwrap_or(false);
+    match (kind, first) {
+        (0, 'F') | (1, 'C') | (1, 'X') => rest.is_empty(),
+        (2, 'R') | (3, 'A') => amount(),
+        _ => false,
     }
 }

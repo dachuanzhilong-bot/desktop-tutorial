@@ -12,6 +12,7 @@ import { PostTable, PostTableMini } from "@/components/postflop/PostTable";
 import { COMBOS, cardOf } from "@/lib/postflop/combos";
 import { createPostflopDrill, postTableView } from "@/lib/postflop/drillAdapter";
 import { loadFlop, loadIndex, PfIndex } from "@/lib/postflop/loader";
+import { riverLayer } from "@/lib/postflop/riverSolver";
 import { labelEdge } from "@/lib/postflop/replay";
 import type { PostConfig } from "@/lib/postflop/types";
 import { useDrillSession } from "@/lib/practice/useDrillSession";
@@ -30,7 +31,7 @@ export function PostSession({ config, repo, onExit }: { config: PostConfig; repo
   const { t } = useSettings();
   const reduce = useReducedMotion();
   const edgeText = useEdgeText();
-  const [drill] = useState(() => createPostflopDrill({ config, repo, rnd: cryptoRandom, index: loadIndex, flop: loadFlop }));
+  const [drill] = useState(() => createPostflopDrill({ config, repo, rnd: cryptoRandom, index: loadIndex, flop: loadFlop, river: (f, n, c) => riverLayer().open(f, n, c) }));
   const [index, setIndex] = useState<PfIndex | null>(null);
 
   useEffect(() => {
@@ -167,7 +168,7 @@ export function PostSession({ config, repo, onExit }: { config: PostConfig; repo
           </>
         )}
         {answered && round?.q && answer && (
-          <ResultPanel q={round.q} a={{ ...answer, endText: answer.endKey && t(answer.endKey) }} actions={actions} pane={pane} onNext={ses.next} onTogglePane={ses.togglePane} nextLabel={config.kind === "through" && answer.nextNode !== null ? t("common.next") : t("practice.nextHand")} approx={t("pf.approx")} terms={["ev", "evLoss", "equity", "range", "spr"]} />
+          <ResultPanel q={round.q} a={{ ...answer, endText: answer.endKey && t(answer.endKey) }} actions={actions} pane={pane} onNext={ses.next} onTogglePane={ses.togglePane} nextLabel={config.kind === "through" && answer.nextNode !== null ? t("common.next") : t("practice.nextHand")} approx={t(round.flop.version === 3 ? "pf.approxAll" : "pf.approx")} terms={["ev", "evLoss", "equity", "range", "spr"]} />
         )}
         {phase === "handEnd" && round && (
           <div className="rounded-sheet border border-line bg-surface p-4 text-center shadow-xl" data-testid="hand-end">

@@ -8,12 +8,8 @@
  * compares what is stored. A few values are also written out literally (taken from that old code), so a change
  * to the shared helpers (preflopRef, answerSrs, ...) that both would follow still shows.
  */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { classByName } from "../poker/hands";
-import { decodeFlop } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { PF_INDEX } from "../postflop/loader";
 import type { Grade } from "../practice/grading";
@@ -26,8 +22,10 @@ import { solutionBuild } from "../solution/loader";
 import { SEATS, spotType } from "../solution/tree";
 import type { Manifest, SpotType } from "../solution/types";
 import { MemoryRepo } from "../storage/memory";
+import { buildStats, loadStats, STATS_CACHE_KEY } from "../storage/statsCache";
+import type { StatsCache } from "../storage/statsCache";
 import type { Attempt, Repo } from "../storage/types";
-import { loadManifest, walk } from "./helpers";
+import { loadManifest, loadV2Flop, walk } from "./helpers";
 
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
@@ -36,10 +34,9 @@ const BUILD = solutionBuild(m.id);
 const NODE = walk(m, "FFR"); // UTG, HJ fold, CO opens: the button faces an open
 const AKS = classByName("AKs");
 const SCENARIO = PF_INDEX.scenarios.find((s) => s.id === "srp-btn-bb")!;
-const flop: PfFlop = {
-  ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.resolve(__dirname, "../../../public/postflop/srp-btn-bb/3.bin.gz"))))),
-  build: PF_INDEX.build["srp-btn-bb/3"],
-};
+// a flop with river decisions (RIVER_IP below): the shipped data are v3 (the river is solved on the device), so the v2 fixture
+// (its build ID is that of the file as it was shipped, the one the literals below name)
+const flop: PfFlop = { ...loadV2Flop("srp-btn-bb", 3), build: "fd91cfc9e86b" };
 const decisions = flop.nodes.filter((n) => n.type === "decision" && n.data);
 const FLOP_OOP = decisions.find((n) => n.street === 0 && n.actor === 0)!.id;
 const FLOP_IP = decisions.find((n) => n.street === 0 && n.actor === 1)!.id;
@@ -305,6 +302,21 @@ describe("recordAnswer: the in-memory index, the writes and their order", () => 
     expect(calls).toEqual(["addAttempt", "putSrs"]);
     expect(await inner.allAttempts()).toHaveLength(1);
     expect(await inner.allSrs()).toEqual([item]);
+  });
+
+  it("the stats totals take each record in (REFACTOR_PLAN step 2-7); a totals write that fails does not fail the answer", async () => {
+    const repo = new MemoryRepo();
+    const ix = new SrsIndex();
+    await recordAnswer(repo, preInput(ix, m, BUILD, "spot", raw()));
+    await recordAnswer(repo, postInput(ix, SCENARIO, flop, "spot", raw({ nodeId: TURN, hand: 3, grade: "mistake", evLoss: 0.4, score: 50, now: NOW + 1 })));
+    expect(await repo.getMeta(STATS_CACHE_KEY)).toEqual(buildStats(await repo.allAttempts()));
+    expect(await repo.getMeta<StatsCache>(STATS_CACHE_KEY)).toMatchObject({ n: 2, lastId: 2 });
+
+    const failing = Object.assign(Object.create(repo) as MemoryRepo, { setMeta: () => Promise.reject(new Error("quota")) });
+    await expect(recordAnswer(failing, preInput(ix, m, BUILD, "hand", raw({ now: NOW + 2 })))).resolves.toBeDefined();
+    expect(await repo.countAttempts()).toBe(3);
+    // the next read catches up
+    expect((await loadStats(repo)).n).toBe(3);
   });
 
   it("a failed write rejects the promise; the index still has the answer and the other write is still made", async () => {

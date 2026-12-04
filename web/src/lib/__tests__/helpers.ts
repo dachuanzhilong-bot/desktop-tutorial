@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { decodeChunk, parseManifest } from "../solution/decode";
+import { decodeFlop } from "../postflop/decode";
+import type { PfFlop } from "../postflop/decode";
 import type { Manifest, NodeSolution } from "../solution/types";
 
 const DIR = path.resolve(__dirname, "../../../public/solutions/cash6max-100bb");
@@ -21,13 +23,18 @@ export function loadNode(m: Manifest, id: number): NodeSolution {
   return map.get(id)!;
 }
 
-/** follow a path such as "FFFRF" (F fold, C call, R raise/all-in) from the root */
+/**
+ * follow a path such as "FFFRF" (F fold, C call, R raise/all-in) from the root.
+ * R is the largest raise that is not all-in (the standard size: since REFACTOR_PLAN 3-4 a 3-bet has a smaller size
+ * before it), or the all-in when there is no other raise
+ */
 export function walk(m: Manifest, p: string): number {
   let id = 0;
   for (const ch of p) {
     const n = m.nodes[id];
     const want = ch === "F" ? [0] : ch === "C" ? [1] : [2, 3];
-    const a = n.actions.find((x) => want.includes(x.kind));
+    const raises = n.actions.filter((x) => x.kind === 2);
+    const a = ch === "R" && raises.length ? raises[raises.length - 1] : n.actions.find((x) => want.includes(x.kind));
     if (!a || a.child < 0) throw new Error(`cannot follow ${p} at ${id}`);
     id = a.child;
   }
@@ -67,4 +74,14 @@ export function loadNodeFor(depth: number, m: Manifest, id: number): NodeSolutio
     depthCache.set(key, map);
   }
   return map.get(id)!;
+}
+
+/**
+ * A flop of the data shipped before REFACTOR_PLAN 3-3-7 (`TSP1` v2: sampled turn and river cards, river nodes stored), kept as
+ * a fixture: the shipped data are v3 now (no river nodes), and the v2 reader, the river keys and the showdown ends need a
+ * file that has them.  `build` is made up.
+ */
+export function loadV2Flop(scenario: string, flop: number): PfFlop {
+  const file = path.resolve(__dirname, `fixtures/v2/${scenario}-${flop}.bin.gz`);
+  return { ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(file)))), build: `v2-${scenario}-${flop}` };
 }
