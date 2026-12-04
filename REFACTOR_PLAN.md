@@ -19,7 +19,7 @@
 | 残したい学習記録 | 無い | 既存記録の移行はしない。ステップ 1-4 は「古い形式の記録を消す」に単純化 |
 | 解の品質 | 最高品質まで上げたい | フェーズ 3 を「測る → 上げる」の具体的なステップにした。**フェーズ 1 の直後に 3-0（物差し作り）を始めてよい** |
 
-実行順: 0-1 → 0-3 → フェーズ 1（1-1〜1-4、1-6） → 3-0 → フェーズ 2 → フェーズ 3 の残り。
+実行順: 0-1 → 0-3 → 0-4 → フェーズ 1（1-1〜1-4、1-6） → 3-0 → フェーズ 2 → フェーズ 3 の残り。
 
 ## 進め方のルール
 
@@ -51,6 +51,14 @@
 
 - 変更: `components/practice/Session.tsx:90` の `sort(() => rnd() - 0.5)` を Fisher–Yates に置き換える（`lib/util/rng.ts` に `shuffle` を足す）。
 - 完了条件: `shuffle` の単体テスト（全要素が残る、固定の乱数列で決まった順になる）。
+
+### ステップ 0-4: 保存局面のメモ保存を、書き込みが終わってから「保存しました」にする（2026-11-13 に持ち主が追加）
+
+- 症状: `app/study/saved/page.tsx` のメモ欄が、`onBlur` で `onNote(b, note)` を呼んだ直後（書き込みを待たずに）「メモを保存しました」を出す。そのすぐ後にリロードすると、IndexedDB の書き込みが終わっておらずメモが消える。`e2e/saved.spec.ts`「save a position with a note, find it again, open it, and remove it」が負荷の高い機械での全件実行で 1 回だけ落ちた（`page.reload()` 後に `saved-note` が空）。4 回ずつ再実行すると通る＝決定的ではなく競合。
+- 変更: `lib/storage/useBookmarks.ts` の `run` が成否（`Promise<boolean>`）を返し、`setNote` がそれを返す。`page.tsx` の `onBlur` は書き込みの完了を待ってから状態表示を出す。失敗したら失敗の文言を出す（`saved.noteFailed` を `ja.ts` と `en.ts` の両方に）。待っている間に利用者がまた打ち始めたら、古い保存の結果は表示しない。
+- 触らない: E2E の期待値（弱めない）、`lib/storage/idb.ts`（下の注）、保存形式。
+- 注: `IdbRepo.setMeta` は `put` リクエストの `onsuccess` で戻り、トランザクションの `oncomplete` は待たない。このステップでは `onsuccess` まで待つので、数回の IndexedDB 往復分あった窓はほぼ閉じるが、`onsuccess` から commit までの極短い窓は残る。全書き込みを `oncomplete` まで待たせるかは別の判断（持ち主に確認）。
+- 完了条件: `cd web && npm run typecheck && npm run lint && npm test` が成功。`node scripts/e2e.mjs e2e/saved.spec.ts` が通る。書き込みが終わるまで「保存しました」が出ないこと、失敗時に失敗の文言が出ることを確かめるテスト（Vitest に DOM が無いので `e2e/saved.spec.ts` に足した。修正前のコードで落ちることを確認済み）。
 
 ---
 

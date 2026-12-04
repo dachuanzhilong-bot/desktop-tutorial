@@ -878,6 +878,7 @@ export const ja = {
   "saved.note": "メモ",
   "saved.notePh": "気づいたこと・覚えたいこと",
   "saved.noteSaved": "メモを保存しました",
+  "saved.noteFailed": "メモを保存できませんでした。もう一度お試しください。",
   "saved.date": "{d}に保存",
   "saved.count": "{total}件中{shown}件を表示",
   "saved.search": "タイトル・メモを検索",

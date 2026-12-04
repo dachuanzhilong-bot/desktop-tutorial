@@ -880,6 +880,7 @@ export const en: Record<Key, string> = {
   "saved.note": "Note",
   "saved.notePh": "What you noticed, what to remember",
   "saved.noteSaved": "Note saved",
+  "saved.noteFailed": "Could not save the note. Please try again.",
   "saved.date": "Saved {d}",
   "saved.count": "Showing {shown} of {total}",
   "saved.search": "Search titles and notes",
