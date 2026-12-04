@@ -214,6 +214,12 @@ fn encode(v: &[f32], bits: &mut [u16]) -> i16 {
     let m = v.iter().fold(0f32, |m, &x| m.max(x.abs()));
     let exp = scale_exp(m);
     let inv = pow2(-exp);
+    if exp_sr() {
+        for (b, &x) in bits.iter_mut().zip(v) {
+            *b = f32_to_f16_sr(x * inv);
+        }
+        return exp;
+    }
     #[cfg(target_arch = "x86_64")]
     if simd::available() {
         // SAFETY: the CPU has F16C and AVX (checked at run time)
@@ -222,6 +228,129 @@ fn encode(v: &[f32], bits: &mut [u16]) -> i16 {
     }
     encode_soft(v, inv, bits);
     exp
+}
+
+/// EXPERIMENT: TESSERA_HALF_SR=1 rounds stochastically (thread-local xorshift)
+pub fn exp_sr() -> bool {
+    static SR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SR.get_or_init(|| std::env::var("TESSERA_HALF_SR").is_ok_and(|v| v == "1"))
+}
+
+/// EXPERIMENT: TESSERA_HALF_ROWS = both (default) | regret | ssum
+pub fn exp_rows() -> (bool, bool) {
+    static R: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    *R.get_or_init(|| match std::env::var("TESSERA_HALF_ROWS").unwrap_or_default().as_str() {
+        "regret" => (true, false),
+        "ssum" => (false, true),
+        _ => (true, true),
+    })
+}
+
+thread_local! {
+    static RNG: std::cell::Cell<u64> = std::cell::Cell::new({
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::thread::current().id().hash(&mut h);
+        (h.finish() | 1) ^ 0x9e37_79b9_7f4a_7c15
+    });
+}
+
+fn next_rand() -> u32 {
+    RNG.with(|c| {
+        let mut r = c.get();
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        c.set(r);
+        (r >> 32) as u32
+    })
+}
+
+/// stochastic rounding to binary16 (normal and subnormal range down to 2^-24; below that, to nearest)
+fn f32_to_f16_sr(y: f32) -> u16 {
+    let b = y.to_bits();
+    let mag = b & 0x7fff_ffff;
+    let e = ((mag >> 23) as i32) - 127;
+    if !(y.is_finite()) || mag == 0 || !(-24..=15).contains(&e) {
+        return f32_to_f16(y);
+    }
+    let d = if e >= -14 { 13 } else { 13 + (-14 - e) } as u32;
+    let mask = (1u32 << d) - 1;
+    let m2 = (mag + (next_rand() & mask)) & !mask;
+    f32_to_f16(f32::from_bits((b & 0x8000_0000) | m2))
+}
+
+/// EXPERIMENT: TESSERA_SIM_I16 = regret | ssum | both: round f32 rows as 16 bit integers with a power of two scale per
+/// hand (per support entry j over its na actions, layout a * k + j)
+pub fn sim_i16(kind_regret: bool) -> bool {
+    static M: std::sync::OnceLock<(bool, bool)> = std::sync::OnceLock::new();
+    let (r, s) = *M.get_or_init(|| match std::env::var("TESSERA_SIM_I16").unwrap_or_default().as_str() {
+        "regret" => (true, false),
+        "ssum" => (false, true),
+        "both" => (true, true),
+        _ => (false, false),
+    });
+    if kind_regret { r } else { s }
+}
+
+/// EXPERIMENT: TESSERA_SIM_BITS = N (1..22): round every f32 row value to N mantissa bits (to nearest, ties to even)
+/// after each update, a perturbation of f32 at its own rounding level (N = 22: one bit less than f32)
+pub fn sim_bits() -> u32 {
+    static B: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *B.get_or_init(|| std::env::var("TESSERA_SIM_BITS").ok().and_then(|v| v.parse().ok()).filter(|&b| (1..23).contains(&b)).unwrap_or(0))
+}
+
+pub fn round_mant(x: f32, b: u32) -> f32 {
+    let drop = 23 - b;
+    let bits = x.to_bits();
+    let lsb = (bits >> drop) & 1;
+    f32::from_bits((bits + (1 << (drop - 1)) - 1 + lsb) & !((1u32 << drop) - 1))
+}
+
+/// EXPERIMENT (tests): overrides the env variables when not u32::MAX: bits & 0xff = mantissa bits (0: none),
+/// 0x100 = i16 regret, 0x200 = i16 ssum, 0x400 = the river only
+pub static SIM_OVERRIDE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// the experiments' rounding after an update of a row (`regret`: a regret row, else a strategy sum row)
+pub fn sim_round(v: &mut [f32], k: usize, regret: bool, street: u8) {
+    let o = SIM_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
+    let (i16r, b) = if o == u32::MAX {
+        (sim_i16(regret), sim_bits())
+    } else {
+        if o & 0x400 != 0 && street < 2 {
+            return;
+        }
+        (o & if regret { 0x100 } else { 0x200 } != 0, o & 0xff)
+    };
+    if i16r {
+        round_i16_hand(v, k);
+    }
+    if b > 0 {
+        v.iter_mut().for_each(|x| *x = round_mant(*x, b));
+    }
+}
+
+pub fn round_i16_hand(v: &mut [f32], k: usize) {
+    if k == 0 {
+        return;
+    }
+    let na = v.len() / k;
+    for j in 0..k {
+        let m = (0..na).fold(0f32, |m, a| m.max(v[a * k + j].abs()));
+        if !(m > 0.0 && m.is_finite()) {
+            continue;
+        }
+        // smallest power of two scale with m / scale <= 32767
+        let mut e = (m / 32767.0).log2().ceil() as i32;
+        if m / 2f32.powi(e) > 32767.0 {
+            e += 1;
+        }
+        let sc = 2f32.powi(e);
+        for a in 0..na {
+            let x = &mut v[a * k + j];
+            *x = (*x / sc).round_ties_even().clamp(-32767.0, 32767.0) * sc;
+        }
+    }
 }
 
 fn encode_soft(v: &[f32], inv: f32, bits: &mut [u16]) {
@@ -401,5 +530,31 @@ mod tests {
             unsafe { simd::decode(&a, 1.0 / inv, &mut fb) };
             assert!(fa.iter().zip(&fb).all(|(x, y)| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())), "decode at scale {}", inv);
         }
+    }
+
+    #[test]
+    fn exp_sr_is_unbiased() {
+        for &x in &[1.0f32 + 1.0 / 3000.0, -123.456, 3.0e-6, 7.7e-8, 20000.5] {
+            let n = 200_000;
+            let mean: f64 = (0..n).map(|_| f16_to_f32(f32_to_f16_sr(x)) as f64).sum::<f64>() / n as f64;
+            let lo = f16_to_f32(f32_to_f16(x));
+            eprintln!("{} -> mean {} (RN {})", x, mean, lo);
+            assert!(((mean - x as f64) / x as f64).abs() < 3e-3, "{} {}", x, mean);
+        }
+    }
+}
+
+#[cfg(test)]
+mod exp_tests {
+    #[test]
+    fn round_mant_rounds_to_nearest_even() {
+        use super::round_mant;
+        assert_eq!(round_mant(1.0, 22), 1.0);
+        let x = f32::from_bits(0x3f80_0001); // 1 + 2^-23: a tie between 1 and 1 + 2^-22, to even
+        assert_eq!(round_mant(x, 22), 1.0);
+        let y = f32::from_bits(0x3f80_0003); // 1 + 3 * 2^-23: a tie, to even (1 + 4 * 2^-23)
+        assert_eq!(round_mant(y, 22).to_bits(), 0x3f80_0004);
+        assert_eq!(round_mant(-1.75, 1), -2.0);
+        assert_eq!(round_mant(f32::from_bits(0x3fff_ffff), 22), 2.0);
     }
 }

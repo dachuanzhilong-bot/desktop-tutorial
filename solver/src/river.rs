@@ -249,6 +249,7 @@ impl RiverWalk {
                                 }
                             }
                         });
+                        crate::half::sim_round(regret[i].f32_mut(), k, true, 2);
                         if has_avg[i] {
                             let rp = &self.reach[self.reach_of[i][p] as usize][..k];
                             ssum[i].update(&mut buf, |ss| {
@@ -261,6 +262,7 @@ impl RiverWalk {
                                     }
                                 }
                             });
+                            crate::half::sim_round(ssum[i].f32_mut(), k, false, 2);
                         }
                     }
                 }
@@ -616,6 +618,7 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                             }
                         }
                     });
+                    crate::half::sim_round(regret[i - base].f32_mut(), kp, true, 2);
                     if ctx.has_avg[i] {
                         let rp = &sc.reach[sc.reach_of[li][p] as usize][..kp];
                         ssum[i - base].update(&mut sc.row, |ss| {
@@ -628,6 +631,7 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                                 }
                             }
                         });
+                        crate::half::sim_round(ssum[i - base].f32_mut(), kp, false, 2);
                     }
                 }
             }

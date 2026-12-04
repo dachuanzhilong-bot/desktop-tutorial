@@ -145,6 +145,30 @@ fn main() {
         let t0 = Instant::now();
         let tree = build_tree(&cfg, &board);
         let decisions = tree.nodes.iter().filter(|n| matches!(n.kind, PKind::Decision { .. })).count();
+        if args.iter().any(|a| a == "--dry-run") {
+            // EXPERIMENT: bytes of regrets + strategy sums (every street keeps an average) in each layout
+            let prior = starting_prior(&tree, &ranges);
+            let (sups, sup_of) = decision_supports(&tree, &prior);
+            let (mut f32b, mut f16b, mut i16b, mut river_f32, mut nas) = (0u64, 0u64, 0u64, 0u64, [0u64; 8]);
+            for (n, &sid) in tree.nodes.iter().zip(&sup_of) {
+                if let PKind::Decision { children, .. } = &n.kind {
+                    let (na, k) = (children.len() as u64, sups[sid as usize].len() as u64);
+                    let b32 = 2 * na * k * 4;
+                    f32b += b32;
+                    if n.street == 2 {
+                        river_f32 += b32;
+                        f16b += 2 * (na * k * 2 + 2);
+                        i16b += 2 * (na * k * 2 + k);
+                        nas[(na as usize).min(7)] += na * k;
+                    } else {
+                        f16b += b32;
+                        i16b += b32;
+                    }
+                }
+            }
+            eprintln!("{} {}: {} nodes, f32 {:.2} GB (river {:.2}), river f16 per node {:.2} GB, river i16 per hand {:.2} GB; river values by actions {:?}", flop, name, tree.nodes.len(), f32b as f64 / 1e9, river_f32 as f64 / 1e9, f16b as f64 / 1e9, i16b as f64 / 1e9, nas);
+            continue;
+        }
         let opts = SolverOptions { avg_on_demand_from: 2, threads, update, half_from: if half { 2 } else { 3 }, ..Default::default() };
         let mut s = Solver::with_options(&tree, &ranges, opts);
         eprintln!(

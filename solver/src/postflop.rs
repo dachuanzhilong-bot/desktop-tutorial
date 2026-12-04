@@ -849,8 +849,9 @@ impl<'a> Solver<'a> {
                 let keep = n.street < opts.no_average_from;
                 let half = n.street >= opts.half_from;
                 has_avg.push(keep);
-                regret.push(Row::zeros(len, half));
-                ssum.push(if keep { Row::zeros(len, half) } else { Row::default() });
+                let (hr, hs) = crate::half::exp_rows();
+                regret.push(Row::zeros(len, half && hr));
+                ssum.push(if keep { Row::zeros(len, half && hs) } else { Row::default() });
             } else {
                 has_avg.push(false);
                 regret.push(Row::default());
@@ -1718,6 +1719,7 @@ impl<'w> Part<'w> {
                                 }
                             }
                         });
+                        crate::half::sim_round(self.regret[li].f32_mut(), k, true, node.street);
                         if has_avg {
                             self.ssum[li].update(&mut sbuf, |ssum| {
                                 for a in 0..na {
@@ -1730,6 +1732,7 @@ impl<'w> Part<'w> {
                                     }
                                 }
                             });
+                            crate::half::sim_round(self.ssum[li].f32_mut(), k, false, node.street);
                         }
                     }
                     Mode::Eval if self.ev.is_some() && has_avg && node.street < sh.eval_below => {
@@ -2181,6 +2184,10 @@ mod tests {
         let su = b"cdhs".iter().position(|&x| x == b[1]).unwrap() as u8;
         r * 4 + su
     }
+    pub(super) fn board_pub(s: &str) -> Vec<u8> {
+        board(s)
+    }
+
     fn board(s: &str) -> Vec<u8> {
         s.split_whitespace().map(card).collect()
     }
@@ -2408,6 +2415,10 @@ mod tests {
     }
 
     /// deterministic ranges with partial weights and ~40 % of the combos outside the range
+    pub(super) fn mixed_ranges_pub(seed: u64) -> [Vec<f32>; 2] {
+        mixed_ranges(seed)
+    }
+
     fn mixed_ranges(seed: u64) -> [Vec<f32>; 2] {
         let mut rng = Rng::new(seed);
         let mut one = || (0..NC).map(|_| { let x = rng.below(10); if x < 4 { 0.0 } else { x as f32 / 9.0 } }).collect::<Vec<f32>>();
@@ -3194,5 +3205,48 @@ mod tests {
     fn river_trees_have_no_river_subtree_plans() {
         let river = build_tree(&river_cfg(), &board("Ah 8d 7c 2s 3d"));
         assert!(Solver::new(&river, &mixed_ranges(1)).river_plans.is_none());
+    }
+}
+
+#[cfg(test)]
+mod exp_noise {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// EXPERIMENT: exploitability of the small tree of the 16 bit test under roundings, at several iteration counts
+    #[test]
+    #[ignore]
+    fn exp_noise_band_small_tree() {
+        let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&flop, &tests::board_pub("Ks 7d 2c"));
+        let ranges = tests::mixed_ranges_pub(7);
+        let marks = [100u32, 200, 300, 400, 600, 800];
+        let variants: Vec<(&str, u32, u8)> = vec![
+            ("f32", 0, 3),
+            ("f22 all", 22, 3),
+            ("f21 all", 21, 3),
+            ("f22 river", 22 | 0x400, 3),
+            ("f20 river", 20 | 0x400, 3),
+            ("f16 river (11 bits)", 11 | 0x400, 3),
+            ("i16 both river", 0x300 | 0x400, 3),
+            ("i16 regret river", 0x100 | 0x400, 3),
+            ("i16 ssum river", 0x200 | 0x400, 3),
+            ("F16 node (Row)", 0, 2),
+        ];
+        for (name, o, half_from) in variants {
+            crate::half::SIM_OVERRIDE.store(o, Ordering::Relaxed);
+            let mut s = Solver::with_options(&tree, &ranges, SolverOptions { half_from, threads: 4, update: Update::AltDcfr, avg_on_demand_from: 2, ..Default::default() });
+            let mut out = Vec::new();
+            let mut done = 0;
+            for &m in &marks {
+                while done < m {
+                    s.iterate();
+                    done += 1;
+                }
+                out.push(format!("{:.6}", s.exploitability()));
+            }
+            println!("EXP {:<22} {}", name, out.join(" "));
+        }
+        crate::half::SIM_OVERRIDE.store(u32::MAX, Ordering::Relaxed);
     }
 }
