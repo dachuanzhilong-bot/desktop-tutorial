@@ -47,3 +47,15 @@ regen-publish	cd .. && SRC="solver/$OUT/postflop-dcfr" bash solver/scripts/pc-pu
 # 3-4 の事前確認（docs/14 §19。リバー 8 枚の木）を全カード（49×48）で測り直す: As7d2c と 8c7d5s を今のサイズと計画のサイズで解き、取り分を比べる。
 # exploitability 0.1% 以下で止める。16 ビット（--half）。1 フロップ 1〜1.5 時間、全部で 2〜3 時間。済んだ組は飛ばす（止めても続きから）。
 3-4-size-ev	cargo build --release --bin size_ev && for f in "As 7d 2c" "8c 7d 5s"; do ./target/release/size_ev --pre "$PRE" --scenario srp-btn-bb --flop "$f" --sizes current,plan --turn-cards 49 --river-cards 48 --flop-runouts 1176 --half --update alt-dcfr --iters 3000 --every 250 --target 0.1 --threads "$THREADS" --out "$OUT/q/3-4-size-ev/size-ev.jsonl" || exit 1; done
+#
+# REFACTOR_PLAN 3-4 (4)（2026-12-04）: 計画のサイズで 63 フロップを作り直す（16 ビット、alt-dcfr、G1 ≤ 0.3%）。結果は out/postflop-plan。
+# 上の 3-4-plan-g1 が「G1 0.3% に届いた」かつ「1 フロップ 1 時間以内（反復数 × 秒/反復）」のときだけ流す（63 フロップで 2 日以内の見込み）。
+# そうでなければ何もせずに「失敗」で止まる（メモリが足りずに 3-4-plan-g1 が落ちたときも同じ）。クラウドの Claude が結果を見て決め直す。
+# 1 フロップ 30〜45 分、全部で 1〜1.5 日の見込み。メモリ約 17 GB（ほかの重いアプリは閉じる）、ディスクは途中保存に約 40 GB。
+# 止めても同じ 1 行で続きから（済んだフロップは飛ばす。途中保存は 250 反復ごと）。
+3-4-regen	g="$OUT/q/3-4-plan-g1/srp-btn-bb/0.g1.json"; [ -f "$OUT/pc-done/3-4-plan-g1" ] && [ -f "$g" ] || { echo "3-4-plan-g1 が済んでいないので、量産は流しません"; exit 1; }; grep -q '"reached":true' "$g" || { echo "3-4-plan-g1 が G1 0.3% に届いていないので、量産は流しません: $(cat "$g")"; exit 1; }; t=$(sed -n 's/.*"iterations":\([0-9]*\),.*"secsPerIteration":\([0-9.]*\).*/\1 \2/p' "$g" | awk '{ printf "%d", $1 * $2 }'); [ "${t:-99999}" -le 3600 ] || { echo "3-4-plan-g1 が 1 フロップ ${t:-?} 秒（1 時間超）なので、量産は流しません"; exit 1; }; echo "3-4-plan-g1: 1 フロップ $t 秒。量産を流します"; OUT_DIR="$OUT" POSTFLOP_DIR=postflop-plan G1_TARGET=0.3 CHECKPOINT_EVERY=250 EXTRA_ARGS="--sizes plan --half" bash scripts/pc-run.sh all; rc=$?; mkdir -p "$OUT/q/3-4-regen" && (cd "$OUT/postflop-plan" && cp --parents */*.g1.json index.json ../q/3-4-regen/ 2>/dev/null); cp "$OUT/pc-report.txt" "$OUT/q/3-4-regen/" 2>/dev/null; exit $rc
+# 作り直したデータを GitHub の Release に上げる（3-4-regen がすべてのフロップで G1 0.3% に届いたときだけ）。クラウドの Claude が梱包して差し替える
+3-4-regen-publish	[ -f "$OUT/pc-done/3-4-regen" ] || { echo "3-4-regen が済んでいないので、上げません"; exit 1; }; miss=$(grep -L '"reached":true' "$OUT"/postflop-plan/*/*.g1.json 2>/dev/null); [ -z "$miss" ] || { echo "G1 0.3% に届かないフロップがあるので、上げません:"; echo "$miss"; exit 1; }; cd .. && SRC="solver/$OUT/postflop-plan" bash solver/scripts/pc-publish.sh
+# 作り直したデータの G2'（srp-btn-bb の 3 フロップ。量産と同じ反復数・16 ビットで作り直し、端末と同じ alt-dcfr・N = 1,000 でリバーを解き直す）。
+# リバーの解き直しも 16 ビット（--resolve-half）: f32 で全リバーを一度に解き直すと約 29 GB で載らないため（小さな木で f32 との差は G2' の 0.4%）。1 フロップ 1〜1.5 時間
+3-4-regen-g2	S=""; for f in 0 8 12; do [ -f "$OUT/postflop-plan/srp-btn-bb/$f.g1.json" ] || { echo "3-4-regen が済んでいません（$f.g1.json が無い）"; exit 1; }; S="$S $f $(sed -n 's/^{"target":[^,]*,"iterations":\([0-9]*\),"g1Pct":\([0-9.]*\),.*/\1 \2/p' "$OUT/postflop-plan/srp-btn-bb/$f.g1.json")"; done; echo "SPECS=$S"; NO_PUSH=1 OUT_DIR="$OUT/g2-plan" SPECS="$S" AVG_RESTART=0 EXTRA_ARGS="--update alt-dcfr --resolve-update alt-dcfr --half --resolve-half --postflop $OUT/postflop-plan" bash scripts/pc-g2.sh && mkdir -p "$OUT/q/3-4-regen-g2" && cp "$OUT/g2-plan/g2.jsonl" "$OUT/q/3-4-regen-g2/"

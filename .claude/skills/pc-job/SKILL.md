@@ -25,7 +25,7 @@ description: 持ち主の PC（Ryzen 9 7900X・24 スレッド・WSL2 のメモ�
 - 結果は `$OUT/q/<名前>/` に置くと送られる。大きなファイル（`.bin`、途中保存）は置かない。
 - 仕事の前の行に `#` で、何を確かめる仕事か、どのくらいかかるかを日本語で書く。
 - `gen_postflop --all-cards` の既定の解き方は `alt-dcfr`（2026-11-22 から）。比べる測定では `--update` を必ず書く。
-- G2' は `scripts/pc-g2.sh` を使う（`SPECS`・`N`・`AVG_RESTART`・`EXTRA_ARGS`・`OUT_DIR`・`NO_PUSH=1`）。`measure_exploit` の `--resolve-update alt-dcfr` は、端末と同じリバーの解き直し。
+- G2' は `scripts/pc-g2.sh` を使う（`SPECS`・`N`・`AVG_RESTART`・`EXTRA_ARGS`・`OUT_DIR`・`NO_PUSH=1`）。`measure_exploit` の `--resolve-update alt-dcfr` は、端末と同じリバーの解き直し。計画のサイズ（3-4）のデータは `--half --resolve-half --postflop <データ>` を足す（f32 では約 29 GB で載らない。`docs/14` §21）。
 - 量産は `scripts/pc-run.sh all`（`POSTFLOP_DIR`・`G1_TARGET`）、Release に上げるのは `scripts/pc-publish.sh`（`SRC`、`gh` のログインが要る）。
 
 足したら、すべての行の文法を確かめる:
@@ -38,8 +38,10 @@ cd solver && grep -v '^#' scripts/pc-queue.txt | grep -v '^$' | while IFS=$'\t' 
 
 ## メモリと時間
 
-- 49×48 の 1 フロップは約 8 GB。WSL の上限は 20 GB（2026-12-03 に持ち主が `.wslconfig` で 15.9 → 20 GB にした）なので、**2 つを同時に流さない**（2 フロップ同時や、`pc.sh` を 2 回貼った場合も同じ）。
+- 49×48 の 1 フロップは約 8 GB（計画のサイズ `--sizes plan` は `--half` で約 17 GB、`--half` なしでは 28.7 GB で載らない）。WSL の上限は 20 GB（2026-12-03 に持ち主が `.wslconfig` で 15.9 → 20 GB にした）なので、**2 つを同時に流さない**（2 フロップ同時や、`pc.sh` を 2 回貼った場合も同じ）。
 - 時間の目安（24 スレッド）: `alt-dcfr` の全カードの解 1 反復 0.94 秒、`sim-cfr+` 0.75 秒。リバーの解き直し 1 反復 0.74〜0.97 秒。G2' は 1 フロップ 20〜80 分。
+
+- 後ろの仕事を、前の仕事の結果で流すかどうか決めたいときは、行の頭で前の結果（`$OUT/pc-done/<名前>`・`$OUT/q/<名前>/…`）を見て、条件を満たさなければ `exit 1` にする（例: `3-4-regen`）。`exit 1` は「失敗」なので、次に `pc.sh` を流したときにもう一度確かめられる。
 
 ## 持ち主への頼み方（やさしい日本語で）
 

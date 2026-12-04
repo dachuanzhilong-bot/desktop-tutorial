@@ -10,7 +10,8 @@
 #   OUT_DIR        出力先（既定: out）
 #   POSTFLOP_DIR   結果を書くディレクトリの名前（OUT_DIR の下。既定: postflop-v3）
 #   G1_TARGET      G1 の目標（% of pot、既定: 0.5）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
-#   EXTRA_ARGS     gen_postflop にそのまま渡す引数（動作確認用）
+#   EXTRA_ARGS     gen_postflop にそのまま渡す引数（計画のサイズなら "--sizes plan --half"。REFACTOR_PLAN 3-4）
+#   CHECKPOINT_EVERY  途中保存の間隔（反復、既定 100）。計画のサイズの途中保存は 1 つ約 17 GB なので、250 くらいに
 #
 # 終わっても、Ctrl-C で止めても、$OUT_DIR/pc-report.txt（機械の情報・秒/反復・G1 の推移）を書く。それを貼ってください。
 # 長く回すときは tmux の中か nohup で（例: nohup bash solver/scripts/pc-run.sh all > run.log 2>&1 &）。電源に繋ぎ、スリープしない設定に。
@@ -25,6 +26,7 @@ out="$out_dir/${POSTFLOP_DIR:-postflop-v3}"
 g1_target=${G1_TARGET:-0.5}
 report="$out_dir/pc-report.txt"
 extra=${EXTRA_ARGS:-}
+ck_every=${CHECKPOINT_EVERY:-100}
 
 command -v cargo >/dev/null || { echo "Rust が見つかりません。次を実行してから、ターミナルを開き直してください:"; echo "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; exit 1; }
 case "$mode" in measure | all) ;; *) echo "使い方: bash solver/scripts/pc-run.sh measure|all"; exit 1 ;; esac
@@ -73,7 +75,7 @@ run() { # scenario [more gen_postflop arguments]
   shift
   # shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
   ./target/release/gen_postflop --all-cards --g1-target "$g1_target" --pre "$pre" --out "$out" --scenario "$sc" "$@" \
-    --threads "$at_once" --solve-threads "$threads" --checkpoint "$out_dir/ck" --checkpoint-every 100 $extra 2>&1 | tee -a "$out_dir/gen-$sc.log"
+    --threads "$at_once" --solve-threads "$threads" --checkpoint "$out_dir/ck" --checkpoint-every "$ck_every" $extra 2>&1 | tee -a "$out_dir/gen-$sc.log"
   return "${PIPESTATUS[0]}"
 }
 
