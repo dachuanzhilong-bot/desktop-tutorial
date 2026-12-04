@@ -147,8 +147,8 @@ export function judge(q: Question, chosen: number): Judgement {
   return { ...base, chosen, rngMiss };
 }
 
-/** keyboard shortcut label per action: F / C / R (first raise), A for all-in */
-export function shortcutFor(a: ActionMeta, indexAmongRaises: number): string {
+/** keyboard shortcut label per action: F / C / R (first raise), A for all-in; another raise size its number key */
+export function shortcutFor(a: ActionMeta, indexAmongRaises: number, index: number): string {
   switch (a.kind) {
     case ActionKind.Fold:
       return "F";
@@ -157,6 +157,7 @@ export function shortcutFor(a: ActionMeta, indexAmongRaises: number): string {
     case ActionKind.AllIn:
       return "A";
     default:
-      return indexAmongRaises === 0 ? "R" : String(indexAmongRaises + 1);
+      // R takes the first raise; a second raise size (REFACTOR_PLAN 3-4) is answered by its number key (1 = the first action)
+      return indexAmongRaises === 0 ? "R" : String(index + 1);
   }
 }

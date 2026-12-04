@@ -10,10 +10,7 @@
 //!
 //! The memory is that of `gen_postflop --all-cards --g1-target` (the river's strategy sums kept: regret + ssum everywhere).
 use tessera_solver::postflop::*;
-use tessera_solver::solution_io;
-
-/// a preflop line of one player: the path and the action kinds of the range
-type Line = (&'static str, &'static [u8]);
+use tessera_solver::{scenarios, solution_io};
 
 /// (name, bets of flop / turn / river, may a bet be raised: flop / turn / river)
 type Variant = (&'static str, [Vec<f32>; 3], [bool; 3]);
@@ -27,18 +24,6 @@ fn card(s: &str) -> u8 {
     let r = b"23456789TJQKA".iter().position(|&x| x == b[0]).expect("rank") as u8;
     let su = b"cdhs".iter().position(|&x| x == b[1]).expect("suit") as u8;
     r * 4 + su
-}
-
-fn expand(class_range: &[f32]) -> Vec<f32> {
-    ct().cards
-        .iter()
-        .map(|&(a, b)| {
-            let (r1, r2) = ((a >> 2) as usize, (b >> 2) as usize);
-            let (hi, lo) = (r1.max(r2), r1.min(r2));
-            let cls = if hi == lo { (12 - hi) * 13 + (12 - hi) } else if (a & 3) == (b & 3) { (12 - hi) * 13 + (12 - lo) } else { (12 - lo) * 13 + (12 - hi) };
-            class_range[cls]
-        })
-        .collect()
 }
 
 /// (decision nodes, nodes, the sum over decision nodes of actions x support combos, the same sum by street: flop / turn / river)
@@ -62,19 +47,11 @@ fn main() {
     let scenario = arg(&args, "--scenario").unwrap_or_else(|| "srp-btn-bb".into());
     let flop = arg(&args, "--flop").unwrap_or_else(|| "As 7d 2c".into());
     let river = arg(&args, "--river").unwrap_or_else(|| "As 7d 2c Kh 9s".into());
-    // the scenarios of gen_postflop (SCENARIOS): the preflop paths of the two players and the pot and stack at the flop
-    let (oop, ip, pot, stack): (Line, Line, f32, f32) = match scenario.as_str() {
-        "srp-btn-bb" => (("FFFRF", &[1]), ("FFF", &[2, 3]), 5.5, 97.5),
-        "3bp-btn-bb" => (("FFFRF", &[2, 3]), ("FFFRFR", &[1]), 22.5, 89.0),
-        "srp-co-bb" => (("FFRFF", &[1]), ("FF", &[2, 3]), 5.5, 97.5),
-        x => panic!("unknown scenario {}", x),
-    };
+    // the scenario of gen_postflop: the preflop lines of the two players and the pot and stack at the flop
+    let sc = scenarios::by_id(&scenario).unwrap_or_else(|| panic!("unknown scenario {}", scenario));
+    let (pot, stack) = (sc.pot, sc.stack);
     let sol = solution_io::load(&pre).expect("preflop solution");
-    let get = |(path, kinds): Line| -> Vec<f32> {
-        let node = sol.find(path).unwrap_or_else(|| panic!("no node {}", path));
-        expand(&sol.range(node, kinds).unwrap_or_else(|| panic!("no range {}", path)))
-    };
-    let ranges = [get(oop), get(ip)];
+    let ranges = scenarios::combo_ranges(&sol, sc);
     let flop_cards: Vec<u8> = flop.split_whitespace().map(card).collect();
     let river_cards: Vec<u8> = river.split_whitespace().map(card).collect();
     // (name, bets of flop / turn / river, may a bet be raised: flop / turn / river)

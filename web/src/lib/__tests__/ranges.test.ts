@@ -88,4 +88,20 @@ describe("range presets from the preflop solution", () => {
     expect(pct["bb-call-btn"]).toBeGreaterThan(pct["bb-call-utg"]);
     expect(ActionKind.Call).toBe(1);
   });
+
+  it("a 3-bet preset holds both 3-bet sizes, and the presets that face a 3-bet face the one to 11 (REFACTOR_PLAN 3-4)", async () => {
+    const store = { manifest: m, node: async (id: number) => loadNode(m, id) } as unknown as SolutionStore;
+    const { presetRange } = await import("../ranges/presets");
+    const preset = (id: string) => RANGE_PRESETS.find((p) => p.id === id)!;
+    const bb = findNode(store, preset("bb-3bet-btn").path)!;
+    const raises = m.nodes[bb].actions.map((a, i) => ({ ...a, i })).filter((a) => a.kind === ActionKind.Raise);
+    expect(raises.map((a) => a.to)).toEqual([9, 11]);
+    const sol = loadNode(m, bb);
+    const r = (await presetRange(store, preset("bb-3bet-btn")))!;
+    for (let h = 0; h < 169; h++) {
+      const both = sol.weight[h] * raises.reduce((f, a) => f + sol.freq[a.i * 169 + h], 0);
+      expect(r[h]).toBeCloseTo(both, 6);
+    }
+    for (const id of ["btn-call-3bet", "btn-4bet"]) expect(findNode(store, preset(id).path), id).toBe(raises[1].child);
+  });
 });

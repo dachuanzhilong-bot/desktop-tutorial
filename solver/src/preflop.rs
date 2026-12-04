@@ -102,6 +102,18 @@ pub struct Config {
     pub open_jam_max: f32,
     /// at stacks up to this many bb a player may also jam (re-shove) over an open instead of the normal 3-bet
     pub shove_3bet_max: f32,
+    /// REFACTOR_PLAN 3-4: a second, smaller 3-bet next to the normal one, this fraction of it rounded to 0.5bb (0.8: IP
+    /// 6 / OOP 9 against a 2.5bb open, next to 7.5 / 11); the two are offered smaller first.  0 = one 3-bet size, the
+    /// tree before 3-4
+    pub three_bet_small: f32,
+    /// whether a player may play a 3-bet or a later raise "cold", with less in the pot than the bet before it: call it
+    /// (BB calling a 3-bet over a UTG open) or raise it (BB 4-betting it).  false since REFACTOR_PLAN 3-4: from the 3-bet
+    /// on only the players in the pot at the level before go on, the others fold (3-bet pots stay heads-up, `docs/07`
+    /// §1).  With a cold call the opener could be left with fold as the only answer to a jam and a call after his 4-bet,
+    /// which made opening a loss at 40bb once the smaller 3-bet's 4-bet was below all-in; with a cold 4-bet the 3-bettor
+    /// could be left with fold against the opener's jam over it, and the never-trained cold 4-bets (their reach falls
+    /// to 0) made HJ and CO stop 3-betting at 100bb.  true = the tree before 3-4
+    pub cold_play: bool,
     pub real: Realization,
     /// rake in % of the pot of a hand that sees the flop (REFACTOR_PLAN 3-2, `rake.rs`); 0 = no rake
     pub rake_pct: f32,
@@ -122,6 +134,8 @@ impl Default for Config {
             jam_threshold: 0.4,
             open_jam_max: 25.0,
             shove_3bet_max: 45.0,
+            three_bet_small: 0.8,
+            cold_play: false,
             real: Realization::default(),
             rake_pct: 0.0,
             rake_cap: crate::rake::NO_CAP,
@@ -159,6 +173,8 @@ struct St {
     folded: [bool; 6],
     level: u8,
     cur: f32,
+    /// the bet before `cur` (what a player who is in the pot at the previous level has put in)
+    prev: f32,
     callers: u8,
     pending: Vec<usize>,
     last_raiser: Option<usize>,
@@ -216,6 +232,18 @@ impl<'a> Builder<'a> {
             return None;
         }
         Some(size)
+    }
+
+    /// REFACTOR_PLAN 3-4: the smaller 3-bet next to the normal one (`Config::three_bet_small` of it, rounded to 0.5bb),
+    /// when that is a legal raise (at least twice the open) below the normal size; none for opens, 4-bets and later, and
+    /// none when the normal 3-bet is all-in
+    fn small_three_bet(&self, st: &St, normal: Option<f32>) -> Option<f32> {
+        let n = normal?;
+        if st.level != 1 || self.cfg.three_bet_small <= 0.0 || n >= self.cfg.stack - 1e-3 {
+            return None;
+        }
+        let s = round_half(n * self.cfg.three_bet_small);
+        (s >= 2.0 * st.cur - 1e-3 && s < n - 1e-3).then_some(s)
     }
 
     fn terminal(&mut self, kind: Kind, st: &St, tt: u8) -> usize {
@@ -294,7 +322,11 @@ impl<'a> Builder<'a> {
         }
         // players already matched to the current bet (the raiser included)
         let matched = (0..6).filter(|&q| !st.folded[q] && (st.inv[q] - st.cur).abs() < 1e-4).count();
-        let can_call = if st.level == 0 {
+        // from the 3-bet on, a player with less in than the bet before this raise only folds (no cold call or raise)
+        let cold = st.level >= 2 && !self.cfg.cold_play && st.inv[p] < st.prev - 1e-4;
+        let can_call = if cold {
+            false
+        } else if st.level == 0 {
             p == SB || p == BB
         } else if st.level == 1 && st.cur >= self.cfg.stack - 1e-3 {
             to_call > 1e-6 && matched <= 1 // an open-jam can be called by one player only (no three-way all-ins)
@@ -324,12 +356,12 @@ impl<'a> Builder<'a> {
             }
             acts.push((ActKind::Call, st.cur, n));
         }
-        let normal = self.raise_to(st, p);
+        let normal = if cold { None } else { self.raise_to(st, p) };
         // short stacks: a jam is a real option next to the normal raise (open-shove, re-shove over an open)
         let jam_too = st.cur < self.cfg.stack - 1e-3
             && ((st.level == 0 && self.cfg.stack <= self.cfg.open_jam_max) || (st.level == 1 && st.callers == 0 && self.cfg.stack <= self.cfg.shove_3bet_max))
             && normal.map(|x| x < self.cfg.stack - 1e-3).unwrap_or(false);
-        let mut sizes: Vec<f32> = normal.into_iter().collect();
+        let mut sizes: Vec<f32> = self.small_three_bet(st, normal).into_iter().chain(normal).collect();
         if jam_too {
             sizes.push(self.cfg.stack);
         }
@@ -337,6 +369,7 @@ impl<'a> Builder<'a> {
             let mut n = st.clone();
             n.inv[p] = size;
             n.level += 1;
+            n.prev = st.cur;
             n.cur = size;
             n.callers = 0;
             n.last_raiser = Some(p);
@@ -377,6 +410,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         folded: [false; 6],
         level: 0,
         cur: 1.0,
+        prev: 0.0,
         callers: 0,
         pending: vec![0, 1, 2, 3, 4, 5],
         last_raiser: None,
@@ -464,6 +498,22 @@ pub fn find_node(pf: &Preflop, path: &str) -> Option<usize> {
     matches!(pf.game.nodes[cur].kind, Kind::Decision { .. }).then_some(cur)
 }
 
+/// Find a decision node from a position key such as "F-F-F-R2.5-F-R11" (docs/03 "局面キー": F fold, C call or X check,
+/// R<to> raise, A<to> all-in; "root" is the root).  Unlike `find_node`'s "R", a key names the raise size.
+pub fn find_key(pf: &Preflop, key: &str) -> Option<usize> {
+    let mut cur = 0usize;
+    if key != "root" {
+        for token in key.split('-') {
+            let ai = pf.meta[cur].actions.iter().position(|&(k, to)| crate::solution_io::key_token_matches(k, to, token))?;
+            match &pf.game.nodes[cur].kind {
+                Kind::Decision { children, .. } => cur = children[ai],
+                _ => return None,
+            }
+        }
+    }
+    matches!(pf.game.nodes[cur].kind, Kind::Decision { .. }).then_some(cur)
+}
+
 /// Combo-weighted action frequencies of the acting range at a node.
 pub fn node_summary(pf: &Preflop, ev: &[Option<NodeEval>], node: usize) -> Option<(f32, Vec<f32>)> {
     let e = ev[node].as_ref()?;
@@ -495,24 +545,27 @@ pub fn act_name(k: u8) -> &'static str {
 }
 
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
-    let lines: [(&str, &str); 13] = [
-        ("UTG RFI", ""),
+    // position keys (`find_key`): the 3-bets are named by their size; a line the tree does not have is left out
+    let lines: [(&str, &str); 15] = [
+        ("UTG RFI", "root"),
         ("HJ RFI", "F"),
-        ("CO RFI", "FF"),
-        ("BTN RFI", "FFF"),
-        ("SB RFI", "FFFF"),
-        ("BB vs SB limp", "FFFFC"),
-        ("BB vs SB open", "FFFFR"),
-        ("BB vs BTN open", "FFFRF"),
-        ("BB vs CO open", "FFRFF"),
-        ("BB vs UTG open", "RFFFF"),
-        ("BTN vs UTG open", "RFF"),
-        ("BTN open vs SB 3bet", "FFFRRF"),
-        ("BTN open vs BB 3bet", "FFFRFR"),
+        ("CO RFI", "F-F"),
+        ("BTN RFI", "F-F-F"),
+        ("SB RFI", "F-F-F-F"),
+        ("BB vs SB limp", "F-F-F-F-C"),
+        ("BB vs SB open", "F-F-F-F-R3"),
+        ("BB vs BTN open", "F-F-F-R2.5-F"),
+        ("BB vs CO open", "F-F-R2.5-F-F"),
+        ("BB vs UTG open", "R2.5-F-F-F-F"),
+        ("BTN vs UTG open", "R2.5-F-F"),
+        ("BTN open vs SB 3bet", "F-F-F-R2.5-R11-F"),
+        ("BTN open vs SB 3bet 9", "F-F-F-R2.5-R9-F"),
+        ("BTN open vs BB 3bet", "F-F-F-R2.5-F-R11"),
+        ("BTN open vs BB 3bet 9", "F-F-F-R2.5-F-R9"),
     ];
     let mut s = String::new();
-    for (name, path) in lines {
-        if let Some(n) = find_node(pf, path) {
+    for (name, key) in lines {
+        if let Some(n) = find_key(pf, key) {
             if let Some((width, mix)) = node_summary(pf, ev, n) {
                 let acts: Vec<String> = pf.meta[n]
                     .actions
@@ -716,8 +769,10 @@ fn pad_inv(inv: &[f32; 6]) -> [f32; MAXP] {
 mod tests {
     use super::*;
 
+    /// the sizes of the tree with one 3-bet size (before REFACTOR_PLAN 3-4; `three_bet_small` 0, cold calls)
     #[test]
-    fn sizing_table() {        let cfg = Config::default();
+    fn sizing_table() {
+        let cfg = Config { three_bet_small: 0.0, cold_play: true, ..Config::default() };
         let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
         let pf = build_preflop(&cfg, &t);
         // UTG open 2.5, then HJ 3-bet (IP) to 7.5, UTG 4-bet to 17.5, jam
@@ -730,6 +785,79 @@ mod tests {
         assert_eq!(pf.meta[n].actions.last().unwrap(), &(2u8, 11.0));
         // every showdown is heads-up, tree is finite and non-trivial
         assert!(pf.game.nodes.len() > 1000);
+    }
+
+    /// REFACTOR_PLAN 3-4: every 3-bet comes in two sizes, the smaller (0.8 of the normal one, 0.5bb) first; 4-bets and
+    /// opens keep one size; with `three_bet_small` 0 the tree is the one-size tree
+    #[test]
+    fn two_three_bet_sizes_smaller_first() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let pf = build_preflop(&Config::default(), &t);
+        let acts = |key: &str| pf.meta[find_key(&pf, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        // HJ over a UTG open (in position): 6 and 7.5; BB over a BTN open (out of position): 9 and 11
+        assert_eq!(acts("R2.5"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
+        assert_eq!(acts("F-F-F-R2.5-F"), vec![(0, 0.0), (1, 2.5), (2, 9.0), (2, 11.0)]);
+        // a squeeze over an open and a call: 8 and 10 in position; BB over the small blind's open (in position): 7 and 9
+        assert_eq!(acts("R2.5-C"), vec![(0, 0.0), (1, 2.5), (2, 8.0), (2, 10.0)]);
+        assert_eq!(acts("F-F-F-F-R3"), vec![(0, 0.0), (1, 3.0), (2, 7.0), (2, 9.0)]);
+        // one 4-bet size over either 3-bet (2.3 times it), by the opener
+        assert_eq!(acts("R2.5-R6-F-F-F-F").last(), Some(&(2u8, 14.0)));
+        assert_eq!(acts("R2.5-R7.5-F-F-F-F").last(), Some(&(2u8, 17.5)));
+        assert_eq!(acts("R2.5-R7.5-F-F-F-F").iter().filter(|a| a.0 == 2).count(), 1);
+        // a short stack keeps the re-shove after the two 3-bets
+        let short = build_preflop(&Config { stack: 20.0, ..Config::default() }, &t);
+        let n = find_key(&short, "F-F-F-R2.5-F").unwrap();
+        assert_eq!(short.meta[n].actions, vec![(0, 0.0), (1, 2.5), (2, 9.0), (2, 11.0), (3, 20.0)]);
+        // `three_bet_small` 0 and cold calls: one size, the tree before 3-4 (whose node count the docs give as 6,309 decisions)
+        let one = build_preflop(&Config { three_bet_small: 0.0, cold_play: true, ..Config::default() }, &t);
+        assert_eq!(one.meta[find_key(&one, "F-F-F-R2.5-F").unwrap()].actions, vec![(0, 0.0), (1, 2.5), (2, 11.0)]);
+        let decisions = |p: &Preflop| p.game.nodes.iter().filter(|n| matches!(n.kind, Kind::Decision { .. })).count();
+        assert_eq!(decisions(&one), 6309);
+        // the second size adds decisions to the tree of the same rules with one size
+        let one_size = build_preflop(&Config { three_bet_small: 0.0, ..Config::default() }, &t);
+        assert!(decisions(&pf) > decisions(&one_size));
+        // a key names the size; the old path's "R" takes the first (smaller) one
+        assert_eq!(find_node(&pf, "R"), find_key(&pf, "R2.5"));
+        assert_eq!(find_node(&pf, "RR"), find_key(&pf, "R2.5-R6"));
+        assert_eq!(find_key(&pf, "root"), Some(0));
+        assert_eq!(find_key(&pf, "R2.5-R7"), None);
+    }
+
+    /// REFACTOR_PLAN 3-4: nobody plays a 3-bet or a later raise cold (calls or raises it with less in than the bet before
+    /// it; `docs/07` §1).  A cold call let the opener be left with fold as the only answer to a jam and a call after his
+    /// 4-bet (the 40bb solution stopped opening UTG and HJ), a cold 4-bet the 3-bettor against the opener's jam (and HJ
+    /// and CO stopped 3-betting at 100bb).  The ones in the pot at the level before go on; with `cold_play` the tree is
+    /// the one before 3-4.
+    #[test]
+    fn no_cold_play_of_a_3_bet() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let pf = build_preflop(&Config { stack: 40.0, ..Config::default() }, &t);
+        let acts = |p: &Preflop, key: &str| p.meta[find_key(p, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        // UTG opens, BTN 3-bets to 6: the blinds only fold (no cold call, no cold 4-bet)
+        assert_eq!(acts(&pf, "R2.5-F-F-R6"), vec![(0, 0.0)]);
+        assert_eq!(acts(&pf, "R2.5-F-F-R6-F"), vec![(0, 0.0)]);
+        assert_eq!(find_key(&pf, "R2.5-F-F-R6-F-C"), None);
+        assert_eq!(find_key(&pf, "R2.5-F-F-R6-F-R14"), None);
+        // the opener calls or 4-bets, and calls a jam over his 4-bet
+        assert_eq!(acts(&pf, "R2.5-F-F-R6-F-F"), vec![(0, 0.0), (1, 6.0), (2, 14.0)]);
+        assert_eq!(acts(&pf, "R2.5-F-F-R6-F-F-R14-A40"), vec![(0, 0.0), (1, 40.0)]);
+        // a squeeze: the opener and the player who called the open may both call it (the first call closes the pot)
+        assert_eq!(acts(&pf, "R2.5-C-F-R10-F-F").iter().filter(|a| a.0 == 1).count(), 1);
+        assert_eq!(acts(&pf, "R2.5-C-F-R10-F-F-F").iter().filter(|a| a.0 == 1).count(), 1);
+        // the opener 4-bets the squeeze (all-in at 40bb): the player who only called the open folds, the squeezer goes on
+        assert_eq!(acts(&pf, "R2.5-C-F-R10-F-F-A40"), vec![(0, 0.0)]);
+        assert_eq!(acts(&pf, "R2.5-C-F-R10-F-F-A40-F"), vec![(0, 0.0), (1, 40.0)]);
+        // HJ 3-bets UTG: the players behind fold, UTG goes on, and HJ answers UTG's 4-bet
+        assert_eq!(acts(&pf, "R2.5-R6"), vec![(0, 0.0)]);
+        assert_eq!(acts(&pf, "R2.5-R6-F-F-F-F"), vec![(0, 0.0), (1, 6.0), (2, 14.0)]);
+        assert_eq!(acts(&pf, "R2.5-R6-F-F-F-F-R14"), vec![(0, 0.0), (1, 14.0), (3, 40.0)]);
+        // the big blind still calls an open (no 3-bet yet) and the small blind's limp-raise
+        assert!(acts(&pf, "F-F-F-R2.5-F").contains(&(1, 2.5)));
+        assert!(acts(&pf, "F-F-F-F-C-R4").contains(&(1, 4.0)));
+        // the tree before 3-4 had the cold call and the cold 4-bet
+        let old = build_preflop(&Config { stack: 40.0, three_bet_small: 0.0, cold_play: true, ..Config::default() }, &t);
+        assert!(acts(&old, "R2.5-F-F-R7.5-F").contains(&(1, 7.5)));
+        assert!(acts(&old, "R2.5-F-F-R7.5-F").iter().any(|a| a.0 >= 2));
     }
 
     /// Equity tables in which every pair of classes can meet with its full combo count (so the blocker matrix is the

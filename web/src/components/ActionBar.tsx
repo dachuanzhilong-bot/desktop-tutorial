@@ -42,6 +42,11 @@ export function ActionBar({
   const end = () => {
     if (timer.current) clearTimeout(timer.current);
   };
+  // test ids: `action-<kind>`, and `action-<kind>-<n>` for the n-th (from 1) further action of the same kind (a second raise size)
+  const ids = actions.map((a, i) => {
+    const n = actions.slice(0, i).filter((b) => b.kind === a.kind).length;
+    return n ? `action-${a.kind}-${n}` : `action-${a.kind}`;
+  });
   return (
     <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${actions.length}, minmax(0, 1fr))` }} role="group" aria-label="Actions">
       {actions.map((a, i) => (
@@ -49,7 +54,7 @@ export function ActionBar({
           key={i}
           type="button"
           disabled={disabled}
-          data-testid={`action-${a.kind}`}
+          data-testid={ids[i]}
           aria-keyshortcuts={a.key}
           onPointerDown={start(i)}
           onPointerUp={end}

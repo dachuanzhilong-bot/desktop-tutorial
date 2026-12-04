@@ -31,7 +31,7 @@
   "id": "cash6max-100bb",
   "players": ["UTG","HJ","CO","BTN","SB","BB"],
   "stack": 100, "blinds": [0.5, 1],
-  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 4000, "brGainMax": 0.001, "real": {…} },
+  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 32000, "brGainMax": 0.00001, "real": {…} },
   "chunks": ["root","sb-limp","sb-open","btn-open","co-open","hj-open","utg-open"],
   "nodes": [
     // [actor, reach, chunkIndex, [[kind, to, child, term], ...]]
@@ -161,7 +161,7 @@ node × nNodes (DFS順):
 
 ### シナリオの接続条件（`scenarios[].pre`）
 
-各シナリオは、どのプリフロップのラインの続きかを `pre` に持つ（REFACTOR_PLAN 2-4。`gen_postflop` が `SCENARIOS` とプリフロップ解の金額から書く）。
+各シナリオは、どのプリフロップのラインの続きかを `pre` に持つ（REFACTOR_PLAN 2-4）。シナリオのラインは `solver/src/scenarios.rs` の `SCENARIOS` に局面キーで書いてあり、`gen_postflop` はそれをプリフロップ解でたどって（無ければ止まる）、アプリと同じ書き方に直して書く。レンジも同じラインの最後のアクションから切り出す。3 ベットが 2 サイズになってから（REFACTOR_PLAN 3-4）は、キーがサイズを名指しするので、`3bp-btn-bb` は 11bb の 3 ベットの続き（9bb の 3 ベットのポットはまだ解いていない）。
 
 ```json
 "pre": { "stack": 100, "oopSeat": "BB", "ipSeat": "BTN", "oopPath": "F-F-F-R2.5-F-C", "ipPath": "F-F-F-R2.5" }

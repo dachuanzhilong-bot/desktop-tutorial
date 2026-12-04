@@ -3,6 +3,8 @@
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
+//!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
+//!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -35,7 +37,9 @@ fn main() {
     let log_every: u32 = arg(&args, "--log-every", 250);
     let explore: f32 = arg(&args, "--explore", 0.2);
     let lambda: f32 = arg(&args, "--lambda", 3.0);
-    let polish: u32 = arg(&args, "--polish", 4000);
+    // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
+    // (docs/07 §3).  The data shipped before 3-4 used 4,000.
+    let polish: u32 = arg(&args, "--polish", 32000);
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
@@ -43,6 +47,9 @@ fn main() {
     cfg.stack = arg(&args, "--stack", cfg.stack);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
+    // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
+    cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
+    cfg.cold_play = args.iter().any(|x| x == "--cold-play");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = format!("cash6max-{}bb{}", cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
@@ -118,7 +125,7 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let path = args[i + 1].clone();
         let hands: Vec<String> = args[i + 2].split(',').map(|s| s.to_string()).collect();
-        if let Some(n) = find_node(&pf, &path) {
+        if let Some(n) = find_key(&pf, &path).or_else(|| find_node(&pf, &path)) {
             let e = ev[n].as_ref().unwrap();
             let k = pf.game.k;
             println!("node {} path {} actions {:?}", n, path, pf.meta[n].actions);

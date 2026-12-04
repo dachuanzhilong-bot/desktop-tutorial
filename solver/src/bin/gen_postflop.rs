@@ -57,29 +57,12 @@ use std::time::Instant;
 use tessera_solver::allcards::{run_iterations, run_until, Checkpoints, Looks, Plan};
 use tessera_solver::cards::{class_info, RANK_CHARS, NUM_CLASSES};
 use tessera_solver::postflop::*;
+use tessera_solver::scenarios::{combo_ranges, Scenario, SCENARIOS};
 use tessera_solver::solution_io;
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
-
-struct Scenario {
-    id: &'static str,
-    title: &'static str,
-    /// preflop path + action kinds of the OOP / IP player
-    oop: (&'static str, &'static [u8]),
-    ip: (&'static str, &'static [u8]),
-    pot: f32,
-    stack: f32,
-    oop_seat: &'static str,
-    ip_seat: &'static str,
-}
-
-const SCENARIOS: &[Scenario] = &[
-    Scenario { id: "srp-btn-bb", title: "BTN open / BB call", oop: ("FFFRF", &[1]), ip: ("FFF", &[2, 3]), pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "BTN" },
-    Scenario { id: "3bp-btn-bb", title: "BTN open / BB 3-bet / BTN call", oop: ("FFFRF", &[2, 3]), ip: ("FFFRFR", &[1]), pot: 22.5, stack: 89.0, oop_seat: "BB", ip_seat: "BTN" },
-    Scenario { id: "srp-co-bb", title: "CO open / BB call", oop: ("FFRFF", &[1]), ip: ("FF", &[2, 3]), pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "CO" },
-];
 
 /// representative flops (rank/suit text) covering the main texture families
 const FLOPS: &[&str] = &[
@@ -93,11 +76,11 @@ fn key_amount(x: f32) -> String {
     format!("{}", (x as f64 * 100.0).round() / 100.0)
 }
 
-/// The preflop line that ends with the action of `kinds` taken at the node `path` leads to (the first matching action,
-/// as `PfSolution::range` takes it), in the position-key format of web/src/lib/solution/positionKey.ts:
-/// tokens joined by "-", F fold, C call, X check, R<to> raise, A<to> all-in (e.g. "F-F-F-R2.5-F-C").
-/// `blinds` are posted by the last two seats of `players` seats. Returns the line and the seat that takes the last action.
-fn line_key(sol: &solution_io::PfSolution, players: usize, blinds: (f32, f32), path: &str, kinds: &[u8]) -> (String, usize) {
+/// The preflop line `key` (a position key, docs/03 "局面キー") written as the web app writes it
+/// (web/src/lib/solution/positionKey.ts: tokens joined by "-", F fold, C call, X check, R<to> raise, A<to> all-in, amounts
+/// at 0.01bb without trailing zeros; e.g. "F-F-F-R2.5-F-C"), so that the app finds it by comparing the text.  `blinds` are
+/// posted by the last two seats of `players` seats.  Returns the line and the seat that takes the last action.
+fn line_key(sol: &solution_io::PfSolution, players: usize, blinds: (f32, f32), key: &str) -> (String, usize) {
     let mut inv = vec![0f32; players];
     inv[players - 2] = blinds.0;
     inv[players - 1] = blinds.1;
@@ -105,20 +88,11 @@ fn line_key(sol: &solution_io::PfSolution, players: usize, blinds: (f32, f32), p
     let mut node = 0usize;
     let mut tokens = Vec::new();
     let mut actor = 0usize;
-    let steps: Vec<&[u8]> = path
-        .chars()
-        .map(|ch| match ch {
-            'F' => &[0u8][..],
-            'C' => &[1u8][..],
-            'R' => &[2u8, 3][..],
-            _ => panic!("bad path {}", path),
-        })
-        .chain(std::iter::once(kinds))
-        .collect();
+    let steps: Vec<&str> = key.split('-').collect();
     for (i, want) in steps.iter().enumerate() {
         let n = &sol.nodes[node];
         actor = n.actor as usize;
-        let a = n.actions.iter().find(|a| want.contains(&a.kind)).unwrap_or_else(|| panic!("no action {:?} on {}", want, path));
+        let a = n.actions.iter().find(|a| solution_io::key_token_matches(a.kind, a.to, want)).unwrap_or_else(|| panic!("no action {} on {}", want, key));
         tokens.push(match a.kind {
             0 => "F".to_string(),
             1 => {
@@ -133,7 +107,7 @@ fn line_key(sol: &solution_io::PfSolution, players: usize, blinds: (f32, f32), p
             }
         });
         if i + 1 < steps.len() {
-            assert!(a.child >= 0, "path {} leaves the tree", path);
+            assert!(a.child >= 0, "line {} leaves the tree", key);
             node = a.child as usize;
         }
     }
@@ -144,8 +118,8 @@ fn line_key(sol: &solution_io::PfSolution, players: usize, blinds: (f32, f32), p
 /// (lib/postflop/link.ts) continues a preflop hand on this scenario when each player's line through their last
 /// preflop action is `oopPath` / `ipPath`.
 fn pre_json(sol: &solution_io::PfSolution, seats: &[String], stack: f64, blinds: (f32, f32), sc: &Scenario) -> String {
-    let path = |(p, kinds): (&str, &[u8]), seat: &str| {
-        let (key, actor) = line_key(sol, seats.len(), blinds, p, kinds);
+    let path = |line: &str, seat: &str| {
+        let (key, actor) = line_key(sol, seats.len(), blinds, line);
         assert_eq!(seats.get(actor).map(String::as_str), Some(seat), "{}: {} is not played by {}", sc.id, key, seat);
         key
     };
@@ -189,18 +163,6 @@ fn manifest_table(dir: &str) -> (Vec<String>, f64, (f32, f32)) {
 fn card(s: &str) -> u8 {
     let b = s.as_bytes();
     (b"23456789TJQKA".iter().position(|&x| x == b[0]).unwrap() as u8) * 4 + b"cdhs".iter().position(|&x| x == b[1]).unwrap() as u8
-}
-
-fn expand(class_range: &[f32]) -> Vec<f32> {
-    ct().cards
-        .iter()
-        .map(|&(a, b)| {
-            let (r1, r2) = ((a >> 2) as usize, (b >> 2) as usize);
-            let (hi, lo) = (r1.max(r2), r1.min(r2));
-            let cls = if hi == lo { (12 - hi) * 13 + (12 - hi) } else if (a & 3) == (b & 3) { (12 - hi) * 13 + (12 - lo) } else { (12 - lo) * 13 + (12 - hi) };
-            class_range[cls]
-        })
-        .collect()
 }
 
 /// the process's peak resident set in GB (10^9 bytes; VmHWM of /proc/self/status, "?" where there is none)
@@ -368,15 +330,7 @@ fn main() {
         eprintln!("warning: {} flops at a time x --solve-threads {} = {} threads, more than the cores of this machine", threads.min(tasks.len()), solve_threads, busy);
     }
     // ranges per scenario
-    let mut ranges: Vec<[Vec<f32>; 2]> = Vec::new();
-    for sc in SCENARIOS {
-        let get = |(path, kinds): (&str, &[u8])| -> Vec<f32> {
-            let node = sol.find(path).unwrap_or_else(|| panic!("no node {}", path));
-            let r = sol.range(node, kinds).unwrap_or_else(|| panic!("no range {}", path));
-            expand(&r)
-        };
-        ranges.push([get(sc.oop), get(sc.ip)]);
-    }
+    let ranges: Vec<[Vec<f32>; 2]> = SCENARIOS.iter().map(|sc| combo_ranges(&sol, sc)).collect();
     for (i, sc) in SCENARIOS.iter().enumerate() {
         let combos = |r: &Vec<f32>| r.iter().sum::<f32>();
         eprintln!("{:<12} {} range {:.0} combos ({:.1}%)  {} range {:.0} combos ({:.1}%)", sc.id, sc.oop_seat, combos(&ranges[i][0]), combos(&ranges[i][0]) / 13.26, sc.ip_seat, combos(&ranges[i][1]), combos(&ranges[i][1]) / 13.26);
@@ -538,7 +492,8 @@ mod tests {
     use solution_io::{PfAction, PfNode, PfSolution};
 
     /// a 6-max tree with only the lines the tests follow: UTG/HJ/CO fold, BTN opens 2.5 (or goes all-in),
-    /// SB folds, BB calls or 3-bets to 11 and BTN calls; and folds to the SB, who limps, and the BB checks
+    /// SB folds, BB calls or 3-bets to 11 and BTN calls; and folds to the SB, who limps, and the BB checks; and a CO
+    /// open that BTN and SB fold and BB calls
     fn tiny() -> PfSolution {
         let a = |kind: u8, to: f32, child: i32| PfAction { kind, to, child };
         let n = |actor: u8, actions: Vec<PfAction>| PfNode { actor, reach: 1.0, chunk: 0, actions };
@@ -546,13 +501,16 @@ mod tests {
             nodes: vec![
                 n(0, vec![a(0, 0.0, 1)]),                                 // 0 UTG
                 n(1, vec![a(0, 0.0, 2)]),                                 // 1 HJ
-                n(2, vec![a(0, 0.0, 3)]),                                 // 2 CO
+                n(2, vec![a(0, 0.0, 3), a(2, 2.5, 9)]),                   // 2 CO
                 n(3, vec![a(0, 0.0, 7), a(2, 2.5, 4), a(3, 100.0, -1)]), // 3 BTN
                 n(4, vec![a(0, 0.0, 5)]),                                 // 4 SB vs open
                 n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1), a(2, 11.0, 6)]), // 5 BB vs open
                 n(3, vec![a(0, 0.0, -1), a(1, 11.0, -1)]),               // 6 BTN vs 3-bet
                 n(4, vec![a(1, 1.0, 8)]),                                 // 7 SB unopened
                 n(5, vec![a(1, 1.0, -1)]),                                // 8 BB after the limp
+                n(3, vec![a(0, 0.0, 10)]),                                // 9 BTN vs a CO open
+                n(4, vec![a(0, 0.0, 11)]),                                // 10 SB vs a CO open
+                n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1)]),                // 11 BB vs a CO open
             ],
             data: vec![],
         }
@@ -562,15 +520,23 @@ mod tests {
     fn lines_use_the_web_position_key_format() {
         let s = tiny();
         let b = (0.5, 1.0);
-        assert_eq!(line_key(&s, 6, b, "FFFRF", &[1]), ("F-F-F-R2.5-F-C".to_string(), 5));
-        assert_eq!(line_key(&s, 6, b, "FFF", &[2, 3]), ("F-F-F-R2.5".to_string(), 3));
-        assert_eq!(line_key(&s, 6, b, "FFFRF", &[2, 3]), ("F-F-F-R2.5-F-R11".to_string(), 5));
-        assert_eq!(line_key(&s, 6, b, "FFFRFR", &[1]), ("F-F-F-R2.5-F-R11-C".to_string(), 3));
-        assert_eq!(line_key(&s, 6, b, "FFF", &[3]), ("F-F-F-A100".to_string(), 3));
-        // the big blind's call of a limp is a check
-        assert_eq!(line_key(&s, 6, b, "FFFFC", &[1]), ("F-F-F-F-C-X".to_string(), 5));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-R2.5-F-C"), ("F-F-F-R2.5-F-C".to_string(), 5));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-R2.5"), ("F-F-F-R2.5".to_string(), 3));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-R2.5-F-R11"), ("F-F-F-R2.5-F-R11".to_string(), 5));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-R2.5-F-R11-C"), ("F-F-F-R2.5-F-R11-C".to_string(), 3));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-A100"), ("F-F-F-A100".to_string(), 3));
+        // the big blind's call of a limp is a check, whichever of the two the line says
+        assert_eq!(line_key(&s, 6, b, "F-F-F-F-C-X"), ("F-F-F-F-C-X".to_string(), 5));
+        assert_eq!(line_key(&s, 6, b, "F-F-F-F-C-C"), ("F-F-F-F-C-X".to_string(), 5));
+        // amounts are written as the app writes them
+        assert_eq!(line_key(&s, 6, b, "F-F-F-R2.50-F-R11.0"), ("F-F-F-R2.5-F-R11".to_string(), 5));
         assert_eq!(key_amount(13.25), "13.25");
         assert_eq!(key_amount(2.2), "2.2");
+        // every scenario's lines are written in that form already (`pre` is the line as the scenario names it)
+        for sc in SCENARIOS {
+            assert_eq!(line_key(&s, 6, b, sc.oop).0, sc.oop, "{}", sc.id);
+            assert_eq!(line_key(&s, 6, b, sc.ip).0, sc.ip, "{}", sc.id);
+        }
     }
 
     #[test]

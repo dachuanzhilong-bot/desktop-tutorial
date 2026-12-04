@@ -20,7 +20,7 @@ import { flopBuild } from "../postflop/loader";
 import { DEPTHS, solutionBuild, solutionId } from "../solution/loader";
 import { SOLUTIONS } from "../solution/catalog";
 import { rakeKey } from "../solution/rake";
-import { applyAction, initialState, stateAt as stateAtNode } from "../solution/tree";
+import { applyAction, history as historyOf, initialState, stateAt as stateAtNode } from "../solution/tree";
 import { ActionKind } from "../solution/types";
 import type { Manifest, NodeSolution, PublicState } from "../solution/types";
 
@@ -80,11 +80,17 @@ describe.each(DEPTHS)("preflop solution %dbb", (depth) => {
     for (const n of m.nodes) {
       expect(nodes.get(n.id)?.na, `node ${n.id}`).toBe(n.actions.length);
       if (n.actions.length < 2) {
-        // the model allows one caller of an all-in: anyone after that call can only fold (never asked in practice)
+        // only fold (never asked in practice), either
+        //   against an all-in that one player has called: the model allows one caller of an all-in, or
+        //   from the 3-bet on, for a player with less in than the bet before the last raise: nobody calls or raises a
+        //   3-bet or later cold (REFACTOR_PLAN 3-4)
         const st = stateAtNode(m, n.id);
         expect(n.actions.map((a) => a.kind), `node ${n.id}`).toEqual([ActionKind.Fold]);
-        expect(st.cur).toBeCloseTo(depth, 6);
-        expect(st.callers.length).toBeGreaterThan(0);
+        const raises = historyOf(m, n.id).filter((s) => s.action.kind === ActionKind.Raise || s.action.kind === ActionKind.AllIn);
+        const betBefore = raises[raises.length - 1].before.cur;
+        const calledAllIn = Math.abs(st.cur - depth) < 1e-6 && st.callers.length > 0;
+        const cold = st.level >= 2 && st.inv[n.actor] < betBefore - 1e-6;
+        expect(calledAllIn || cold, `node ${n.id}`).toBe(true);
       }
       n.actions.forEach((a, i) => {
         if (a.child >= 0) {

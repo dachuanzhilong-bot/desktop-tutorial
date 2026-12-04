@@ -31,8 +31,13 @@ mkdir -p "$PRE" "$out_dir/pc-done" "$out_dir/pc-logs"
 
 echo "== ビルド"
 cargo build --release --bin gen_postflop --bin measure_exploit || exit 1
-if [ -z "$(ls -A "$PRE" 2>/dev/null)" ]; then
-  for f in ../web/public/solutions/cash6max-100bb/*.gz; do gzip -dc "$f" > "$PRE/$(basename "$f" .gz)"; done
+# 出荷済みのプリフロップ解（100bb）を展開する。出荷物が変わったら（3-4 で 3 ベットを 2 サイズにした解など）展開し直す
+pre_src=../web/public/solutions/cash6max-100bb
+pre_stamp=$(cksum < "$pre_src/manifest.json.gz")
+if [ "$(cat "$PRE/.from" 2>/dev/null)" != "$pre_stamp" ]; then
+  rm -f "$PRE"/*.bin "$PRE/manifest.json"
+  for f in "$pre_src"/*.gz; do gzip -dc "$f" > "$PRE/$(basename "$f" .gz)"; done
+  echo "$pre_stamp" > "$PRE/.from"
 fi
 
 mem_gb=""

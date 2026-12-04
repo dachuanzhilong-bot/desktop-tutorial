@@ -36,6 +36,18 @@ describe("analysing a hand against the preflop solution", () => {
     expect(d.sizeNote === null || d.sizeNote.real === 8).toBe(true);
   });
 
+  it("a 3-bet is matched to the nearer of the solution's two 3-bet sizes (REFACTOR_PLAN 3-4)", async () => {
+    const sizeOf = async (text: string) => {
+      const d = (await analyzeHand(src, norm(text))).decisions[0];
+      return { to: m.nodes[d.nodeId].actions[d.chosen].to, note: d.sizeNote };
+    };
+    // the button over a UTG open: 6 or 7.5
+    expect(await sizeOf(H_BAD_3BET)).toEqual({ to: 7.5, note: null });
+    expect(await sizeOf(H_BAD_3BET.replace("raises $5.50 to $8", "raises $3.50 to $6"))).toEqual({ to: 6, note: null });
+    expect(await sizeOf(H_BAD_3BET.replace("raises $5.50 to $8", "raises $4 to $6.50"))).toEqual({ to: 6, note: null });
+    expect(await sizeOf(H_BAD_3BET.replace("raises $5.50 to $8", "raises $10.50 to $13"))).toEqual({ to: 7.5, note: { real: 13, tree: 7.5 } });
+  });
+
   it("a standard CO open with AKo is fine and yields a heads-up flop link with real ranges", async () => {
     const a = await analyzeHand(src, norm(H_CO_OPEN));
     expect(a.status).toBe("ok");
