@@ -13,6 +13,7 @@
 //! and the exploitability (% of the pot); `--target` stops a set at the first look at or below it.  A set whose line
 //! (same scenario, flop, sizes, tree, seed, update and iterations) is already in `--out` is skipped, so the command can
 //! be run again after a stop.  Memory: regrets + strategy sums of the whole tree (printed before the solve).
+//! `--half` keeps the river's in 16 bits (`SolverOptions::half_from` 2, REFACTOR_PLAN 4-4; `"rows":"16"` in the line).
 use std::io::Write;
 use std::time::Instant;
 use tessera_solver::allcards::{peak_rss_bytes, upstream_of};
@@ -93,6 +94,8 @@ fn main() {
     let target: f64 = num(&args, "--target", 0.0);
     let threads: usize = num(&args, "--threads", 1usize).max(1);
     let out = arg(&args, "--out").unwrap_or_else(|| "out/size-ev.jsonl".into());
+    // the river's regrets and strategy sums in 16 bits (REFACTOR_PLAN 4-4)
+    let half = args.iter().any(|a| a == "--half");
     // the scenarios of gen_postflop (SCENARIOS): the preflop paths of the two players and the pot and stack at the flop
     let (oop, ip, pot, stack): (Line, Line, f32, f32) = match scenario.as_str() {
         "srp-btn-bb" => (("FFFRF", &[1]), ("FFF", &[2, 3]), 5.5, 97.5),
@@ -116,7 +119,8 @@ fn main() {
     for name in &sizes {
         let (bets, raise_sizes) = size_set(name).unwrap_or_else(|| panic!("--sizes {}: current, plan or two", name));
         let key = format!(
-            "\"mode\":\"size-ev\",\"scenario\":\"{}\",\"flop\":\"{}\",\"sizes\":\"{}\",\"turnCards\":{},\"riverCards\":{},\"flopRunouts\":{},\"seed\":{},\"update\":\"{}\",\"maxIters\":{},\"target\":{}",
+            "\"mode\":\"size-ev\",{}\"scenario\":\"{}\",\"flop\":\"{}\",\"sizes\":\"{}\",\"turnCards\":{},\"riverCards\":{},\"flopRunouts\":{},\"seed\":{},\"update\":\"{}\",\"maxIters\":{},\"target\":{}",
+            if half { "\"rows\":\"16\"," } else { "" },
             scenario,
             flop,
             name,
@@ -141,7 +145,7 @@ fn main() {
         let t0 = Instant::now();
         let tree = build_tree(&cfg, &board);
         let decisions = tree.nodes.iter().filter(|n| matches!(n.kind, PKind::Decision { .. })).count();
-        let opts = SolverOptions { avg_on_demand_from: 2, threads, update, ..Default::default() };
+        let opts = SolverOptions { avg_on_demand_from: 2, threads, update, half_from: if half { 2 } else { 3 }, ..Default::default() };
         let mut s = Solver::with_options(&tree, &ranges, opts);
         eprintln!(
             "{} {} {}: {:?}, {} nodes ({} decisions), {} x {} cards, {:.2} GB regrets + strategy sums, built in {:.1} s",

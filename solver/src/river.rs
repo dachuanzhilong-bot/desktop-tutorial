@@ -21,6 +21,7 @@
 //! the same layout (`na * k` over the node's support), so everything else (`finalize_avg`, `exploitability`,
 //! `evaluate`, checkpoints) is unchanged and still uses the general walk.
 use crate::engine::regret_match;
+use crate::half::Row;
 use crate::postflop::{blocked, ct, mask_of, PKind, Strength, Tree, NC};
 use std::collections::HashMap;
 
@@ -151,9 +152,11 @@ impl RiverWalk {
     /// values, regrets and strategy sums (REFACTOR_PLAN 4-1); `dcfr` its DCFR discounts, as `train_subtree` takes them
     /// (the device re-solves the river with `alt-dcfr`, REFACTOR_PLAN 3-3-4).  `None`, `None` is the simultaneous CFR+.
     #[allow(clippy::too_many_arguments)] // the solver's state, the iteration's weight and how it updates
-    pub(crate) fn train(&mut self, tree: &Tree, regret: &mut [Vec<f32>], ssum: &mut [Vec<f32>], locks: &[Option<Vec<f32>>], has_avg: &[bool], t: f32, train_only: Option<usize>, dcfr: Option<(f32, f32, f32)>) {
+    pub(crate) fn train(&mut self, tree: &Tree, regret: &mut [Row], ssum: &mut [Row], locks: &[Option<Vec<f32>>], has_avg: &[bool], t: f32, train_only: Option<usize>, dcfr: Option<(f32, f32, f32)>) {
         let n = tree.nodes.len();
         let wants = |q: usize| train_only.is_none_or(|o| o == q);
+        // a 16 bit row's values in f32 (`Row::read` / `Row::update`; an f32 row is used as it is)
+        let mut buf = Vec::new();
         // strategies and reaches, parents first
         for i in 0..n {
             let PKind::Decision { player, children, .. } = &tree.nodes[i].kind else { continue };
@@ -171,7 +174,7 @@ impl RiverWalk {
                         }
                     }
                 }
-                None => regret_match(&regret[i], na, k, sigma),
+                None => regret_match(regret[i].read(&mut buf), na, k, sigma),
             }
             let from = self.reach_of[i][p] as usize;
             for (a, &c) in children.iter().enumerate() {
@@ -235,27 +238,29 @@ impl RiverWalk {
                         }
                     }
                     if wants(p) && locks[i].is_none() {
-                        let reg = &mut regret[i];
-                        for (a, &c) in children.iter().enumerate() {
-                            let cv = &self.val[c as usize][p][..k];
-                            for ((r, &y), &x) in reg[a * k..(a + 1) * k].iter_mut().zip(cv).zip(&v[p][..k]) {
-                                *r = match dcfr {
-                                    None => (*r + y - x).max(0.0),
-                                    Some((pos, neg, _)) => *r * if *r > 0.0 { pos } else { neg } + (y - x),
-                                };
-                            }
-                        }
-                        if has_avg[i] {
-                            let rp = &self.reach[self.reach_of[i][p] as usize][..k];
-                            let ss = &mut ssum[i];
-                            for a in 0..na {
-                                for ((s, &r), &x) in ss[a * k..(a + 1) * k].iter_mut().zip(rp).zip(&sigma[a * k..(a + 1) * k]) {
-                                    match dcfr {
-                                        None => *s += t * r * x,
-                                        Some((_, _, keep)) => *s = *s * keep + r * x,
-                                    }
+                        regret[i].update(&mut buf, |reg| {
+                            for (a, &c) in children.iter().enumerate() {
+                                let cv = &self.val[c as usize][p][..k];
+                                for ((r, &y), &x) in reg[a * k..(a + 1) * k].iter_mut().zip(cv).zip(&v[p][..k]) {
+                                    *r = match dcfr {
+                                        None => (*r + y - x).max(0.0),
+                                        Some((pos, neg, _)) => *r * if *r > 0.0 { pos } else { neg } + (y - x),
+                                    };
                                 }
                             }
+                        });
+                        if has_avg[i] {
+                            let rp = &self.reach[self.reach_of[i][p] as usize][..k];
+                            ssum[i].update(&mut buf, |ss| {
+                                for a in 0..na {
+                                    for ((s, &r), &x) in ss[a * k..(a + 1) * k].iter_mut().zip(rp).zip(&sigma[a * k..(a + 1) * k]) {
+                                        match dcfr {
+                                            None => *s += t * r * x,
+                                            Some((_, _, keep)) => *s = *s * keep + r * x,
+                                        }
+                                    }
+                                }
+                            });
                         }
                     }
                 }
@@ -472,6 +477,8 @@ pub(crate) struct SubScratch {
     val: Vec<[Vec<f32>; 2]>,
     sigma: Vec<Vec<f32>>,
     rv: Vec<f64>,
+    /// a 16 bit row's values in f32 (`Row::read` / `Row::update`)
+    row: Vec<f32>,
 }
 
 fn sized(v: &mut Vec<f32>, n: usize) {
@@ -485,7 +492,7 @@ fn sized(v: &mut Vec<f32>, n: usize) {
 /// the supports, nothing for the player an alternating walk does not update) go to `out`: `out[p][h] += w * value` with
 /// `Some(w)` (what a chance node's `add_scaled` adds, in the same expression), `out[p][h] = value` with `None`.
 #[allow(clippy::too_many_arguments)] // the subtree, where its regrets are, its reaches, its buffers and where its values go
-pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize, regret: &mut [Vec<f32>], ssum: &mut [Vec<f32>], r: [&[f32]; 2], sc: &mut SubScratch, out: &mut [Vec<f32>; 2], w: Option<f32>) {
+pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize, regret: &mut [Row], ssum: &mut [Row], r: [&[f32]; 2], sc: &mut SubScratch, out: &mut [Vec<f32>; 2], w: Option<f32>) {
     let tree = ctx.tree;
     let plan = &ctx.plans.plans[ctx.plans.plan_of[root] as usize];
     let k = plan.k;
@@ -526,7 +533,7 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
         debug_assert_eq!(regret[i - base].len(), na * kp, "node {} keeps its regrets over its actor's support", i);
         let mut sigma = std::mem::take(&mut sc.sigma[li]);
         sized(&mut sigma, na * kp);
-        regret_match(&regret[i - base], na, kp, &mut sigma);
+        regret_match(regret[i - base].read(&mut sc.row), na, kp, &mut sigma);
         let from = sc.reach_of[li][p] as usize;
         for (a, &c) in children.iter().enumerate() {
             let lc = c as usize - root;
@@ -598,27 +605,29 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                             *x += s * y;
                         }
                     }
-                    let reg = &mut regret[i - base];
-                    for (a, &c) in children.iter().enumerate() {
-                        let cv = &sc.val[c as usize - root][p][..kp];
-                        for ((rg, &y), &x) in reg[a * kp..(a + 1) * kp].iter_mut().zip(cv).zip(&v[p][..kp]) {
-                            *rg = match ctx.dcfr {
-                                None => (*rg + y - x).max(0.0),
-                                Some((pos, neg, _)) => *rg * if *rg > 0.0 { pos } else { neg } + (y - x),
-                            };
-                        }
-                    }
-                    if ctx.has_avg[i] {
-                        let rp = &sc.reach[sc.reach_of[li][p] as usize][..kp];
-                        let ss = &mut ssum[i - base];
-                        for a in 0..na {
-                            for ((s, &rr), &x) in ss[a * kp..(a + 1) * kp].iter_mut().zip(rp).zip(&sigma[a * kp..(a + 1) * kp]) {
-                                *s = match ctx.dcfr {
-                                    None => *s + ctx.t * rr * x,
-                                    Some((_, _, keep)) => *s * keep + rr * x,
+                    regret[i - base].update(&mut sc.row, |reg| {
+                        for (a, &c) in children.iter().enumerate() {
+                            let cv = &sc.val[c as usize - root][p][..kp];
+                            for ((rg, &y), &x) in reg[a * kp..(a + 1) * kp].iter_mut().zip(cv).zip(&v[p][..kp]) {
+                                *rg = match ctx.dcfr {
+                                    None => (*rg + y - x).max(0.0),
+                                    Some((pos, neg, _)) => *rg * if *rg > 0.0 { pos } else { neg } + (y - x),
                                 };
                             }
                         }
+                    });
+                    if ctx.has_avg[i] {
+                        let rp = &sc.reach[sc.reach_of[li][p] as usize][..kp];
+                        ssum[i - base].update(&mut sc.row, |ss| {
+                            for a in 0..na {
+                                for ((s, &rr), &x) in ss[a * kp..(a + 1) * kp].iter_mut().zip(rp).zip(&sigma[a * kp..(a + 1) * kp]) {
+                                    *s = match ctx.dcfr {
+                                        None => *s + ctx.t * rr * x,
+                                        Some((_, _, keep)) => *s * keep + rr * x,
+                                    };
+                                }
+                            }
+                        });
                     }
                 }
             }
