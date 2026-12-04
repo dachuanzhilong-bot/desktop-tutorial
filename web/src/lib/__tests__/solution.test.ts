@@ -3,6 +3,7 @@ import { loadManifest, loadNode, mix, walk } from "./helpers";
 import { classByName } from "../poker/hands";
 import { history, spotType, stateAt } from "../solution/tree";
 import { ActionKind } from "../solution/types";
+import { resolvePreflopKey } from "../solution/positionKey";
 import type { SpotType } from "../solution/types";
 
 const m = loadManifest();
@@ -104,14 +105,17 @@ describe("solution plausibility (known strategy facts)", () => {
   });
 
   it("3-bets with the top of the range, folds junk", () => {
-    const sol = widths("FFFRF").sol; // BB vs BTN
-    const raise = sol.na - 1;
-    for (const h of ["AA", "KK"]) expect(F(sol, h, raise), h).toBeGreaterThan(0.9);
+    const id = walk(m, "FFFRF"); // BB vs BTN
+    const sol = loadNode(m, id);
+    // a 3-bet of either size (REFACTOR_PLAN 3-4: two 3-bet sizes, 9 and 11)
+    const raises = m.nodes[id].actions.flatMap((a, i) => (a.kind >= ActionKind.Raise ? [i] : []));
+    expect(raises.length).toBeGreaterThanOrEqual(1);
+    for (const h of ["AA", "KK"]) expect(raises.reduce((f, a) => f + F(sol, h, a), 0), h).toBeGreaterThan(0.9);
     expect(F(sol, "72o", 0)).toBeGreaterThan(0.95);
   });
 
   it("an opener 4-bets premium hands and folds weak hands to a 3-bet", () => {
-    const sol = loadNode(m, walk(m, "FFFRFR")); // BTN opened, BB 3-bet
+    const sol = loadNode(m, resolvePreflopKey(m, "F-F-F-R2.5-F-R11")!); // BTN opened, BB 3-bet to 11
     const raise = sol.na - 1;
     expect(F(sol, "AA", raise)).toBeGreaterThan(0.9);
     expect(F(sol, "KK", raise)).toBeGreaterThan(0.8);
