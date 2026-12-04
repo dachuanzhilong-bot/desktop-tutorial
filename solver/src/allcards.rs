@@ -14,15 +14,17 @@
 //!
 //! Files (little endian):
 //! * checkpoint `ckpt-<iteration>.tsck`: `"TSCK"`, u32 version 1, u64 fingerprint, u32 iterations,
-//!   u32 start of the average, u64 regret floats, u64 strategy sum floats, u32 tag length, tag (UTF-8), the regrets
-//!   (every node's `regret` vector in node order), the strategy sums (likewise), u32 CRC-32 of everything before it,
-//!   u64 length of the whole file.  The fingerprint covers the tree, the supports, the starting ranges, every node's
+//!   u32 start of the average, u64 regret values, u64 strategy sum values, u32 tag length, tag (UTF-8), the regrets
+//!   (every node's `regret` row in node order: an f32 row as its f32 values, a 16 bit row (`SolverOptions::half_from`)
+//!   as its scale exponents, i8 per hand, then its i16 values), the strategy sums (likewise), u32 CRC-32 of everything
+//!   before it, u64 length of the whole file.  The fingerprint covers the tree, the supports, the starting ranges, every node's
 //!   vector lengths (so the options that change the layout) and the tag (the run's plan: iterations, restart of the
 //!   average, ...), so a checkpoint is only ever loaded into the run that wrote it.  Written to `ckpt.tmp`, synced,
 //!   then renamed; at most 2 complete checkpoints are kept (the older one is removed before a new one is written).
 //! * upstream `upstream.tsup`: `"TSUP"`, u32 version 1, u64 tree fingerprint, u32 tag length, tag, u32 node count,
 //!   per node: u32 node, u32 actions, actions x 1,326 f32 (the average strategy, `na * NC` as `Solver::avg`);
 //!   u32 CRC-32, u64 file length.  Written the same way (temporary file, then rename).
+use crate::half::Row;
 use crate::postflop::*;
 use std::collections::HashMap;
 use std::fs::File;
@@ -192,9 +194,11 @@ fn fingerprint_of_text(t: &Tree, cfg_text: &str, prior: &[Vec<f32>; 2], supports
 fn state_fingerprint(s: &Solver, tag: &str) -> u64 {
     let mut h = Fnv::new();
     h.u64(tree_fingerprint(s));
+    // a 16 bit row adds its kind (so an f32 solver's fingerprint is what it was before 16 bit rows existed)
+    let len = |r: &Row| r.len() as u64 | if r.is_half() { 1 << 63 } else { 0 };
     for (r, ss) in s.regret.iter().zip(&s.ssum) {
-        h.u64(r.len() as u64);
-        h.u64(ss.len() as u64);
+        h.u64(len(r));
+        h.u64(len(ss));
     }
     h.bytes(tag.as_bytes());
     h.0
@@ -227,6 +231,56 @@ fn read_f32s(r: &mut impl Read, crc: &mut Crc, v: &mut [f32], buf: &mut Vec<u8>)
         }
     }
     Ok(())
+}
+
+/// a row as the checkpoint keeps it (see the module documentation)
+fn write_row(w: &mut dyn Write, crc: &mut Crc, row: &Row, buf: &mut Vec<u8>) -> std::io::Result<()> {
+    match row {
+        Row::F32(v) => write_f32s(w, crc, v, buf),
+        Row::Q16 { exp, q } => {
+            buf.clear();
+            buf.extend(exp.iter().map(|&e| e as u8));
+            crc.update(buf);
+            w.write_all(buf)?;
+            for c in q.chunks(CHUNK) {
+                buf.clear();
+                for x in c {
+                    buf.extend_from_slice(&x.to_le_bytes());
+                }
+                crc.update(buf);
+                w.write_all(buf)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn read_row(r: &mut impl Read, crc: &mut Crc, row: &mut Row, buf: &mut Vec<u8>) -> std::io::Result<()> {
+    match row {
+        Row::F32(v) => read_f32s(r, crc, v, buf),
+        Row::Q16 { exp, q } => {
+            buf.resize(exp.len(), 0);
+            r.read_exact(buf)?;
+            crc.update(buf);
+            for (e, &b) in exp.iter_mut().zip(buf.iter()) {
+                *e = b as i8;
+            }
+            for c in q.chunks_mut(CHUNK) {
+                buf.resize(c.len() * 2, 0);
+                r.read_exact(buf)?;
+                crc.update(buf);
+                for (x, b) in c.iter_mut().zip(buf.chunks(2)) {
+                    *x = i16::from_le_bytes([b[0], b[1]]);
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+/// bytes of the rows in a checkpoint
+fn rows_bytes(rows: &[Row]) -> u64 {
+    rows.iter().map(|r| r.bytes() as u64).sum()
 }
 
 fn read_u32(r: &mut impl Read, crc: &mut Crc) -> std::io::Result<u32> {
@@ -392,10 +446,10 @@ impl Checkpoints {
             w.write_all(&head)?;
             let mut buf = Vec::with_capacity(CHUNK * 4);
             for v in &s.regret {
-                write_f32s(w, crc, v, &mut buf)?;
+                write_row(w, crc, v, &mut buf)?;
             }
             for v in &s.ssum {
-                write_f32s(w, crc, v, &mut buf)?;
+                write_row(w, crc, v, &mut buf)?;
             }
             Ok(())
         })?;
@@ -450,18 +504,19 @@ impl Checkpoints {
             return Err("sizes differ".into());
         }
         let head = 4 + 4 + 8 + 4 + 4 + 8 + 8 + 4 + tag_len as u64;
-        if file_len != head + 4 * (n_reg + n_ss) + 12 {
-            return Err(format!("file has {} bytes, a complete checkpoint has {}", file_len, head + 4 * (n_reg + n_ss) + 12));
+        let want_len = head + rows_bytes(&s.regret) + rows_bytes(&s.ssum) + 12;
+        if file_len != want_len {
+            return Err(format!("file has {} bytes, a complete checkpoint has {}", file_len, want_len));
         }
         if avg_start > iters {
             return Err("bad counters".into());
         }
         let mut buf = Vec::with_capacity(CHUNK * 4);
         for v in s.regret.iter_mut() {
-            read_f32s(&mut r, &mut crc, v, &mut buf).map_err(io)?;
+            read_row(&mut r, &mut crc, v, &mut buf).map_err(io)?;
         }
         for v in s.ssum.iter_mut() {
-            read_f32s(&mut r, &mut crc, v, &mut buf).map_err(io)?;
+            read_row(&mut r, &mut crc, v, &mut buf).map_err(io)?;
         }
         check_trailer(&mut r, &crc, file_len)?;
         s.restore_counters(iters, avg_start);
@@ -486,7 +541,7 @@ impl Checkpoints {
                 }
                 Err(e) => {
                     log(&format!("warning: checkpoint {} not used: {}", p.display(), e));
-                    s.regret.iter_mut().chain(s.ssum.iter_mut()).for_each(|v| v.fill(0.0));
+                    s.regret.iter_mut().chain(s.ssum.iter_mut()).for_each(Row::fill_zero);
                     s.restore_counters(0, 0);
                 }
             }
@@ -1345,6 +1400,7 @@ pub fn fmt_gb(b: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::half::Words;
     use crate::measure::{Assign, FullBr};
     use crate::rng::Rng;
 
@@ -1405,8 +1461,8 @@ mod tests {
         s
     }
 
-    fn bits(v: &[Vec<f32>]) -> Vec<u32> {
-        v.iter().flat_map(|x| std::iter::once(x.len() as u32).chain(x.iter().map(|y| y.to_bits()))).collect()
+    fn bits<T: Words>(v: &[T]) -> Vec<u32> {
+        v.iter().flat_map(Words::words).collect()
     }
 
     fn close(a: f32, b: f32) -> bool {
@@ -1602,7 +1658,7 @@ mod tests {
         let mut log = Vec::new();
         assert_eq!(other.load_latest(&mut c, &mut |m| log.push(m.to_string())), None);
         assert!(log.iter().any(|m| m.contains("another run")), "{:?}", log);
-        assert!(c.regret.iter().all(|v| v.iter().all(|&x| x == 0.0)), "a refused checkpoint leaves no trace");
+        assert!(c.regret.iter().all(|v| v.f32().iter().all(|&x| x == 0.0)), "a refused checkpoint leaves no trace");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1673,12 +1729,12 @@ mod tests {
             assert!(r.locked_strategy(i).is_none(), "every lock removed");
             if n.street < 2 {
                 n_up += 1;
-                assert!(r.regret[i].iter().all(|&x| x == 0.0) && r.ssum[i].iter().all(|&x| x == 0.0), "a locked node is never trained");
+                assert!(r.regret[i].f32().iter().all(|&x| x == 0.0) && r.ssum[i].f32().iter().all(|&x| x == 0.0), "a locked node is never trained");
                 let (_, st) = up.nodes.iter().find(|x| x.0 as usize == i).unwrap();
                 assert!(r.avg[i].iter().zip(st).all(|(x, y)| (x - y).abs() < 1e-5), "node {}: the file's strategy", i);
             } else {
                 n_river += 1;
-                if r.regret[i].iter().any(|&x| x != 0.0) && r.regret[i] != a.regret[i] {
+                if r.regret[i].f32().iter().any(|&x| x != 0.0) && r.regret[i] != a.regret[i] {
                     n_new += 1;
                 }
             }
@@ -2056,7 +2112,7 @@ mod tests {
                         continue;
                     }
                     checked += 1;
-                    assert_eq!(one.regret[i][a * k + j] > 0.0, v[a] > mean, "node {} hand {} action {}: values {:?}, regret {}", i, h, a, v, one.regret[i][a * k + j]);
+                    assert_eq!(one.regret[i].f32()[a * k + j] > 0.0, v[a] > mean, "node {} hand {} action {}: values {:?}, regret {}", i, h, a, v, one.regret[i].f32()[a * k + j]);
                     if (v[a] > mean) != (v[a] > trembling) {
                         telling += 1;
                     }
@@ -2131,7 +2187,7 @@ mod tests {
                 let k = sup.len();
                 for (j, &h) in sup.iter().enumerate() {
                     let need = t_sum * t.prior[0][h as usize] as f64 * floor.0 as f64;
-                    let row = |s: &Solver| (0..acts.len()).map(|a| s.ssum[c][a * k + j] as f64).sum::<f64>();
+                    let row = |s: &Solver| (0..acts.len()).map(|a| s.ssum[c].f32()[a * k + j] as f64).sum::<f64>();
                     rows += 1;
                     assert!(row(&t) >= 0.99 * need, "node {} hand {}: strategy sums {} < {}", c, h, row(&t), need);
                     if row(&plain) < 0.5 * need {
@@ -2450,5 +2506,49 @@ mod tests {
         assert_eq!(bits(&second.ssum), bits(&whole.ssum));
         assert_eq!(vc.unwrap().full.to_bits(), vw.full.to_bits());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 16 bit rows (REFACTOR_PLAN 4-4) are saved as they are: stopped and resumed, a run ends bit for bit where an
+    /// uninterrupted one ends, its checkpoint is smaller than an f32 run's, and neither kind loads into the other
+    #[test]
+    fn a_16_bit_solver_resumes_from_its_checkpoint_bit_for_bit() {
+        let tree = small_flop();
+        let ranges = mixed_ranges(3);
+        let plan = Plan::new(30, 0.5, 7);
+        let half = SolverOptions { half_from: 2, ..Default::default() };
+        let mut cont = Solver::with_options(&tree, &ranges, half);
+        run_iterations(&mut cont, &plan, None, None, &mut |_| {}).unwrap();
+        let want = state(&mut cont);
+        assert!(cont.regret.iter().any(Row::is_half), "the river rows are in 16 bits");
+
+        let size = |ck: &Checkpoints| std::fs::metadata(&ck.generations().last().unwrap().1).unwrap().len();
+        let dir = tmp_dir("resume-half");
+        let ck = Checkpoints::new(&dir, plan.tag()).unwrap();
+        let mut a = Solver::with_options(&tree, &ranges, half);
+        run_iterations(&mut a, &plan, Some(&ck), Some(17), &mut |_| {}).unwrap();
+        let half_bytes = size(&ck);
+        let mut b = Solver::with_options(&tree, &ranges, half);
+        let info = run_iterations(&mut b, &plan, Some(&ck), None, &mut |_| {}).unwrap();
+        assert_eq!(info.resumed_from, 14);
+        assert!(state(&mut b) == want, "a resumed 16 bit run ends where an uninterrupted one does");
+        // an f32 solver of the same run does not take the 16 bit checkpoint
+        let mut c = Solver::new(&tree, &ranges);
+        let mut log = Vec::new();
+        assert_eq!(Checkpoints::new(&dir, plan.tag()).unwrap().load_latest(&mut c, &mut |m| log.push(m.to_string())), None);
+        assert!(log.iter().any(|m| m.contains("fingerprint")), "{:?}", log);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let dir = tmp_dir("resume-f32");
+        let ck = Checkpoints::new(&dir, plan.tag()).unwrap();
+        let mut a = Solver::new(&tree, &ranges);
+        run_iterations(&mut a, &plan, Some(&ck), Some(17), &mut |_| {}).unwrap();
+        let f32_bytes = size(&ck);
+        // the rows' bytes, as the solvers hold them (a 16 bit river row: 2 bytes a value and 1 a hand for its scale)
+        let held = |s: &Solver| s.regret.iter().chain(&s.ssum).map(|r| r.bytes() as u64).sum::<u64>();
+        assert_eq!(f32_bytes - half_bytes, held(&a) - held(&cont));
+        assert!(half_bytes < f32_bytes, "{} bytes in 16 bits, {} in f32", half_bytes, f32_bytes);
+        let mut d = Solver::with_options(&tree, &ranges, half);
+        assert_eq!(ck.load_latest(&mut d, &mut |_| {}), None, "a 16 bit solver does not take an f32 checkpoint");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

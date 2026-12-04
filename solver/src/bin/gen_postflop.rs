@@ -37,6 +37,11 @@
 //! (`--iters`, `--check-every`, `--max-iters`, `.g1.json`) are iterations, so an alternating iteration costs about two
 //! of the default.  The checkpoints of another update are not continued (their tag names it).
 //!
+//! 16 bits (REFACTOR_PLAN 4-4): `--half` keeps the river's regrets and strategy sums in 16 bits (`SolverOptions::half_from`
+//! 2): 16 bit integers with a power of two scale per hand (`half::Row`), at most 5/8 of the bytes of the river (nearly all
+//! of an all-card tree); after every update regrets are rounded to nearest, strategy sums stochastically (`half::Round`,
+//! `docs/14` §20).  Its checkpoints are not continued by a run without it, nor the other way round.
+//!
 //! Threads: `--threads N` solves N flops at a time; `--solve-threads M` walks one flop's turn card subtrees on M
 //! threads (REFACTOR_PLAN 3-3-2; default 1, the results are bit for bit the same for every M).  The two
 //! multiply: up to N x M busy threads, so keep N x M at most the number of cores (e.g. one big flop at a time:
@@ -299,6 +304,8 @@ fn main() {
     // the river subtrees with the general walk instead of the walk over the supports (REFACTOR_PLAN 4-2; the same bits, slower):
     // the reference of a speed measurement
     let general_walk = args.iter().any(|a| a == "--general-walk");
+    // the river's regrets and strategy sums in 16 bits (REFACTOR_PLAN 4-4, see the top of the file)
+    let half_from: u8 = if args.iter().any(|a| a == "--half") { 2 } else { SolverOptions::default().half_from };
     // how an iteration updates (REFACTOR_PLAN 4-1): alt-dcfr for the all-card production (docs/14 §18), sim-cfr+
     // otherwise (as before); alt-cfr+
     let default_update = if all_cards { Update::AltDcfr } else { Update::SimCfrPlus };
@@ -401,7 +408,7 @@ fn main() {
                 let cfg = Config { pot: sc.pot, stack: sc.stack, turn_cards, river_cards, flop_runouts, seed: 11 + fi as u64, rake_pct, rake_cap, ..Config::default() };
                 let t = Instant::now();
                 let tree = build_tree(&cfg, &board);
-                let opts = if g1_mode { SolverOptions { no_average_from: 3, avg_on_demand_from: 2, threads: solve_threads, update, ..Default::default() } } else { SolverOptions { no_average_from, threads: solve_threads, update, ..Default::default() } };
+                let opts = if g1_mode { SolverOptions { no_average_from: 3, avg_on_demand_from: 2, threads: solve_threads, update, half_from, ..Default::default() } } else { SolverOptions { no_average_from, threads: solve_threads, update, half_from, ..Default::default() } };
                 let mut solver = Solver::with_options(&tree, &ranges[si], opts);
                 if general_walk {
                     solver.set_river_subtree_walk(false);

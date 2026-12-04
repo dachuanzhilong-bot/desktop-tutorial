@@ -1,0 +1,27 @@
+REFACTOR_PLAN 4-4, docs/14 §20-3: the postflop test tree (Ks7d2c, 4 turn x 3 river cards, alt-dcfr, 4 threads),
+exploitability (fraction of the pot); the iterations of each column are given above each block.
+River rows rounded after each update (simulation on experiment branch claude/exp-4-4-half-sr, tests
+exp_noise_band_small_tree and exp_ssum_formats_small_tree), except "F16 node (Row)" which is the plan format implemented.
+
+run 1, exp_noise_band_small_tree (columns: 100 / 200 / 300 / 400 / 600 / 800)
+EXP f32                    0.060202 0.018576 0.009464 0.005867 0.002967 0.001842
+EXP f22 all                0.059414 0.018209 0.009298 0.005780 0.002913 0.001807
+EXP f21 all                0.060852 0.019106 0.009665 0.005989 0.003027 0.001880
+EXP f22 river              0.060260 0.018340 0.009357 0.005804 0.002955 0.001824
+EXP f20 river              0.060818 0.018443 0.009368 0.005825 0.002937 0.001832
+EXP f16 river (11 bits)    0.061305 0.018589 0.009422 0.005852 0.002970 0.001921
+EXP i16 both river         0.061297 0.019145 0.010457 0.007046 0.004321 0.003295
+EXP i16 regret river       0.061166 0.018660 0.009503 0.005894 0.002967 0.001846
+EXP i16 ssum river         0.060333 0.019022 0.010353 0.007042 0.004382 0.003354
+
+run 2, exp_ssum_formats_small_tree (columns: 200 / 400 / 800 / 1200 / 1600)
+EXP f32                    0.018576 0.005867 0.001842 0.000946 0.000579
+EXP i16 regret             0.018660 0.005894 0.001846 0.000951 0.000580
+EXP i16 r + ssum 10 bits   0.018662 0.005942 0.002321 0.002512 0.003153
+EXP i16 r + ssum 11 bits   0.018659 0.005903 0.001944 0.001318 0.001413
+EXP i16 r + ssum i16 SR    0.018661 0.005894 0.001847 0.000957 0.000589
+EXP 10 bits both           0.018512 0.005879 0.002359 0.002381 0.003208
+EXP F16 node (Row)         0.018512 0.005886 0.002369 0.002380 0.003175
+
+implemented Q16 (main of PR #69), test sixteen_bit_river_rows_take_at_most_5_8_of_the_bytes_and_solve_as_f32_does, 300 iterations:
+f32 0.009463787, 16 bits 0.0093925

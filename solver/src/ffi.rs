@@ -623,7 +623,7 @@ mod tests {
         for _ in 0..60 {
             want.iterate();
         }
-        let bits = |v: &[Vec<f32>]| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<u32>>();
+        let bits = |v: &[crate::half::Row]| v.iter().flat_map(|r| r.f32().iter()).map(|x| x.to_bits()).collect::<Vec<u32>>();
         assert_eq!(bits(&s.solver.regret), bits(&want.regret));
         assert_eq!(bits(&s.solver.ssum), bits(&want.ssum));
         assert_eq!(s.solver.update(), Update::AltDcfr);

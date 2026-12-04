@@ -11,6 +11,7 @@
 //! REFACTOR_PLAN 3-2) the rake of each terminal leaves the pot first: `v0 + v1 = pot - rake` (`Config::pot_paid`).
 use crate::engine::regret_match;
 use crate::eval::eval7;
+use crate::half::{sum_seed, Round, Row};
 use crate::river::{self, RiverPlans, RiverWalk, SubScratch, SubTrain};
 use crate::rng::Rng;
 use std::collections::HashMap;
@@ -636,11 +637,15 @@ pub struct SolverOptions {
     pub tremble: f32,
     /// how an iteration updates (`Update`; the default is the solver as it always was)
     pub update: Update,
+    /// Decision nodes of this street and later keep their regrets and strategy sums in 16 bits (`half::Row`,
+    /// REFACTOR_PLAN 4-4): half the memory, each value rounded to 11 bits after every update.  2 = the river, which
+    /// is nearly all of a 49 x 48 tree's; 3 (default) = none, every value in f32 as before.
+    pub half_from: u8,
 }
 
 impl Default for SolverOptions {
     fn default() -> Self {
-        SolverOptions { no_average_from: 3, threads: 1, avg_on_demand_from: 3, tremble: 0.0, update: Update::SimCfrPlus }
+        SolverOptions { no_average_from: 3, threads: 1, avg_on_demand_from: 3, tremble: 0.0, update: Update::SimCfrPlus, half_from: 3 }
     }
 }
 
@@ -668,10 +673,11 @@ impl Default for SolverOptions {
 /// subtree, code -2, as for an unplayed line).
 pub struct Solver<'a> {
     pub tree: &'a Tree,
-    /// per decision node, `na * k` over the node's support (see above); empty for other nodes
-    pub regret: Vec<Vec<f32>>,
+    /// per decision node, `na * k` over the node's support (see above); empty for other nodes.  In 16 bits from
+    /// `SolverOptions::half_from` on.
+    pub regret: Vec<Row>,
     /// per decision node, `na * k` over the node's support; empty for other nodes and nodes without an average
-    pub ssum: Vec<Vec<f32>>,
+    pub ssum: Vec<Row>,
     /// average strategy per decision node, `na * NC` (filled by `finalize_avg`, or set by the caller);
     /// empty for other nodes and nodes without an average
     pub avg: Vec<Vec<f32>>,
@@ -839,15 +845,16 @@ impl<'a> Solver<'a> {
         let mut ssum = Vec::with_capacity(tree.nodes.len());
         for (n, &sid) in tree.nodes.iter().zip(&support_of) {
             if let PKind::Decision { children, .. } = &n.kind {
-                let len = children.len() * supports[sid as usize].len();
+                let (na, k) = (children.len(), supports[sid as usize].len());
                 let keep = n.street < opts.no_average_from;
+                let half = n.street >= opts.half_from;
                 has_avg.push(keep);
-                regret.push(vec![0f32; len]);
-                ssum.push(if keep { vec![0f32; len] } else { Vec::new() });
+                regret.push(Row::zeros(na, k, half));
+                ssum.push(if keep { Row::zeros(na, k, half) } else { Row::default() });
             } else {
                 has_avg.push(false);
-                regret.push(Vec::new());
-                ssum.push(Vec::new());
+                regret.push(Row::default());
+                ssum.push(Row::default());
             }
         }
         let z0 = pair_mass(&tree.board, &prior[0], &prior[1]);
@@ -941,6 +948,7 @@ impl<'a> Solver<'a> {
             #[cfg(not(test))]
             full_values: false,
             dcfr: self.dcfr,
+            iter: self.iters,
             river_plans: if self.river_subtree_walk { self.river_plans.as_deref() } else { None },
             allin_buf: &self.allin_buf,
         };
@@ -962,10 +970,10 @@ impl<'a> Solver<'a> {
         }
     }
 
-    /// bytes held by the regrets, strategy sums and average strategies (the per node `Vec` headers excluded)
+    /// bytes held by the regrets, strategy sums and average strategies (the per node headers excluded)
     pub fn strategy_bytes(&self) -> usize {
-        let f = |v: &Vec<Vec<f32>>| v.iter().map(|x| x.len() * 4).sum::<usize>();
-        f(&self.regret) + f(&self.ssum) + f(&self.avg)
+        let f = |v: &Vec<Row>| v.iter().map(Row::bytes).sum::<usize>();
+        f(&self.regret) + f(&self.ssum) + self.avg.iter().map(|x| x.len() * 4).sum::<usize>()
     }
 
     /// Fix the strategy at a decision node (`strategy` is na * NC, each hand's row must sum to 1).
@@ -1021,7 +1029,7 @@ impl<'a> Solver<'a> {
     /// would otherwise keep dragging the average, so the average is restarted part-way through.
     pub fn reset_average(&mut self) {
         for v in self.ssum.iter_mut() {
-            v.iter_mut().for_each(|x| *x = 0.0);
+            v.fill_zero();
         }
         self.avg_start = self.iters;
     }
@@ -1035,7 +1043,7 @@ impl<'a> Solver<'a> {
         let Some(river) = self.river.as_mut() else { return self.iterate_full_width() };
         self.iters += 1;
         let t = (self.iters - self.avg_start) as f32;
-        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, None, None);
+        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, None, None);
     }
 
     /// One iteration of an alternating update (`Update::AltCfrPlus` / `AltDcfr`): a walk that updates OOP, then one
@@ -1047,7 +1055,7 @@ impl<'a> Solver<'a> {
         self.dcfr = (self.update == Update::AltDcfr).then(|| dcfr_discounts(self.iters));
         if let Some(river) = self.river.as_mut() {
             for p in 0..2 {
-                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, Some(p), self.dcfr);
+                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, Some(p), self.dcfr);
             }
         } else {
             for p in 0..2 {
@@ -1078,7 +1086,8 @@ impl<'a> Solver<'a> {
                     let na = children.len();
                     let sup = &self.supports[self.support_of[i] as usize];
                     let mut sg = vec![0f32; na * NC];
-                    average_strategy(&self.regret[i], &self.ssum[i], na, sup, &mut sg);
+                    let (mut rb, mut sb) = (Vec::new(), Vec::new());
+                    average_strategy(self.regret[i].read(&mut rb), self.ssum[i].read(&mut sb), na, sup, &mut sg);
                     self.avg.push(sg);
                 }
                 _ => self.avg.push(Vec::new()),
@@ -1273,6 +1282,8 @@ struct Shared<'w> {
     full_values: bool,
     /// a DCFR walk: `dcfr_discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
+    /// `Solver::iters`: with the node, the seed of the stochastic rounding of 16 bit strategy sums (`half::sum_seed`)
+    iter: u32,
     /// training walks take `river::train_subtree` at these river subtrees (`Solver::set_river_subtree_walk`)
     river_plans: Option<&'w RiverPlans>,
     /// `Solver::allin_buf`
@@ -1286,8 +1297,8 @@ struct Shared<'w> {
 struct Part<'w> {
     sh: &'w Shared<'w>,
     base: usize,
-    regret: &'w mut [Vec<f32>],
-    ssum: &'w mut [Vec<f32>],
+    regret: &'w mut [Row],
+    ssum: &'w mut [Row],
     ev: Option<&'w mut [Option<NodeEval>]>,
     extra: &'w mut HashMap<u64, Strength>,
     /// walk the children of the next chance node in parallel (`Shared::threads` > 1, and not already inside a
@@ -1298,7 +1309,7 @@ struct Part<'w> {
 }
 
 /// one child subtree of a forked chance node: (child number, card, child node, its regrets, strategy sums, evaluations)
-type Job<'a> = (usize, u8, usize, &'a mut [Vec<f32>], &'a mut [Vec<f32>], Option<&'a mut [Option<NodeEval>]>);
+type Job<'a> = (usize, u8, usize, &'a mut [Row], &'a mut [Row], Option<&'a mut [Option<NodeEval>]>);
 
 /// The floating point control word of the calling thread (x86-64 MXCSR: flush-to-zero / denormals-are-zero,
 /// which `gen_postflop` sets), so that a worker thread computes exactly as the thread that forked it.
@@ -1417,7 +1428,7 @@ impl<'w> Part<'w> {
     fn river_subtree(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, out: &mut [Vec<f32>; 2], w: Option<f32>) {
         let sh = self.sh;
         let (Mode::Train(t), Some(plans)) = (mode, sh.river_plans) else { unreachable!("a training walk with river plans") };
-        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr };
+        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter };
         river::train_subtree(&ctx, ni, sh.subtree_end[ni] as usize, self.base, self.regret, self.ssum, [r0, r1], self.sub, out, w);
     }
 
@@ -1592,15 +1603,17 @@ impl<'w> Part<'w> {
                 let has_avg = sh.has_avg[ni];
                 let sup: &[u16] = &sh.supports[sh.support_of[ni] as usize];
                 let mut sigma = vec![0f32; na * NC];
+                // the values of a 16 bit row in f32 (an f32 row lends its own and leaves these empty)
+                let (mut rbuf, mut sbuf) = (Vec::new(), Vec::new());
                 if let Some(l) = &sh.locks[ni] {
                     sigma.copy_from_slice(l);
                 } else {
                     match mode {
-                        Mode::Train(_) => current_strategy(&self.regret[li], na, sup, &mut sigma),
+                        Mode::Train(_) => current_strategy(self.regret[li].read(&mut rbuf), na, sup, &mut sigma),
                         Mode::Br(bp) if bp == p => {}
-                        _ if !has_avg || node.street >= sh.current_from => current_strategy(&self.regret[li], na, sup, &mut sigma),
+                        _ if !has_avg || node.street >= sh.current_from => current_strategy(self.regret[li].read(&mut rbuf), na, sup, &mut sigma),
                         // an average made on demand (see `Solver`)
-                        _ if sh.avg.get(ni).is_none_or(|a| a.is_empty()) => average_strategy(&self.regret[li], &self.ssum[li], na, sup, &mut sigma),
+                        _ if sh.avg.get(ni).is_none_or(|a| a.is_empty()) => average_strategy(self.regret[li].read(&mut rbuf), self.ssum[li].read(&mut sbuf), na, sup, &mut sigma),
                         _ => sigma.copy_from_slice(&sh.avg[ni]),
                     }
                 }
@@ -1693,31 +1706,33 @@ impl<'w> Part<'w> {
                             sigma.copy_from_slice(chosen);
                         }
                         let cfv_own: &[f32] = cfv_p_chosen.as_deref().unwrap_or(&cfv_p);
-                        let regret = &mut self.regret[li];
-                        for a in 0..na {
-                            for (j, &h) in sup.iter().enumerate() {
-                                let h = h as usize;
-                                let i = a * k + j;
-                                regret[i] = match sh.dcfr {
-                                    None => (regret[i] + child_p[a][h] - cfv_own[h]).max(0.0),
-                                    Some((pos, neg, _)) => {
-                                        let r = regret[i];
-                                        r * if r > 0.0 { pos } else { neg } + (child_p[a][h] - cfv_own[h])
-                                    }
-                                };
-                            }
-                        }
-                        if has_avg {
-                            let ssum = &mut self.ssum[li];
+                        self.regret[li].update(&mut rbuf, Round::Nearest, |regret| {
                             for a in 0..na {
                                 for (j, &h) in sup.iter().enumerate() {
                                     let h = h as usize;
-                                    ssum[a * k + j] = match sh.dcfr {
-                                        None => ssum[a * k + j] + t * rp[h] * sigma[a * NC + h],
-                                        Some((_, _, keep)) => ssum[a * k + j] * keep + rp[h] * sigma[a * NC + h],
+                                    let i = a * k + j;
+                                    regret[i] = match sh.dcfr {
+                                        None => (regret[i] + child_p[a][h] - cfv_own[h]).max(0.0),
+                                        Some((pos, neg, _)) => {
+                                            let r = regret[i];
+                                            r * if r > 0.0 { pos } else { neg } + (child_p[a][h] - cfv_own[h])
+                                        }
                                     };
                                 }
                             }
+                        });
+                        if has_avg {
+                            self.ssum[li].update(&mut sbuf, Round::Stochastic(sum_seed(sh.iter, ni)), |ssum| {
+                                for a in 0..na {
+                                    for (j, &h) in sup.iter().enumerate() {
+                                        let h = h as usize;
+                                        ssum[a * k + j] = match sh.dcfr {
+                                            None => ssum[a * k + j] + t * rp[h] * sigma[a * NC + h],
+                                            Some((_, _, keep)) => ssum[a * k + j] * keep + rp[h] * sigma[a * NC + h],
+                                        };
+                                    }
+                                }
+                            });
                         }
                     }
                     Mode::Eval if self.ev.is_some() && has_avg && node.street < sh.eval_below => {
@@ -2161,6 +2176,7 @@ fn write_bitmap(b: &mut Vec<u8>, hands: impl Iterator<Item = usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::half::Words;
 
     fn card(s: &str) -> u8 {
         let b = s.as_bytes();
@@ -2517,7 +2533,7 @@ mod tests {
         for (i, n) in tree.nodes.iter().enumerate() {
             if let PKind::Decision { children, .. } = &n.kind {
                 if n.street == 2 {
-                    current_strategy(&mixed.regret[i], children.len(), &mixed.supports[mixed.support_of[i] as usize].clone(), &mut mixed.avg[i]);
+                    current_strategy(mixed.regret[i].f32(), children.len(), &mixed.supports[mixed.support_of[i] as usize].clone(), &mut mixed.avg[i]);
                 }
             }
         }
@@ -2551,9 +2567,11 @@ mod tests {
     /// root values, every field of `evaluate`; and the exported files
     fn everything(tree: &Tree, s: &mut Solver) -> (Vec<u32>, Vec<u8>) {
         let mut bits = Vec::new();
-        for x in s.regret.iter().chain(s.ssum.iter()).chain(s.avg.iter()) {
-            bits.push(x.len() as u32);
-            bits.extend(x.iter().map(|y| y.to_bits()));
+        for x in s.regret.iter().chain(s.ssum.iter()) {
+            bits.extend(x.words());
+        }
+        for x in s.avg.iter() {
+            bits.extend(x.words());
         }
         bits.push(s.exploitability().to_bits());
         bits.extend(s.root_values().map(f32::to_bits));
@@ -2746,7 +2764,7 @@ mod tests {
             s
         };
         let (mut a, mut b) = (solve(true), solve(false));
-        let bits = |v: &Vec<f32>| v.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+        let bits = |v: &Row| v.words();
         let mut worst = 0f32;
         for i in 0..tree.nodes.len() {
             assert_eq!(bits(&a.regret[i]), bits(&b.regret[i]), "regrets of node {}", i);
@@ -2915,7 +2933,7 @@ mod tests {
             for _ in 0..100 {
                 s.iterate();
             }
-            s.regret.iter().flatten().map(|x| x.to_bits()).collect::<Vec<u32>>()
+            s.regret.iter().flat_map(|r| r.f32().iter()).map(|x| x.to_bits()).collect::<Vec<u32>>()
         };
         assert_ne!(solve(&cfg), solve(&Config { rake_pct: 0.0, ..cfg.clone() }));
     }
@@ -3035,7 +3053,7 @@ mod tests {
                 for _ in 0..25 {
                     s.iterate();
                 }
-                let bits = |v: &Vec<Vec<f32>>| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<u32>>();
+                let bits = |v: &Vec<Row>| v.iter().flat_map(|r| r.f32().iter()).map(|x| x.to_bits()).collect::<Vec<u32>>();
                 (bits(&s.regret), bits(&s.ssum))
             };
             let (skip, full) = (run(false), run(true));
@@ -3077,13 +3095,59 @@ mod tests {
                 }
                 s.iterate();
             }
-            let bits = |v: &Vec<Vec<f32>>| v.iter().flatten().map(|x| x.to_bits()).collect::<Vec<u32>>();
+            let bits = |v: &Vec<Row>| v.iter().flat_map(|r| r.f32().iter()).map(|x| x.to_bits()).collect::<Vec<u32>>();
             (bits(&s.regret), bits(&s.ssum))
         };
         let (general, fast) = (run(false), run(true));
         assert!(general.0.len() > 1000, "a tree with regrets");
         assert!(general.0 == fast.0, "{:?}: regrets differ", opts);
         assert!(general.1 == fast.1, "{:?}: strategy sums differ", opts);
+    }
+
+    // ---- 16 bit rows (REFACTOR_PLAN 4-4)
+
+    /// With `half_from: 2` the river's rows are in 16 bits (at most 5/8 of the bytes) and the rest in f32; the general walk, the
+    /// river subtree walk and 4 threads round the same values (bit for bit the same rows), and the solve is as good as
+    /// the f32 one.
+    #[test]
+    fn sixteen_bit_river_rows_take_at_most_5_8_of_the_bytes_and_solve_as_f32_does() {
+        let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&flop, &board("Ks 7d 2c"));
+        let ranges = mixed_ranges(7);
+        let solve = |half_from: u8, threads: usize, fast: bool| {
+            let mut s = Solver::with_options(&tree, &ranges, SolverOptions { half_from, threads, update: Update::AltDcfr, avg_on_demand_from: 2, ..Default::default() });
+            s.set_river_subtree_walk(fast);
+            for _ in 0..300 {
+                s.iterate();
+            }
+            s
+        };
+        let (mut f, mut h) = (solve(3, 1, true), solve(2, 1, true));
+        let mut river_bytes = 0;
+        for (i, n) in tree.nodes.iter().enumerate() {
+            if let PKind::Decision { .. } = n.kind {
+                assert_eq!(h.regret[i].is_half(), n.street == 2);
+                assert_eq!((h.regret[i].len(), h.ssum[i].len()), (f.regret[i].len(), f.ssum[i].len()));
+                if n.street == 2 {
+                    river_bytes += f.regret[i].bytes() + f.ssum[i].bytes();
+                }
+            }
+        }
+        assert!(river_bytes > f.strategy_bytes() / 2, "the river holds most of the bytes");
+        // a 16 bit river row: 2 bytes a value and 1 a hand (its scale)
+        let hand_bytes: usize = tree.nodes.iter().enumerate().filter(|(_, n)| n.street == 2).map(|(i, _)| h.regret[i].bytes() + h.ssum[i].bytes()).sum();
+        assert_eq!(h.strategy_bytes(), f.strategy_bytes() - river_bytes + hand_bytes);
+        // at most 2 + 1/2 bytes a value (a hand has 2 actions or more), against 4
+        assert!(hand_bytes * 8 <= river_bytes * 5, "{} bytes in 16 bits, {} in f32", hand_bytes, river_bytes);
+        let words = |s: &Solver| s.regret.iter().chain(&s.ssum).flat_map(Words::words).collect::<Vec<u32>>();
+        assert_ne!(words(&h), words(&f), "the 16 bit rows are rounded");
+        let (general, four) = (solve(2, 1, false), solve(2, 4, true));
+        assert!(words(&general) == words(&h), "the general walk rounds as the river subtree walk");
+        assert!(words(&four) == words(&h), "4 threads round as 1");
+        let (ef, eh) = (f.exploitability(), h.exploitability());
+        assert!(ef > 0.0 && (eh - ef).abs() <= 0.02 * ef, "exploitability {} in 16 bits, {} in f32", eh, ef);
+        let (vf, vh) = (f.root_values(), h.root_values());
+        assert!((0..2).all(|p| (vf[p] - vh[p]).abs() <= 1e-3 * flop.pot), "root values {:?} in 16 bits, {:?} in f32", vh, vf);
     }
 
     #[test]

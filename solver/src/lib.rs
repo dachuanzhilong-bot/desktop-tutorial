@@ -24,6 +24,7 @@ pub mod equity;
 pub mod eval;
 pub mod ffi;
 pub mod games;
+pub mod half;
 pub mod icm;
 pub mod measure;
 pub mod postflop;
