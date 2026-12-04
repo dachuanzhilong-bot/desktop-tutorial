@@ -1719,7 +1719,7 @@ impl<'w> Part<'w> {
                                 }
                             }
                         });
-                        crate::half::sim_round(self.regret[li].f32_mut(), k, true, node.street);
+                        crate::half::sim_round(&mut self.regret[li], k, true, node.street);
                         if has_avg {
                             self.ssum[li].update(&mut sbuf, |ssum| {
                                 for a in 0..na {
@@ -1732,7 +1732,7 @@ impl<'w> Part<'w> {
                                     }
                                 }
                             });
-                            crate::half::sim_round(self.ssum[li].f32_mut(), k, false, node.street);
+                            crate::half::sim_round(&mut self.ssum[li], k, false, node.street);
                         }
                     }
                     Mode::Eval if self.ev.is_some() && has_avg && node.street < sh.eval_below => {

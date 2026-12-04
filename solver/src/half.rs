@@ -312,7 +312,7 @@ pub fn round_mant(x: f32, b: u32) -> f32 {
 pub static SIM_OVERRIDE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
 /// the experiments' rounding after an update of a row (`regret`: a regret row, else a strategy sum row)
-pub fn sim_round(v: &mut [f32], k: usize, regret: bool, street: u8) {
+pub fn sim_round(row: &mut Row, k: usize, regret: bool, street: u8) {
     let o = SIM_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
     let (i16r, b) = if o == u32::MAX {
         (sim_i16(regret), sim_bits())
@@ -322,6 +322,11 @@ pub fn sim_round(v: &mut [f32], k: usize, regret: bool, street: u8) {
         }
         (o & if regret { 0x100 } else { 0x200 } != 0, o & 0xff)
     };
+    if !i16r && b == 0 {
+        // nothing to simulate: a 16 bit row (`--half`) is left to its own rounding
+        return;
+    }
+    let v = row.f32_mut();
     if i16r {
         round_i16_hand(v, k);
     }
