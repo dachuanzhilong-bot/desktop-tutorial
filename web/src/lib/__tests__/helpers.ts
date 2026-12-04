@@ -23,13 +23,18 @@ export function loadNode(m: Manifest, id: number): NodeSolution {
   return map.get(id)!;
 }
 
-/** follow a path such as "FFFRF" (F fold, C call, R raise/all-in) from the root */
+/**
+ * follow a path such as "FFFRF" (F fold, C call, R raise/all-in) from the root.
+ * R is the largest raise that is not all-in (the standard size: since REFACTOR_PLAN 3-4 a 3-bet has a smaller size
+ * before it), or the all-in when there is no other raise
+ */
 export function walk(m: Manifest, p: string): number {
   let id = 0;
   for (const ch of p) {
     const n = m.nodes[id];
     const want = ch === "F" ? [0] : ch === "C" ? [1] : [2, 3];
-    const a = n.actions.find((x) => want.includes(x.kind));
+    const raises = n.actions.filter((x) => x.kind === 2);
+    const a = ch === "R" && raises.length ? raises[raises.length - 1] : n.actions.find((x) => want.includes(x.kind));
     if (!a || a.child < 0) throw new Error(`cannot follow ${p} at ${id}`);
     id = a.child;
   }

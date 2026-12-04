@@ -141,7 +141,8 @@ describe("continuing a preflop hand on the flop", () => {
       const close = (a: number, b: number) => Math.abs(a - b) < 1e-6;
       if (live.includes(BTN) && live.includes(BB)) {
         if (s.level === 1 && close(s.inv[BTN], 2.5) && close(s.inv[BB], 2.5)) return "srp-btn-bb";
-        if (s.level === 2 && close(s.inv[BTN], 11) && close(s.inv[BB], 11)) return "3bp-btn-bb";
+        // the pot too (22.5: the scenario's pot): since REFACTOR_PLAN 3-4 the BB's smaller squeeze over a BTN open and a SB call is also 11
+        if (s.level === 2 && close(s.inv[BTN], 11) && close(s.inv[BB], 11) && close(s.pot, 22.5)) return "3bp-btn-bb";
       } else if (live.includes(m100.players.indexOf("CO")) && live.includes(BB) && s.level === 1 && close(s.inv[BB], 2.5)) return "srp-co-bb";
       return null;
     };

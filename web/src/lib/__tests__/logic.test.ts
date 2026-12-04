@@ -63,9 +63,11 @@ describe("chips: bets, calls, folds and all-ins", () => {
     const afterCall = applyAction(flop, 5, m.nodes[follow(m, [Raise, Fold, Fold, Fold, Fold])].actions.find((a) => a.kind === Call)!);
     expect(afterCall.inv[5]).toBe(2.5);
     expect(afterCall.pot).toBeCloseTo(5.5, 6);
-    // BTN opens, the BB 3-bets out of position to 11 (3x + 3.5)
+    // BTN opens, the BB 3-bets out of position to 11 (3x + 3.5), or to 9 (the smaller size x0.8, REFACTOR_PLAN 3-4)
     const bb = follow(m, [Fold, Fold, Fold, Raise, Fold]);
-    const threeBet = m.nodes[bb].actions.find((a) => a.kind === Raise)!;
+    const raises = m.nodes[bb].actions.filter((a) => a.kind === Raise);
+    expect(raises.map((a) => a.to)).toEqual([9, 11]);
+    const threeBet = raises[1];
     expect(threeBet.to).toBeCloseTo(11, 6);
     const s = applyAction(stateAt(m, bb), 5, threeBet);
     expect(s.cur).toBeCloseTo(11, 6);
@@ -89,11 +91,12 @@ describe("chips: bets, calls, folds and all-ins", () => {
     const m = loadManifestFor(20);
     const jam = m.nodes[0].actions.find((a) => a.kind === AllIn)!;
     expect(jam.to).toBe(20);
-    const id = follow(m, [AllIn, Fold, Fold, Fold, Fold]);
+    // the BTN's open-shove (UTG never jams in the solution, so that line is not exported)
+    const id = follow(m, [Fold, Fold, Fold, AllIn, Fold]);
     expect(m.nodes[id].actor).toBe(5);
     const call = m.nodes[id].actions.find((a) => a.kind === Call)!;
     const end = applyAction(stateAt(m, id), 5, call);
-    expect(end.inv).toEqual([20, 0, 0, 0, 0.5, 20]);
+    expect(end.inv).toEqual([0, 0, 0, 20, 0.5, 20]);
     expect(end.pot).toBeCloseTo(40.5, 6);
     // no bet anywhere in any line goes beyond the stack
     for (const n of m.nodes) for (const a of n.actions) expect(a.to).toBeLessThanOrEqual(20);

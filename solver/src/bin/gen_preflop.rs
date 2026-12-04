@@ -3,7 +3,8 @@
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
-//!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls)
+//!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
+//!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -36,7 +37,9 @@ fn main() {
     let log_every: u32 = arg(&args, "--log-every", 250);
     let explore: f32 = arg(&args, "--explore", 0.2);
     let lambda: f32 = arg(&args, "--lambda", 3.0);
-    let polish: u32 = arg(&args, "--polish", 4000);
+    // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
+    // (docs/07 §3).  The data shipped before 3-4 used 4,000.
+    let polish: u32 = arg(&args, "--polish", 32000);
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 

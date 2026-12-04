@@ -31,7 +31,7 @@
   "id": "cash6max-100bb",
   "players": ["UTG","HJ","CO","BTN","SB","BB"],
   "stack": 100, "blinds": [0.5, 1],
-  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 4000, "brGainMax": 0.001, "real": {…} },
+  "info": { "solver": "tessera-cfr+", "iterations": 2000, "polish": 32000, "brGainMax": 0.00001, "real": {…} },
   "chunks": ["root","sb-limp","sb-open","btn-open","co-open","hj-open","utg-open"],
   "nodes": [
     // [actor, reach, chunkIndex, [[kind, to, child, term], ...]]
