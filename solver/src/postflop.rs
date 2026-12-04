@@ -845,12 +845,12 @@ impl<'a> Solver<'a> {
         let mut ssum = Vec::with_capacity(tree.nodes.len());
         for (n, &sid) in tree.nodes.iter().zip(&support_of) {
             if let PKind::Decision { children, .. } = &n.kind {
-                let len = children.len() * supports[sid as usize].len();
+                let (na, k) = (children.len(), supports[sid as usize].len());
                 let keep = n.street < opts.no_average_from;
                 let half = n.street >= opts.half_from;
                 has_avg.push(keep);
-                regret.push(Row::zeros(len, half));
-                ssum.push(if keep { Row::zeros(len, half) } else { Row::default() });
+                regret.push(Row::zeros(na, k, half));
+                ssum.push(if keep { Row::zeros(na, k, half) } else { Row::default() });
             } else {
                 has_avg.push(false);
                 regret.push(Row::default());
@@ -3103,11 +3103,11 @@ mod tests {
 
     // ---- 16 bit rows (REFACTOR_PLAN 4-4)
 
-    /// With `half_from: 2` the river's rows are in 16 bits (half the bytes) and the rest in f32; the general walk, the
+    /// With `half_from: 2` the river's rows are in 16 bits (at most 5/8 of the bytes) and the rest in f32; the general walk, the
     /// river subtree walk and 4 threads round the same values (bit for bit the same rows), and the solve is as good as
     /// the f32 one.
     #[test]
-    fn sixteen_bit_river_rows_take_half_the_bytes_and_solve_as_f32_does() {
+    fn sixteen_bit_river_rows_take_at_most_5_8_of_the_bytes_and_solve_as_f32_does() {
         let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
         let tree = build_tree(&flop, &board("Ks 7d 2c"));
         let ranges = mixed_ranges(7);
@@ -3131,7 +3131,11 @@ mod tests {
             }
         }
         assert!(river_bytes > f.strategy_bytes() / 2, "the river holds most of the bytes");
-        assert_eq!(h.strategy_bytes(), f.strategy_bytes() - river_bytes / 2);
+        // a 16 bit river row: 2 bytes a value and 1 a hand (its scale)
+        let hand_bytes: usize = tree.nodes.iter().enumerate().filter(|(_, n)| n.street == 2).map(|(i, _)| h.regret[i].bytes() + h.ssum[i].bytes()).sum();
+        assert_eq!(h.strategy_bytes(), f.strategy_bytes() - river_bytes + hand_bytes);
+        // at most 2 + 1/2 bytes a value (a hand has 2 actions or more), against 4
+        assert!(hand_bytes * 8 <= river_bytes * 5, "{} bytes in 16 bits, {} in f32", hand_bytes, river_bytes);
         let words = |s: &Solver| s.regret.iter().chain(&s.ssum).flat_map(Words::words).collect::<Vec<u32>>();
         assert_ne!(words(&h), words(&f), "the 16 bit rows are rounded");
         let (general, four) = (solve(2, 1, false), solve(2, 4, true));

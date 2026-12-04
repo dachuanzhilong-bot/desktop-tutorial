@@ -16,8 +16,8 @@
 //! * checkpoint `ckpt-<iteration>.tsck`: `"TSCK"`, u32 version 1, u64 fingerprint, u32 iterations,
 //!   u32 start of the average, u64 regret values, u64 strategy sum values, u32 tag length, tag (UTF-8), the regrets
 //!   (every node's `regret` row in node order: an f32 row as its f32 values, a 16 bit row (`SolverOptions::half_from`)
-//!   as its i16 scale exponent and its binary16 values), the strategy sums (likewise), u32 CRC-32 of everything before
-//!   it, u64 length of the whole file.  The fingerprint covers the tree, the supports, the starting ranges, every node's
+//!   as its scale exponents, i8 per hand, then its i16 values), the strategy sums (likewise), u32 CRC-32 of everything
+//!   before it, u64 length of the whole file.  The fingerprint covers the tree, the supports, the starting ranges, every node's
 //!   vector lengths (so the options that change the layout) and the tag (the run's plan: iterations, restart of the
 //!   average, ...), so a checkpoint is only ever loaded into the run that wrote it.  Written to `ckpt.tmp`, synced,
 //!   then renamed; at most 2 complete checkpoints are kept (the older one is removed before a new one is written).
@@ -237,10 +237,12 @@ fn read_f32s(r: &mut impl Read, crc: &mut Crc, v: &mut [f32], buf: &mut Vec<u8>)
 fn write_row(w: &mut dyn Write, crc: &mut Crc, row: &Row, buf: &mut Vec<u8>) -> std::io::Result<()> {
     match row {
         Row::F32(v) => write_f32s(w, crc, v, buf),
-        Row::F16 { exp, bits } => {
-            crc.update(&exp.to_le_bytes());
-            w.write_all(&exp.to_le_bytes())?;
-            for c in bits.chunks(CHUNK) {
+        Row::Q16 { exp, q } => {
+            buf.clear();
+            buf.extend(exp.iter().map(|&e| e as u8));
+            crc.update(buf);
+            w.write_all(buf)?;
+            for c in q.chunks(CHUNK) {
                 buf.clear();
                 for x in c {
                     buf.extend_from_slice(&x.to_le_bytes());
@@ -256,17 +258,19 @@ fn write_row(w: &mut dyn Write, crc: &mut Crc, row: &Row, buf: &mut Vec<u8>) -> 
 fn read_row(r: &mut impl Read, crc: &mut Crc, row: &mut Row, buf: &mut Vec<u8>) -> std::io::Result<()> {
     match row {
         Row::F32(v) => read_f32s(r, crc, v, buf),
-        Row::F16 { exp, bits } => {
-            let mut b = [0u8; 2];
-            r.read_exact(&mut b)?;
-            crc.update(&b);
-            *exp = i16::from_le_bytes(b);
-            for c in bits.chunks_mut(CHUNK) {
+        Row::Q16 { exp, q } => {
+            buf.resize(exp.len(), 0);
+            r.read_exact(buf)?;
+            crc.update(buf);
+            for (e, &b) in exp.iter_mut().zip(buf.iter()) {
+                *e = b as i8;
+            }
+            for c in q.chunks_mut(CHUNK) {
                 buf.resize(c.len() * 2, 0);
                 r.read_exact(buf)?;
                 crc.update(buf);
                 for (x, b) in c.iter_mut().zip(buf.chunks(2)) {
-                    *x = u16::from_le_bytes([b[0], b[1]]);
+                    *x = i16::from_le_bytes([b[0], b[1]]);
                 }
             }
             Ok(())
@@ -276,7 +280,7 @@ fn read_row(r: &mut impl Read, crc: &mut Crc, row: &mut Row, buf: &mut Vec<u8>) 
 
 /// bytes of the rows in a checkpoint
 fn rows_bytes(rows: &[Row]) -> u64 {
-    rows.iter().map(|r| if r.is_half() { 2 + 2 * r.len() as u64 } else { 4 * r.len() as u64 }).sum()
+    rows.iter().map(|r| r.bytes() as u64).sum()
 }
 
 fn read_u32(r: &mut impl Read, crc: &mut Crc) -> std::io::Result<u32> {
@@ -2539,10 +2543,10 @@ mod tests {
         let mut a = Solver::new(&tree, &ranges);
         run_iterations(&mut a, &plan, Some(&ck), Some(17), &mut |_| {}).unwrap();
         let f32_bytes = size(&ck);
-        let river: u64 = tree.nodes.iter().zip(a.regret.iter().zip(&a.ssum)).filter(|(n, _)| n.street == 2).map(|(_, (r, s))| (r.len() + s.len()) as u64).sum();
-        let river_rows = tree.nodes.iter().filter(|n| n.street == 2 && matches!(n.kind, PKind::Decision { .. })).count() as u64;
-        // 2 bytes less a river value, 2 more a river row (its exponent; a river row's strategy sums are one more row)
-        assert_eq!(f32_bytes - half_bytes, 2 * river - 2 * 2 * river_rows);
+        // the rows' bytes, as the solvers hold them (a 16 bit river row: 2 bytes a value and 1 a hand for its scale)
+        let held = |s: &Solver| s.regret.iter().chain(&s.ssum).map(|r| r.bytes() as u64).sum::<u64>();
+        assert_eq!(f32_bytes - half_bytes, held(&a) - held(&cont));
+        assert!(half_bytes < f32_bytes, "{} bytes in 16 bits, {} in f32", half_bytes, f32_bytes);
         let mut d = Solver::with_options(&tree, &ranges, half);
         assert_eq!(ck.load_latest(&mut d, &mut |_| {}), None, "a 16 bit solver does not take an f32 checkpoint");
         std::fs::remove_dir_all(&dir).unwrap();

@@ -1,96 +1,20 @@
-//! Regrets and strategy sums in 16 bits (REFACTOR_PLAN 4-4).  A `Row` holds one decision node's `na * k` values, as
-//! f32 or as IEEE 754 binary16 times one power of two per row (`block_scale` of the row's largest magnitude, so the
-//! largest value keeps the full 11 bit precision and a value 2^-24 of it is still kept).  The conversions round to
-//! nearest, ties to even, as the F16C instructions.  A walk reads a 16 bit row into f32 (`Row::read`), does the same
-//! arithmetic as on an f32 row, and stores the result rounded (`Row::update`); on an f32 row both are the row itself, so
-//! a solver without 16 bit rows computes bit for bit what it did before.
-
-/// f32 -> binary16 bits, round to nearest, ties to even (overflow: infinity), as the F16C instructions
-pub fn f32_to_f16(x: f32) -> u16 {
-    let b = x.to_bits();
-    let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32;
-    let man = b & 0x7f_ffff;
-    if exp == 0xff {
-        // infinity; a NaN quiet, with the top of its payload (as the F16C instructions convert it)
-        return sign | 0x7c00 | if man != 0 { 0x200 | (man >> 13) as u16 } else { 0 };
-    }
-    let e = exp - 127 + 15;
-    if e >= 0x1f {
-        return sign | 0x7c00;
-    }
-    if e <= 0 {
-        if e < -10 {
-            return sign;
-        }
-        let m = man | 0x80_0000;
-        let shift = (14 - e) as u32;
-        let half = 1u32 << (shift - 1);
-        let mut r = m >> shift;
-        let rem = m & ((1u32 << shift) - 1);
-        if rem > half || (rem == half && (r & 1) == 1) {
-            r += 1;
-        }
-        return sign | r as u16;
-    }
-    let mut r = ((e as u32) << 10) | (man >> 13);
-    let rem = man & 0x1fff;
-    if rem > 0x1000 || (rem == 0x1000 && (r & 1) == 1) {
-        r += 1;
-    }
-    sign | r as u16
-}
-
-/// binary16 bits -> f32 (exact)
-pub fn f16_to_f32(h: u16) -> f32 {
-    let neg = h & 0x8000 != 0;
-    let exp = ((h >> 10) & 0x1f) as u32;
-    let man = (h & 0x3ff) as u32;
-    let v = if exp == 0 {
-        man as f32 * f32::from_bits((127 - 24) << 23)
-    } else if exp == 0x1f {
-        f32::from_bits(0x7f80_0000 | (man << 13))
-    } else {
-        f32::from_bits(((exp + 127 - 15) << 23) | (man << 13))
-    };
-    if neg { -v } else { v }
-}
-
-/// The power of two scale of a block whose largest magnitude is `m` (> 0): `m / scale` in [2^14, 2^15), below the
-/// largest binary16 (65,504)
-pub fn block_scale(m: f32) -> f32 {
-    let e = ((m.to_bits() >> 23) & 0xff) as i32 - 127; // floor(log2 m) for a normal m
-    f32::from_bits(((e - 14 + 127).clamp(1, 254) as u32) << 23)
-}
-
-/// Round every value of `v` to what binary16 times the block's scale (`block_scale` of its largest magnitude) keeps.
-pub fn round_block(v: &mut [f32]) {
-    let m = v.iter().fold(0f32, |m, &x| m.max(x.abs()));
-    if !(m > 0.0 && m.is_finite()) {
-        return;
-    }
-    let s = block_scale(m);
-    let inv = 1.0 / s;
-    for x in v.iter_mut() {
-        *x = f16_to_f32(f32_to_f16(*x * inv)) * s;
-    }
-}
-
-/// the exponent of `block_scale(m)` (`scale == 2^exp`); 0 for a row of zeros
-fn scale_exp(m: f32) -> i16 {
-    if m > 0.0 { ((block_scale(m).to_bits() >> 23) as i32 - 127) as i16 } else { 0 }
-}
-
-fn pow2(exp: i16) -> f32 {
-    f32::from_bits(((exp as i32 + 127) as u32) << 23)
-}
+//! Regrets and strategy sums in 16 bits (REFACTOR_PLAN 4-4, `docs/14` §20).  A `Row` holds one decision node's
+//! `na * k` values (action-major: value `a * k + j` is action `a` of support entry, i.e. hand, `j`), as f32 or as 16 bit
+//! integers with one power of two scale per hand: the hand's largest magnitude over its actions is kept with 15 bits
+//! (16,384 to 32,767 steps), its other actions on the same steps.  A scale per hand, not per node: a node's hands differ
+//! by many orders of magnitude (their reach), and binary16 with one scale per node (11 bits) left the solve at
+//! 3 times the f32 exploitability (`docs/14` §20).
+//!
+//! A walk reads a 16 bit row into f32 (`Row::read`), does the same arithmetic as on an f32 row, and stores the result
+//! rounded to nearest (`Row::update`); on an f32 row both are the row itself, so a solver without 16 bit rows computes
+//! bit for bit what it did before.
 
 /// One decision node's regrets or strategy sums (`Solver::regret` / `Solver::ssum`), `na * k` values.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
     F32(Vec<f32>),
-    /// 16 bits a value: value `i` is `f16_to_f32(bits[i]) * 2^exp`
-    F16 { exp: i16, bits: Box<[u16]> },
+    /// value `a * k + j` is `q[a * k + j] * 2^exp[j]` (`k = exp.len()`)
+    Q16 { exp: Box<[i8]>, q: Box<[i16]> },
 }
 
 impl Default for Row {
@@ -99,16 +23,33 @@ impl Default for Row {
     }
 }
 
+/// adding and subtracting it rounds an f32 of magnitude below 2^22 to an integer, to nearest, ties to even
+const ROUND: f32 = 12_582_912.0;
+
+fn pow2(e: i32) -> f32 {
+    f32::from_bits(((e + 127).clamp(1, 254) as u32) << 23)
+}
+
+/// the scale exponent of a hand whose largest magnitude is `m`: `m / 2^e` in [2^14, 2^15) for a normal `m`
+fn hand_exp(m: f32) -> i8 {
+    let e = ((m.to_bits() >> 23) & 0xff) as i32 - 127;
+    (e - 14).clamp(-128, 127) as i8
+}
+
 impl Row {
-    /// `n` zeros, in 16 bits or f32
-    pub fn zeros(n: usize, half: bool) -> Row {
-        if half { Row::F16 { exp: 0, bits: vec![0u16; n].into_boxed_slice() } } else { Row::F32(vec![0f32; n]) }
+    /// `na * k` zeros, in 16 bits or f32
+    pub fn zeros(na: usize, k: usize, half: bool) -> Row {
+        if half {
+            Row::Q16 { exp: vec![0i8; k].into_boxed_slice(), q: vec![0i16; na * k].into_boxed_slice() }
+        } else {
+            Row::F32(vec![0f32; na * k])
+        }
     }
 
     pub fn len(&self) -> usize {
         match self {
             Row::F32(v) => v.len(),
-            Row::F16 { bits, .. } => bits.len(),
+            Row::Q16 { q, .. } => q.len(),
         }
     }
 
@@ -117,14 +58,14 @@ impl Row {
     }
 
     pub fn is_half(&self) -> bool {
-        matches!(self, Row::F16 { .. })
+        matches!(self, Row::Q16 { .. })
     }
 
-    /// bytes the values take
+    /// bytes the values (and the scales) take
     pub fn bytes(&self) -> usize {
         match self {
             Row::F32(v) => v.len() * 4,
-            Row::F16 { bits, .. } => bits.len() * 2,
+            Row::Q16 { exp, q } => q.len() * 2 + exp.len(),
         }
     }
 
@@ -132,7 +73,7 @@ impl Row {
     pub fn f32(&self) -> &[f32] {
         match self {
             Row::F32(v) => v,
-            Row::F16 { .. } => panic!("a 16 bit row is read with Row::read"),
+            Row::Q16 { .. } => panic!("a 16 bit row is read with Row::read"),
         }
     }
 
@@ -140,7 +81,7 @@ impl Row {
     pub fn f32_mut(&mut self) -> &mut [f32] {
         match self {
             Row::F32(v) => v,
-            Row::F16 { .. } => panic!("a 16 bit row is changed with Row::update"),
+            Row::Q16 { .. } => panic!("a 16 bit row is changed with Row::update"),
         }
     }
 
@@ -148,8 +89,8 @@ impl Row {
     pub fn read<'a>(&'a self, buf: &'a mut Vec<f32>) -> &'a [f32] {
         match self {
             Row::F32(v) => v,
-            Row::F16 { exp, bits } => {
-                decode(bits, *exp, buf);
+            Row::Q16 { exp, q } => {
+                decode(exp, q, buf);
                 buf
             }
         }
@@ -160,21 +101,25 @@ impl Row {
     pub fn update(&mut self, buf: &mut Vec<f32>, f: impl FnOnce(&mut [f32])) {
         match self {
             Row::F32(v) => f(v),
-            Row::F16 { exp, bits } => {
-                decode(bits, *exp, buf);
-                f(buf);
-                *exp = encode(buf, bits);
+            Row::Q16 { exp, q } => {
+                decode(exp, q, buf);
+                let n = q.len();
+                f(&mut buf[..n]);
+                encode(buf, exp, q);
             }
         }
     }
 
-    /// Set the values (`v.len() == self.len()`): copied into an f32 row, rounded into a 16 bit row (to nearest, with the
-    /// scale of `v`'s largest magnitude).
+    /// Set the values (`v.len() == self.len()`): copied into an f32 row, rounded into a 16 bit row.
     pub fn store(&mut self, v: &[f32]) {
         assert_eq!(v.len(), self.len(), "a row keeps its length");
         match self {
             Row::F32(dst) => dst.copy_from_slice(v),
-            Row::F16 { exp, bits } => *exp = encode(v, bits),
+            Row::Q16 { exp, q } => {
+                let mut buf = Vec::with_capacity(v.len() + exp.len());
+                buf.extend_from_slice(v);
+                encode(&mut buf, exp, q);
+            }
         }
     }
 
@@ -182,96 +127,65 @@ impl Row {
     pub fn fill_zero(&mut self) {
         match self {
             Row::F32(v) => v.fill(0.0),
-            Row::F16 { exp, bits } => {
-                *exp = 0;
-                bits.fill(0);
+            Row::Q16 { exp, q } => {
+                exp.fill(0);
+                q.fill(0);
             }
         }
     }
 }
 
-fn decode(bits: &[u16], exp: i16, out: &mut Vec<f32>) {
-    let s = pow2(exp);
+/// `q` with the scales `exp` into `out` (exactly: a 16 bit integer times a power of two)
+fn decode(exp: &[i8], q: &[i16], out: &mut Vec<f32>) {
+    let (n, k) = (q.len(), exp.len());
     out.clear();
-    out.resize(bits.len(), 0.0);
-    #[cfg(target_arch = "x86_64")]
-    if simd::available() {
-        // SAFETY: the CPU has F16C and AVX (checked at run time)
-        unsafe { simd::decode(bits, s, out) };
+    out.resize(n + k, 0.0);
+    if k > 0 {
+        let (vals, scale) = out.split_at_mut(n);
+        for (s, &e) in scale.iter_mut().zip(exp) {
+            *s = pow2(e as i32);
+        }
+        for (dst, src) in vals.chunks_exact_mut(k).zip(q.chunks_exact(k)) {
+            for ((d, &x), &s) in dst.iter_mut().zip(src).zip(scale.iter()) {
+                *d = x as f32 * s;
+            }
+        }
+    }
+    out.truncate(n);
+}
+
+/// `buf[..q.len()]` rounded into `q` with a scale per hand (`hand_exp` of its largest magnitude); `buf` is also the
+/// scratch for the hands' scales
+fn encode(buf: &mut Vec<f32>, exp: &mut [i8], q: &mut [i16]) {
+    let (n, k) = (q.len(), exp.len());
+    if k == 0 {
         return;
     }
-    decode_soft(bits, s, out);
-}
-
-fn decode_soft(bits: &[u16], s: f32, out: &mut [f32]) {
-    for (o, &b) in out.iter_mut().zip(bits) {
-        *o = f16_to_f32(b) * s;
-    }
-}
-
-/// `v` into `bits` with the scale of its largest magnitude; returns the scale's exponent
-fn encode(v: &[f32], bits: &mut [u16]) -> i16 {
-    let m = v.iter().fold(0f32, |m, &x| m.max(x.abs()));
-    let exp = scale_exp(m);
-    let inv = pow2(-exp);
-    #[cfg(target_arch = "x86_64")]
-    if simd::available() {
-        // SAFETY: the CPU has F16C and AVX (checked at run time)
-        unsafe { simd::encode(v, inv, bits) };
-        return exp;
-    }
-    encode_soft(v, inv, bits);
-    exp
-}
-
-fn encode_soft(v: &[f32], inv: f32, bits: &mut [u16]) {
-    for (b, &x) in bits.iter_mut().zip(v) {
-        *b = f32_to_f16(x * inv);
-    }
-}
-
-/// The conversions with the F16C instructions, 8 values at a time: the same multiplications and the same rounding (to
-/// nearest, ties to even) as `decode_soft` / `encode_soft`, so the same bits (test `the_f16c_path_gives_the_bits_of_the_software_one`).
-#[cfg(target_arch = "x86_64")]
-mod simd {
-    use std::arch::x86_64::*;
-
-    pub fn available() -> bool {
-        std::arch::is_x86_feature_detected!("f16c") && std::arch::is_x86_feature_detected!("avx")
-    }
-
-    #[target_feature(enable = "f16c,avx")]
-    pub unsafe fn decode(bits: &[u16], s: f32, out: &mut [f32]) {
-        let n = bits.len().min(out.len());
-        let n8 = n / 8 * 8;
-        let vs = _mm256_set1_ps(s);
-        let mut i = 0;
-        while i < n8 {
-            let h = _mm_loadu_si128(bits.as_ptr().add(i) as *const __m128i);
-            _mm256_storeu_ps(out.as_mut_ptr().add(i), _mm256_mul_ps(_mm256_cvtph_ps(h), vs));
-            i += 8;
+    buf.truncate(n);
+    buf.resize(n + k, 0.0);
+    let (vals, inv) = buf.split_at_mut(n);
+    // the largest magnitude of each hand, then its scale (`inv` holds 1 / scale)
+    for row in vals.chunks_exact(k) {
+        for (m, &x) in inv.iter_mut().zip(row) {
+            *m = m.max(x.abs());
         }
-        super::decode_soft(&bits[n8..n], s, &mut out[n8..n]);
     }
-
-    #[target_feature(enable = "f16c,avx")]
-    pub unsafe fn encode(v: &[f32], inv: f32, bits: &mut [u16]) {
-        let n = bits.len().min(v.len());
-        let n8 = n / 8 * 8;
-        let vi = _mm256_set1_ps(inv);
-        let mut i = 0;
-        while i < n8 {
-            let x = _mm256_mul_ps(_mm256_loadu_ps(v.as_ptr().add(i)), vi);
-            _mm_storeu_si128(bits.as_mut_ptr().add(i) as *mut __m128i, _mm256_cvtps_ph::<_MM_FROUND_TO_NEAREST_INT>(x));
-            i += 8;
+    for (m, e) in inv.iter_mut().zip(exp.iter_mut()) {
+        *e = hand_exp(*m);
+        *m = pow2(-(*e as i32));
+    }
+    for (dst, src) in q.chunks_exact_mut(k).zip(vals.chunks_exact(k)) {
+        for ((d, &x), &s) in dst.iter_mut().zip(src).zip(inv.iter()) {
+            // |x * s| < 2^15 + 1, so the rounding trick is exact; the largest may round to 32,768
+            *d = ((x * s + ROUND) - ROUND).clamp(-32767.0, 32767.0) as i16;
         }
-        super::encode_soft(&v[n8..n], inv, &mut bits[n8..n]);
     }
+    buf.truncate(n);
 }
 
 /// A row's (or an f32 vector's) bits as u32 words, for tests that compare solvers bit for bit: an f32 row as its
 /// length and its values' bits (what the tests compared before 16 bit rows existed); a 16 bit row as its length with
-/// the top bit set, its exponent and its values.
+/// the top bit set, its scales and its values.
 #[cfg(test)]
 pub(crate) trait Words {
     fn words(&self) -> Vec<u32>;
@@ -289,7 +203,7 @@ impl Words for Row {
     fn words(&self) -> Vec<u32> {
         match self {
             Row::F32(v) => v.words(),
-            Row::F16 { exp, bits } => [bits.len() as u32 | 1 << 31, *exp as u32].into_iter().chain(bits.iter().map(|&b| b as u32)).collect(),
+            Row::Q16 { exp, q } => std::iter::once(q.len() as u32 | 1 << 31).chain(exp.iter().map(|&e| e as u32)).chain(q.iter().map(|&x| x as u32)).collect(),
         }
     }
 }
@@ -298,56 +212,73 @@ impl Words for Row {
 mod tests {
     use super::*;
 
-    #[test]
-    fn conversions_round_to_nearest_even_and_keep_every_half() {
-        for h in 0u16..=0xffff {
-            let x = f16_to_f32(h);
-            if x.is_nan() {
+    /// what a 16 bit row keeps of `v` (na x k), computed in f64 without the row's code: each hand's values to the
+    /// nearest multiple of 2^(floor(log2 m) - 14), m its largest magnitude
+    fn reference(v: &[f32], k: usize) -> Vec<f32> {
+        let mut out = v.to_vec();
+        for j in 0..k {
+            let m = v.iter().skip(j).step_by(k).fold(0f64, |m, &x| m.max((x as f64).abs()));
+            if m == 0.0 {
                 continue;
             }
-            assert_eq!(f32_to_f16(x), h, "{:#06x} -> {} -> back", h, x);
+            let step = 2f64.powi(m.log2().floor() as i32 - 14);
+            for x in out.iter_mut().skip(j).step_by(k) {
+                let r = (*x as f64 / step).round_ties_even().clamp(-32767.0, 32767.0);
+                *x = (r * step) as f32;
+            }
         }
-        assert_eq!(f32_to_f16(1.0), 0x3c00);
-        assert_eq!(f32_to_f16(65504.0), 0x7bff);
-        assert_eq!(f32_to_f16(1e6), 0x7c00);
-        assert_eq!(f16_to_f32(f32_to_f16(1.0 + 1.0 / 4096.0)), 1.0, "a tie goes to the even mantissa");
-        assert_eq!(f16_to_f32(f32_to_f16(1.0 + 3.0 / 2048.0)), 1.0 + 2.0 / 1024.0, "1.5 steps: the tie goes up to the even mantissa");
-        assert_eq!(f16_to_f32(1), 2f32.powi(-24));
+        out
+    }
+
+    fn sample(na: usize, k: usize) -> Vec<f32> {
+        // hands of very different sizes (as reaches make them), signs mixed, a zero hand and exact ties
+        (0..na * k)
+            .map(|i| {
+                let (a, j) = (i / k, i % k);
+                let size = 10f32.powi((j % 9) as i32 - 6);
+                if j == 3 {
+                    0.0
+                } else if j == 5 {
+                    (a as f32 + 0.5) * 2f32.powi(-10)
+                } else {
+                    ((i as f32) * 0.731).sin() * size
+                }
+            })
+            .collect()
     }
 
     #[test]
-    fn a_rounded_block_is_within_half_a_step_of_its_scale() {
-        let mut v: Vec<f32> = (0..1000).map(|i| ((i as f32) * 0.731).sin() * 37.5 + if i % 7 == 0 { 1e-6 } else { 0.0 }).collect();
-        let before = v.clone();
-        round_block(&mut v);
-        let m = before.iter().fold(0f32, |m, &x| m.max(x.abs()));
-        for (a, b) in before.iter().zip(&v) {
-            assert!((a - b).abs() <= a.abs().max(m * 2f32.powi(-28)) * 2f32.powi(-11) * 1.0001, "{} -> {}", a, b);
-        }
-    }
-
-    #[test]
-    fn a_16_bit_row_keeps_what_round_block_keeps_and_reads_back_exactly() {
-        let v: Vec<f32> = (0..500).map(|i| ((i as f32) * 1.37).cos() * 1234.5 - if i % 5 == 0 { 3e-4 } else { 0.0 }).collect();
-        let mut row = Row::zeros(v.len(), true);
-        assert_eq!(row.bytes(), 1000);
+    fn a_16_bit_row_keeps_each_hand_to_15_bits_and_reads_back_exactly() {
+        let (na, k) = (3, 40);
+        let v = sample(na, k);
+        let mut row = Row::zeros(na, k, true);
+        assert_eq!((row.len(), row.bytes()), (na * k, na * k * 2 + k));
         row.store(&v);
-        let mut want = v.clone();
-        round_block(&mut want);
         let mut buf = Vec::new();
-        assert_eq!(row.read(&mut buf).iter().map(|x| x.to_bits()).collect::<Vec<_>>(), want.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
-        // storing what was read changes nothing: the largest magnitude, and so the scale, is the same
-        let again = row.read(&mut buf).to_vec();
+        let want = reference(&v, k);
+        let got = row.read(&mut buf).to_vec();
+        assert_eq!(got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), want.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
+        // every hand keeps its own precision: within 2^-15 of its largest value
+        for j in 0..k {
+            let m = v.iter().skip(j).step_by(k).fold(0f32, |m, &x| m.max(x.abs()));
+            for a in 0..na {
+                assert!((got[a * k + j] - v[a * k + j]).abs() <= m * 2f32.powi(-15), "hand {} action {}", j, a);
+            }
+        }
+        // storing what was read changes nothing (the largest magnitudes, and so the scales, are the same)
         let before = row.clone();
-        row.store(&again);
+        row.store(&got);
         assert_eq!(row, before);
         // an update is a read, the arithmetic, and a store
-        row.update(&mut buf, |x| x.iter_mut().for_each(|y| *y = *y * 0.5 + 1.0));
-        let mut want2: Vec<f32> = want.iter().map(|y| y * 0.5 + 1.0).collect();
-        round_block(&mut want2);
+        row.update(&mut buf, |x| x.iter_mut().for_each(|y| *y = *y * 0.5 - 1e-4));
+        let want2 = reference(&want.iter().map(|y| y * 0.5 - 1e-4).collect::<Vec<_>>(), k);
         assert_eq!(row.read(&mut buf), &want2[..]);
         row.fill_zero();
         assert!(row.read(&mut buf).iter().all(|&x| x == 0.0));
+        // an empty row (an empty support) stays empty
+        let mut empty = Row::zeros(na, 0, true);
+        empty.update(&mut buf, |x| assert!(x.is_empty()));
+        assert!(empty.is_empty() && empty.read(&mut buf).is_empty());
     }
 
     #[test]
@@ -360,46 +291,5 @@ mod tests {
         assert_eq!(row.f32(), &want[..]);
         assert!(buf.is_empty(), "an f32 row needs no copy");
         assert_eq!(row.bytes(), 200);
-    }
-
-    #[cfg(target_arch = "x86_64")]
-    #[test]
-    fn the_f16c_path_gives_the_bits_of_the_software_one() {
-        if !simd::available() {
-            eprintln!("no F16C here: nothing to compare");
-            return;
-        }
-        // every half's neighbourhood (below, at, between and above it, both signs) and random f32 bits, at several scales
-        let mut xs: Vec<f32> = Vec::new();
-        for h in 0u16..0x7c00 {
-            let x = f16_to_f32(h);
-            let next = f16_to_f32(h + 1);
-            for y in [x, (x + next) / 2.0, f32::from_bits(x.to_bits().wrapping_sub(1)), f32::from_bits(x.to_bits() + 1)] {
-                xs.push(y);
-                xs.push(-y);
-            }
-        }
-        let mut r = 0x9e37_79b9_7f4a_7c15u64;
-        for _ in 0..200_000 {
-            r ^= r << 13;
-            r ^= r >> 7;
-            r ^= r << 17;
-            let x = f32::from_bits(r as u32);
-            if x.is_finite() {
-                xs.push(x);
-            }
-        }
-        for inv in [1.0f32, 2f32.powi(-20), 2f32.powi(30)] {
-            let (mut a, mut b) = (vec![0u16; xs.len()], vec![0u16; xs.len()]);
-            encode_soft(&xs, inv, &mut a);
-            unsafe { simd::encode(&xs, inv, &mut b) };
-            if let Some(i) = (0..a.len()).find(|&i| a[i] != b[i]) {
-                panic!("encode at scale {}: {:e} ({:#010x}) -> soft {:#06x}, f16c {:#06x}", inv, xs[i], xs[i].to_bits(), a[i], b[i]);
-            }
-            let (mut fa, mut fb) = (vec![0f32; a.len()], vec![0f32; a.len()]);
-            decode_soft(&a, 1.0 / inv, &mut fa);
-            unsafe { simd::decode(&a, 1.0 / inv, &mut fb) };
-            assert!(fa.iter().zip(&fb).all(|(x, y)| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan())), "decode at scale {}", inv);
-        }
     }
 }
