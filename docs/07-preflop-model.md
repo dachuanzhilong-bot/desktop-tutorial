@@ -162,7 +162,7 @@ IP : mean=+0.10, slope=0.25      OOP: mean=−0.22, slope=0.32
 ```bash
 cd solver
 RUSTFLAGS="-C target-cpu=native" cargo run --release --bin gen_preflop -- --out out/cash6max-100bb   # 約25分(1スレッド)
-cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb                          # 他の深度 (20/40/60: 5〜12分, 200: 約25分)
+cargo run --release --bin gen_preflop -- --stack 40 --iters 6000 --out out/cash6max-40bb             # 他の深度は学習 6,000 反復（出荷データの manifest の info.iterations）。時間は §7
 cd ../web && npm run solutions:pack                                                                   # public/solutions/ へ gzip
 ```
 乱数シードは固定(`--seed`)なので、同じバイナリ・同じ引数なら同じデータになる。
