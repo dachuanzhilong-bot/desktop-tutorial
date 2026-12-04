@@ -314,13 +314,15 @@ pub static SIM_OVERRIDE: std::sync::atomic::AtomicU32 = std::sync::atomic::Atomi
 /// the experiments' rounding after an update of a row (`regret`: a regret row, else a strategy sum row)
 pub fn sim_round(row: &mut Row, k: usize, regret: bool, street: u8) {
     let o = SIM_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
-    let (i16r, b) = if o == u32::MAX {
-        (sim_i16(regret), sim_bits())
+    let (i16r, b, sr) = if o == u32::MAX {
+        (sim_i16(regret), sim_bits(), false)
     } else {
         if o & 0x400 != 0 && street < 2 {
             return;
         }
-        (o & if regret { 0x100 } else { 0x200 } != 0, o & 0xff)
+        // 0x800: the mantissa bits for strategy sums only; 0x1000: strategy sums to 16 bit integers stochastically
+        let b = if regret && o & 0x800 != 0 { 0 } else { o & 0xff };
+        (o & if regret { 0x100 } else { 0x200 } != 0, b, !regret && o & 0x1000 != 0)
     };
     if !i16r && b == 0 {
         // nothing to simulate: a 16 bit row (`--half`) is left to its own rounding
@@ -328,10 +330,38 @@ pub fn sim_round(row: &mut Row, k: usize, regret: bool, street: u8) {
     }
     let v = row.f32_mut();
     if i16r {
-        round_i16_hand(v, k);
+        if sr {
+            round_i16_hand_sr(v, k);
+        } else {
+            round_i16_hand(v, k);
+        }
     }
     if b > 0 {
         v.iter_mut().for_each(|x| *x = round_mant(*x, b));
+    }
+}
+
+/// `round_i16_hand` with stochastic rounding (unbiased: down or up with the probabilities of the distances)
+pub fn round_i16_hand_sr(v: &mut [f32], k: usize) {
+    if k == 0 {
+        return;
+    }
+    let na = v.len() / k;
+    for j in 0..k {
+        let m = (0..na).fold(0f32, |m, a| m.max(v[a * k + j].abs()));
+        if !(m > 0.0 && m.is_finite()) {
+            continue;
+        }
+        let mut e = (m / 32767.0).log2().ceil() as i32;
+        if m / 2f32.powi(e) > 32767.0 {
+            e += 1;
+        }
+        let sc = 2f32.powi(e);
+        for a in 0..na {
+            let x = &mut v[a * k + j];
+            let u = (next_rand() >> 8) as f32 * (1.0 / 16_777_216.0);
+            *x = (*x / sc + u).floor().clamp(-32767.0, 32767.0) * sc;
+        }
     }
 }
 

@@ -3250,3 +3250,47 @@ mod exp_noise {
         crate::half::SIM_OVERRIDE.store(u32::MAX, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod exp_ssum {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    /// EXPERIMENT: 16 bit formats for the river's strategy sums, with the river's regrets in 16 bit integers
+    #[test]
+    #[ignore]
+    fn exp_ssum_formats_small_tree() {
+        let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&flop, &tests::board_pub("Ks 7d 2c"));
+        let ranges = tests::mixed_ranges_pub(7);
+        let marks = [200u32, 400, 800, 1200, 1600];
+        let only: Option<String> = std::env::var("EXP_ONLY").ok();
+        let variants: Vec<(&str, u32, u8)> = vec![
+            ("f32", 0, 3),
+            ("i16 regret", 0x100 | 0x400, 3),
+            ("i16 r + ssum 10 bits", 0x100 | 0x800 | 10 | 0x400, 3),
+            ("i16 r + ssum 11 bits", 0x100 | 0x800 | 11 | 0x400, 3),
+            ("i16 r + ssum i16 SR", 0x100 | 0x200 | 0x1000 | 0x400, 3),
+            ("10 bits both", 10 | 0x400, 3),
+            ("F16 node (Row)", 0, 2),
+        ];
+        for (name, o, half_from) in variants {
+            if only.as_deref().is_some_and(|w| !name.contains(w)) {
+                continue;
+            }
+            crate::half::SIM_OVERRIDE.store(o, Ordering::Relaxed);
+            let mut s = Solver::with_options(&tree, &ranges, SolverOptions { half_from, threads: 4, update: Update::AltDcfr, avg_on_demand_from: 2, ..Default::default() });
+            let mut out = Vec::new();
+            let mut done = 0;
+            for &m in &marks {
+                while done < m {
+                    s.iterate();
+                    done += 1;
+                }
+                out.push(format!("{:.6}", s.exploitability()));
+            }
+            println!("EXP {:<22} {}", name, out.join(" "));
+        }
+        crate::half::SIM_OVERRIDE.store(u32::MAX, Ordering::Relaxed);
+    }
+}
