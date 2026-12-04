@@ -38,8 +38,9 @@
 //! of the default.  The checkpoints of another update are not continued (their tag names it).
 //!
 //! 16 bits (REFACTOR_PLAN 4-4): `--half` keeps the river's regrets and strategy sums in 16 bits (`SolverOptions::half_from`
-//! 2): about half the memory of an all-card tree (the river is nearly all of it), each value rounded to 11 bits after every
-//! update (`docs/14` §20).  Its checkpoints are not continued by a run without it, nor the other way round.
+//! 2): 16 bit integers with a power of two scale per hand (`half::Row`), at most 5/8 of the bytes of the river (nearly all
+//! of an all-card tree); after every update regrets are rounded to nearest, strategy sums stochastically (`half::Round`,
+//! `docs/14` §20).  Its checkpoints are not continued by a run without it, nor the other way round.
 //!
 //! Threads: `--threads N` solves N flops at a time; `--solve-threads M` walks one flop's turn card subtrees on M
 //! threads (REFACTOR_PLAN 3-3-2; default 1, the results are bit for bit the same for every M).  The two

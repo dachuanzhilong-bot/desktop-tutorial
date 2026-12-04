@@ -11,7 +11,7 @@
 //! REFACTOR_PLAN 3-2) the rake of each terminal leaves the pot first: `v0 + v1 = pot - rake` (`Config::pot_paid`).
 use crate::engine::regret_match;
 use crate::eval::eval7;
-use crate::half::Row;
+use crate::half::{sum_seed, Round, Row};
 use crate::river::{self, RiverPlans, RiverWalk, SubScratch, SubTrain};
 use crate::rng::Rng;
 use std::collections::HashMap;
@@ -948,6 +948,7 @@ impl<'a> Solver<'a> {
             #[cfg(not(test))]
             full_values: false,
             dcfr: self.dcfr,
+            iter: self.iters,
             river_plans: if self.river_subtree_walk { self.river_plans.as_deref() } else { None },
             allin_buf: &self.allin_buf,
         };
@@ -1042,7 +1043,7 @@ impl<'a> Solver<'a> {
         let Some(river) = self.river.as_mut() else { return self.iterate_full_width() };
         self.iters += 1;
         let t = (self.iters - self.avg_start) as f32;
-        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, None, None);
+        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, None, None);
     }
 
     /// One iteration of an alternating update (`Update::AltCfrPlus` / `AltDcfr`): a walk that updates OOP, then one
@@ -1054,7 +1055,7 @@ impl<'a> Solver<'a> {
         self.dcfr = (self.update == Update::AltDcfr).then(|| dcfr_discounts(self.iters));
         if let Some(river) = self.river.as_mut() {
             for p in 0..2 {
-                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, Some(p), self.dcfr);
+                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, Some(p), self.dcfr);
             }
         } else {
             for p in 0..2 {
@@ -1281,6 +1282,8 @@ struct Shared<'w> {
     full_values: bool,
     /// a DCFR walk: `dcfr_discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
+    /// `Solver::iters`: with the node, the seed of the stochastic rounding of 16 bit strategy sums (`half::sum_seed`)
+    iter: u32,
     /// training walks take `river::train_subtree` at these river subtrees (`Solver::set_river_subtree_walk`)
     river_plans: Option<&'w RiverPlans>,
     /// `Solver::allin_buf`
@@ -1425,7 +1428,7 @@ impl<'w> Part<'w> {
     fn river_subtree(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, out: &mut [Vec<f32>; 2], w: Option<f32>) {
         let sh = self.sh;
         let (Mode::Train(t), Some(plans)) = (mode, sh.river_plans) else { unreachable!("a training walk with river plans") };
-        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr };
+        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter };
         river::train_subtree(&ctx, ni, sh.subtree_end[ni] as usize, self.base, self.regret, self.ssum, [r0, r1], self.sub, out, w);
     }
 
@@ -1703,7 +1706,7 @@ impl<'w> Part<'w> {
                             sigma.copy_from_slice(chosen);
                         }
                         let cfv_own: &[f32] = cfv_p_chosen.as_deref().unwrap_or(&cfv_p);
-                        self.regret[li].update(&mut rbuf, |regret| {
+                        self.regret[li].update(&mut rbuf, Round::Nearest, |regret| {
                             for a in 0..na {
                                 for (j, &h) in sup.iter().enumerate() {
                                     let h = h as usize;
@@ -1719,7 +1722,7 @@ impl<'w> Part<'w> {
                             }
                         });
                         if has_avg {
-                            self.ssum[li].update(&mut sbuf, |ssum| {
+                            self.ssum[li].update(&mut sbuf, Round::Stochastic(sum_seed(sh.iter, ni)), |ssum| {
                                 for a in 0..na {
                                     for (j, &h) in sup.iter().enumerate() {
                                         let h = h as usize;

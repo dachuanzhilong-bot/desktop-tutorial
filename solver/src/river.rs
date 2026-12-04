@@ -21,7 +21,7 @@
 //! the same layout (`na * k` over the node's support), so everything else (`finalize_avg`, `exploitability`,
 //! `evaluate`, checkpoints) is unchanged and still uses the general walk.
 use crate::engine::regret_match;
-use crate::half::Row;
+use crate::half::{sum_seed, Round, Row};
 use crate::postflop::{blocked, ct, mask_of, PKind, Strength, Tree, NC};
 use std::collections::HashMap;
 
@@ -152,7 +152,7 @@ impl RiverWalk {
     /// values, regrets and strategy sums (REFACTOR_PLAN 4-1); `dcfr` its DCFR discounts, as `train_subtree` takes them
     /// (the device re-solves the river with `alt-dcfr`, REFACTOR_PLAN 3-3-4).  `None`, `None` is the simultaneous CFR+.
     #[allow(clippy::too_many_arguments)] // the solver's state, the iteration's weight and how it updates
-    pub(crate) fn train(&mut self, tree: &Tree, regret: &mut [Row], ssum: &mut [Row], locks: &[Option<Vec<f32>>], has_avg: &[bool], t: f32, train_only: Option<usize>, dcfr: Option<(f32, f32, f32)>) {
+    pub(crate) fn train(&mut self, tree: &Tree, regret: &mut [Row], ssum: &mut [Row], locks: &[Option<Vec<f32>>], has_avg: &[bool], t: f32, iter: u32, train_only: Option<usize>, dcfr: Option<(f32, f32, f32)>) {
         let n = tree.nodes.len();
         let wants = |q: usize| train_only.is_none_or(|o| o == q);
         // a 16 bit row's values in f32 (`Row::read` / `Row::update`; an f32 row is used as it is)
@@ -238,7 +238,7 @@ impl RiverWalk {
                         }
                     }
                     if wants(p) && locks[i].is_none() {
-                        regret[i].update(&mut buf, |reg| {
+                        regret[i].update(&mut buf, Round::Nearest, |reg| {
                             for (a, &c) in children.iter().enumerate() {
                                 let cv = &self.val[c as usize][p][..k];
                                 for ((r, &y), &x) in reg[a * k..(a + 1) * k].iter_mut().zip(cv).zip(&v[p][..k]) {
@@ -251,7 +251,7 @@ impl RiverWalk {
                         });
                         if has_avg[i] {
                             let rp = &self.reach[self.reach_of[i][p] as usize][..k];
-                            ssum[i].update(&mut buf, |ss| {
+                            ssum[i].update(&mut buf, Round::Stochastic(sum_seed(iter, i)), |ss| {
                                 for a in 0..na {
                                     for ((s, &r), &x) in ss[a * k..(a + 1) * k].iter_mut().zip(rp).zip(&sigma[a * k..(a + 1) * k]) {
                                         match dcfr {
@@ -467,6 +467,8 @@ pub(crate) struct SubTrain<'a> {
     pub(crate) train_only: Option<usize>,
     /// a DCFR walk: (positive regrets, negative regrets, strategy sums) discounts
     pub(crate) dcfr: Option<(f32, f32, f32)>,
+    /// the iteration (`Solver::iters`): with the node, the seed of the stochastic rounding of 16 bit strategy sums
+    pub(crate) iter: u32,
 }
 
 /// Buffers of `train_subtree`, kept by a walk from one subtree to the next.
@@ -605,7 +607,7 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                             *x += s * y;
                         }
                     }
-                    regret[i - base].update(&mut sc.row, |reg| {
+                    regret[i - base].update(&mut sc.row, Round::Nearest, |reg| {
                         for (a, &c) in children.iter().enumerate() {
                             let cv = &sc.val[c as usize - root][p][..kp];
                             for ((rg, &y), &x) in reg[a * kp..(a + 1) * kp].iter_mut().zip(cv).zip(&v[p][..kp]) {
@@ -618,7 +620,7 @@ pub(crate) fn train_subtree(ctx: &SubTrain, root: usize, end: usize, base: usize
                     });
                     if ctx.has_avg[i] {
                         let rp = &sc.reach[sc.reach_of[li][p] as usize][..kp];
-                        ssum[i - base].update(&mut sc.row, |ss| {
+                        ssum[i - base].update(&mut sc.row, Round::Stochastic(sum_seed(ctx.iter, i)), |ss| {
                             for a in 0..na {
                                 for ((s, &rr), &x) in ss[a * kp..(a + 1) * kp].iter_mut().zip(rp).zip(&sigma[a * kp..(a + 1) * kp]) {
                                     *s = match ctx.dcfr {

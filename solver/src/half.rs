@@ -6,8 +6,15 @@
 //! 3 times the f32 exploitability (`docs/14` §20).
 //!
 //! A walk reads a 16 bit row into f32 (`Row::read`), does the same arithmetic as on an f32 row, and stores the result
-//! rounded to nearest (`Row::update`); on an f32 row both are the row itself, so a solver without 16 bit rows computes
-//! bit for bit what it did before.
+//! rounded (`Row::update`); on an f32 row both are the row itself, so a solver without 16 bit rows computes bit for bit
+//! what it did before.
+//!
+//! Regrets are rounded to nearest, strategy sums stochastically (`Round`).  A strategy sum grows by about 3 / t of
+//! itself an iteration (DCFR's weights), and an action a hand rarely takes holds a small sum on its hand's steps (2^-15
+//! of the hand's largest): rounded to nearest, its additions are lost (a small tree: 82 % more exploitability than f32
+//! at 800 iterations; binary16-like values with 11 or 12 bits, 2.4 to 5 times at 1,600).  Rounded stochastically the
+//! sums stay unbiased (within f32's own jitter, 1 to 2 %); regrets to nearest are within 0.5 % (`docs/14` §20).  The
+//! random numbers come from the iteration and the node (`sum_seed`), so the bits do not depend on the threads.
 
 /// One decision node's regrets or strategy sums (`Solver::regret` / `Solver::ssum`), `na * k` values.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,6 +28,36 @@ impl Default for Row {
     fn default() -> Self {
         Row::F32(Vec::new())
     }
+}
+
+/// How `Row::update` rounds into a 16 bit row (an f32 row is not rounded).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Round {
+    /// to nearest, ties to even (regrets)
+    Nearest,
+    /// down or up with the probabilities of the distances, unbiased, with the random numbers of this seed (`sum_seed`;
+    /// strategy sums)
+    Stochastic(u64),
+}
+
+/// a 64 bit mix (splitmix64's finalizer)
+fn mix(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+/// The seed of the stochastic rounding of node `node`'s strategy sums at iteration `iter`: the same in every walk
+/// and with any number of threads.
+pub fn sum_seed(iter: u32, node: usize) -> u64 {
+    mix(((iter as u64) << 32 ^ node as u64) ^ 0x5851_f42d_4c95_7f2d)
+}
+
+/// the random number in [0, 1) of value `i` (53 bits)
+fn uniform(seed: u64, i: usize) -> f64 {
+    (mix(seed.wrapping_add((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))) >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
 }
 
 /// adding and subtracting it rounds an f32 of magnitude below 2^22 to an integer, to nearest, ties to even
@@ -97,20 +134,20 @@ impl Row {
     }
 
     /// Change the values with `f`: an f32 row in place (the arithmetic of `f`, nothing else); a 16 bit row on its values
-    /// in f32 (`buf`), then stored rounded (`store`).
-    pub fn update(&mut self, buf: &mut Vec<f32>, f: impl FnOnce(&mut [f32])) {
+    /// in f32 (`buf`), then stored rounded as `round` says.
+    pub fn update(&mut self, buf: &mut Vec<f32>, round: Round, f: impl FnOnce(&mut [f32])) {
         match self {
             Row::F32(v) => f(v),
             Row::Q16 { exp, q } => {
                 decode(exp, q, buf);
                 let n = q.len();
                 f(&mut buf[..n]);
-                encode(buf, exp, q);
+                encode(buf, exp, q, round);
             }
         }
     }
 
-    /// Set the values (`v.len() == self.len()`): copied into an f32 row, rounded into a 16 bit row.
+    /// Set the values (`v.len() == self.len()`): copied into an f32 row, rounded to nearest into a 16 bit row.
     pub fn store(&mut self, v: &[f32]) {
         assert_eq!(v.len(), self.len(), "a row keeps its length");
         match self {
@@ -118,7 +155,7 @@ impl Row {
             Row::Q16 { exp, q } => {
                 let mut buf = Vec::with_capacity(v.len() + exp.len());
                 buf.extend_from_slice(v);
-                encode(&mut buf, exp, q);
+                encode(&mut buf, exp, q, Round::Nearest);
             }
         }
     }
@@ -156,7 +193,7 @@ fn decode(exp: &[i8], q: &[i16], out: &mut Vec<f32>) {
 
 /// `buf[..q.len()]` rounded into `q` with a scale per hand (`hand_exp` of its largest magnitude); `buf` is also the
 /// scratch for the hands' scales
-fn encode(buf: &mut Vec<f32>, exp: &mut [i8], q: &mut [i16]) {
+fn encode(buf: &mut Vec<f32>, exp: &mut [i8], q: &mut [i16], round: Round) {
     let (n, k) = (q.len(), exp.len());
     if k == 0 {
         return;
@@ -174,10 +211,23 @@ fn encode(buf: &mut Vec<f32>, exp: &mut [i8], q: &mut [i16]) {
         *e = hand_exp(*m);
         *m = pow2(-(*e as i32));
     }
-    for (dst, src) in q.chunks_exact_mut(k).zip(vals.chunks_exact(k)) {
-        for ((d, &x), &s) in dst.iter_mut().zip(src).zip(inv.iter()) {
-            // |x * s| < 2^15 + 1, so the rounding trick is exact; the largest may round to 32,768
-            *d = ((x * s + ROUND) - ROUND).clamp(-32767.0, 32767.0) as i16;
+    match round {
+        Round::Nearest => {
+            for (dst, src) in q.chunks_exact_mut(k).zip(vals.chunks_exact(k)) {
+                for ((d, &x), &s) in dst.iter_mut().zip(src).zip(inv.iter()) {
+                    // |x * s| < 2^15, so the rounding trick is exact; the largest may round to 32,768
+                    *d = ((x * s + ROUND) - ROUND).clamp(-32767.0, 32767.0) as i16;
+                }
+            }
+        }
+        Round::Stochastic(seed) => {
+            for (i, (d, (&x, &s))) in q.iter_mut().zip(vals.iter().zip(inv.iter().cycle())).enumerate() {
+                // floor(y + u), u uniform in [0, 1): y's lower step with the probability of the distance to the upper
+                // (exact in f64: y has 24 bits and |y| < 2^15)
+                let y = (x * s) as f64 + uniform(seed, i);
+                let t = y as i64;
+                *d = (t - ((t as f64) > y) as i64).clamp(-32767, 32767) as i16;
+            }
         }
     }
     buf.truncate(n);
@@ -270,14 +320,15 @@ mod tests {
         row.store(&got);
         assert_eq!(row, before);
         // an update is a read, the arithmetic, and a store
-        row.update(&mut buf, |x| x.iter_mut().for_each(|y| *y = *y * 0.5 - 1e-4));
+        row.update(&mut buf, Round::Nearest, |x| x.iter_mut().for_each(|y| *y = *y * 0.5 - 1e-4));
         let want2 = reference(&want.iter().map(|y| y * 0.5 - 1e-4).collect::<Vec<_>>(), k);
         assert_eq!(row.read(&mut buf), &want2[..]);
         row.fill_zero();
         assert!(row.read(&mut buf).iter().all(|&x| x == 0.0));
         // an empty row (an empty support) stays empty
         let mut empty = Row::zeros(na, 0, true);
-        empty.update(&mut buf, |x| assert!(x.is_empty()));
+        empty.update(&mut buf, Round::Nearest, |x| assert!(x.is_empty()));
+        empty.update(&mut buf, Round::Stochastic(1), |x| assert!(x.is_empty()));
         assert!(empty.is_empty() && empty.read(&mut buf).is_empty());
     }
 
@@ -286,10 +337,72 @@ mod tests {
         let v: Vec<f32> = (0..50).map(|i| (i as f32).sqrt() * 0.1).collect();
         let mut row = Row::F32(v.clone());
         let mut buf = Vec::new();
-        row.update(&mut buf, |x| x.iter_mut().for_each(|y| *y = *y * 0.3 + 1e-3));
+        row.update(&mut buf, Round::Nearest, |x| x.iter_mut().for_each(|y| *y = *y * 0.3 + 1e-3));
         let want: Vec<f32> = v.iter().map(|y| y * 0.3 + 1e-3).collect();
         assert_eq!(row.f32(), &want[..]);
+        row.update(&mut buf, Round::Stochastic(7), |x| x.iter_mut().for_each(|y| *y *= 2.0));
+        assert_eq!(row.f32(), &want.iter().map(|y| y * 2.0).collect::<Vec<_>>()[..]);
         assert!(buf.is_empty(), "an f32 row needs no copy");
         assert_eq!(row.bytes(), 200);
+    }
+
+    #[test]
+    fn stochastic_rounding_is_unbiased_fixed_by_its_seed_and_keeps_small_additions() {
+        let mut buf = Vec::new();
+        // a value on its hand's steps stays as it is, whatever the seed
+        let (na, k) = (3, 40);
+        let v = reference(&sample(na, k), k);
+        for seed in 0..5 {
+            let mut row = Row::zeros(na, k, true);
+            row.update(&mut buf, Round::Stochastic(seed), |x| x.copy_from_slice(&v));
+            assert_eq!(row.read(&mut buf), &v[..]);
+        }
+        // between two steps: one of the two, the upper with the probability of the distance (mean within 4 sigma)
+        // (a hand whose largest is 1: steps of 2^(0 - 14))
+        let (m, x) = (1.0f32, 0.3f32 + 0.37 * 2f32.powi(-14));
+        let step = 2f64.powi(-14);
+        let (lo, hi) = ((x as f64 / step).floor() * step, (x as f64 / step).floor() * step + step);
+        let n = 20_000;
+        let mut sum = 0f64;
+        for seed in 0..n {
+            let mut row = Row::zeros(2, 1, true);
+            row.update(&mut buf, Round::Stochastic(sum_seed(seed, 9)), |r| r.copy_from_slice(&[m, x]));
+            let got = row.read(&mut buf)[1] as f64;
+            assert!(got == lo || got == hi, "{} is not {} or {}", got, lo, hi);
+            sum += got;
+        }
+        let p = (x as f64 - lo) / step;
+        let sigma = step * (p * (1.0 - p) / n as f64).sqrt();
+        assert!((sum / n as f64 - x as f64).abs() < 4.0 * sigma, "mean {} for {}", sum / n as f64, x);
+        // the same seed gives the same bits, another seed others
+        let w: Vec<f32> = sample(na, k).iter().map(|y| y * 0.999).collect();
+        let round = |seed: u64| {
+            let mut row = Row::zeros(na, k, true);
+            row.update(&mut Vec::new(), Round::Stochastic(seed), |x| x.copy_from_slice(&w));
+            row
+        };
+        assert_eq!(round(sum_seed(3, 5)), round(sum_seed(3, 5)));
+        assert_ne!(round(sum_seed(3, 5)), round(sum_seed(4, 5)));
+        assert_ne!(round(sum_seed(3, 5)), round(sum_seed(3, 6)));
+        // a sum that grows by less than half a step an iteration (a rarely taken action next to a common one): to
+        // nearest it stops early; stochastically it follows the exact sum (the mean of 1,000 hands within 10 %, 7 sigma)
+        let (k, iters) = (1000, 2000u32);
+        let (mut near, mut sto) = (Row::zeros(2, k, true), Row::zeros(2, k, true));
+        let mut exact = [0f64; 2];
+        for t in 0..iters {
+            let add = |x: &mut [f32]| {
+                x[..k].iter_mut().for_each(|y| *y += 1.0);
+                x[k..].iter_mut().for_each(|y| *y += 1e-4);
+            };
+            near.update(&mut buf, Round::Nearest, add);
+            sto.update(&mut buf, Round::Stochastic(sum_seed(t, 0)), add);
+            exact[0] += 1.0;
+            exact[1] += 1e-4;
+        }
+        let mean = |r: &Row, buf: &mut Vec<f32>| r.read(buf)[k..].iter().map(|&y| y as f64).sum::<f64>() / k as f64;
+        let (mn, ms) = (mean(&near, &mut buf), mean(&sto, &mut buf));
+        assert!(mn < 0.5 * exact[1], "to nearest {} for {}: the small additions are lost", mn, exact[1]);
+        assert!((ms - exact[1]).abs() < 0.1 * exact[1], "stochastically {} for {}", ms, exact[1]);
+        assert_eq!(sto.read(&mut buf)[0] as f64, exact[0], "the common action's sum is on its steps");
     }
 }
