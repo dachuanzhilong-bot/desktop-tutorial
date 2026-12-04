@@ -33,6 +33,7 @@ listed=$(grep -o '"[a-z0-9-]*/[0-9]*":{' "$src/index.json" | wc -l)
 if [ "$listed" -ne "$n" ] && [ -z "${FORCE:-}" ]; then
   echo "index.json に載っているフロップが $listed 個で、書き出したのは $n 個です。次で index.json を作り直してから、もう一度:"
   echo "  (cd solver && ./target/release/gen_postflop --all-cards --g1-target 0.3 --pre out/pre/cash6max-100bb --out ${src#solver/})"
+  echo "  （計画のサイズのデータなら、最後に --sizes plan --half を足す。足さないと index.json のサイズ（bets）が今のサイズになる）"
   exit 1
 fi
 
