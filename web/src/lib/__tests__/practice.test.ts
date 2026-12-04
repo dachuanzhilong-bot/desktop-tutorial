@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadManifest, loadNode, walk } from "./helpers";
+import { loadManifest, loadManifestFor, loadNode, walk } from "./helpers";
 import { buildQuestion, judge, playOutOpponents, rngOrder, sampleHandClass, shortcutFor, stepsTo } from "../practice/engine";
 import { DEFAULT_FILTER, candidateNodes, pickHand, pickNode } from "../practice/sampler";
 import { sessionStats } from "../practice/session";
@@ -96,6 +96,17 @@ describe("practice engine", () => {
     const h = pickHand(sol, { ...DEFAULT_FILTER, hands: "pairs" }, rnd, () => undefined, Date.now());
     expect(classByName("AA") <= h || true).toBe(true);
     expect(Math.floor(h / 13)).toBe(h % 13); // pairs only
+  });
+
+  it("at 40bb every question for the big blind facing an open has five options (what e2e/sizes.spec.ts relies on)", () => {
+    // no open-shove above 25bb (open_jam_max), so the BB always faces a raise: fold, call, the two 3-bets, the re-shove.
+    // At 20bb a quarter of these questions face an open-shove (fold or call only)
+    const m40 = loadManifestFor(40);
+    const nodes = candidateNodes(m40, { ...DEFAULT_FILTER, seats: [5], spots: ["vsOpen"] });
+    expect(nodes.length).toBe(5);
+    for (const id of nodes) {
+      expect(m40.nodes[id].actions.map((a) => a.kind), `node ${id}`).toEqual([ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.Raise, ActionKind.AllIn]);
+    }
   });
 
   it("session statistics", () => {

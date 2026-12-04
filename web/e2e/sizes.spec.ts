@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-// REFACTOR_PLAN 3-4: a 3-bet comes in two sizes. At 20bb the big blind facing an open has five options (fold, call, the
+// REFACTOR_PLAN 3-4: a 3-bet comes in two sizes. At 40bb the big blind facing an open has five options (fold, call, the
 // two 3-bets and the re-shove): on a 390px wide phone they all fit, can be tapped, keep their labels and answer.
+// Not 20bb: there a quarter of these questions face an open-shove (fold or call only). practice.test.ts checks that
+// every 40bb question has the five.
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -10,10 +12,10 @@ test.beforeEach(async ({ context }) => {
 test.describe("five options on a 390px screen", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("practice: the big blind facing an open at 20bb", async ({ page }) => {
+  test("practice: the big blind facing an open at 40bb", async ({ page }) => {
     await page.goto("/practice/#seat=5&spot=vsOpen");
-    await page.getByTestId("depth-20").click();
-    await expect(page.getByTestId("depth-20")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("depth-40").click();
+    await expect(page.getByTestId("depth-40")).toHaveAttribute("aria-checked", "true");
     await page.getByTestId("start-practice").click();
     await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 20_000 });
 
