@@ -3,6 +3,7 @@
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
+//!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-calls   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -45,6 +46,7 @@ fn main() {
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
     // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
     cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
+    cfg.cold_calls = args.iter().any(|x| x == "--cold-calls");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = format!("cash6max-{}bb{}", cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
