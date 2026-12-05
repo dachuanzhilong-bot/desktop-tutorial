@@ -50,10 +50,13 @@ fn main() {
     // the scenario of gen_postflop: the preflop lines of the two players and the pot and stack at the flop
     let sc = scenarios::by_id(&scenario).unwrap_or_else(|| panic!("unknown scenario {}", scenario));
     // `--depth <bb>`: the same lines at another stack depth (the preflop solution of that depth, `--pre`; REFACTOR_PLAN
-    // 3-5). The pot is the same (the lines name their amounts); each player has `depth - 100` more behind.
-    let depth: f32 = arg(&args, "--depth").map(|d| d.parse().expect("--depth <bb>")).unwrap_or(100.0);
-    let (pot, stack) = (sc.pot, sc.stack + depth - 100.0);
+    // 3-5). The pot is the same (the lines name their amounts); each player has the difference of the depths more behind.
+    // Without it, the scenario's own depth, cut from the sibling of `--pre` for a depth other than 100 (`pre_dir`).
+    let depth_arg: Option<f32> = arg(&args, "--depth").map(|d| d.parse().expect("--depth <bb>"));
+    let depth = depth_arg.unwrap_or(sc.depth as f32);
+    let (pot, stack) = (sc.pot, sc.stack + depth - sc.depth as f32);
     assert!(stack > 0.0, "--depth {} leaves no stack behind in {}", depth, sc.id);
+    let pre = if depth_arg.is_some() { pre } else { scenarios::pre_dir(&pre, sc) };
     let sol = solution_io::load(&pre).expect("preflop solution");
     let ranges = scenarios::combo_ranges(&sol, sc);
     let flop_cards: Vec<u8> = flop.split_whitespace().map(card).collect();

@@ -16,10 +16,12 @@ pub struct Scenario {
     pub stack: f32,
     pub oop_seat: &'static str,
     pub ip_seat: &'static str,
+    /// the stack depth (bb) of the preflop solution the lines are cut from: `pre_dir` (REFACTOR_PLAN 3-5)
+    pub depth: u32,
 }
 
 pub const SCENARIOS: &[Scenario] = &[
-    Scenario { id: "srp-btn-bb", title: "BTN open / BB call", oop: "F-F-F-R2.5-F-C", ip: "F-F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "BTN" },
+    Scenario { id: "srp-btn-bb", title: "BTN open / BB call", oop: "F-F-F-R2.5-F-C", ip: "F-F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "BTN", depth: 100 },
     Scenario {
         id: "3bp-btn-bb",
         title: "BTN open / BB 3-bet / BTN call",
@@ -29,22 +31,23 @@ pub const SCENARIOS: &[Scenario] = &[
         stack: 89.0,
         oop_seat: "BB",
         ip_seat: "BTN",
+        depth: 100,
     },
-    Scenario { id: "srp-co-bb", title: "CO open / BB call", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "CO" },
+    Scenario { id: "srp-co-bb", title: "CO open / BB call", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "CO", depth: 100 },
 ];
 
-/// Candidates for REFACTOR_PLAN 3-5 (more scenarios), lines of the 100bb preflop solution: `by_id` finds them, so
-/// `tree_size` and `size_ev` measure them, but `gen_postflop` (which goes through `SCENARIOS`) does not solve or index
-/// them until 3-5 picks them (docs/14 §23).  Pots: the two players' bets and the blinds of the players who folded.
+/// The scenarios REFACTOR_PLAN 3-5 adds (docs/14 §23-5, the owner's choice of 2026-12-05): seven at 100bb and the two
+/// single raised pots at 40bb.  `by_id` finds them, so `tree_size`, `size_ev` and `measure_exploit` take them, and
+/// `gen_postflop` solves and indexes one when `--scenario` names it; a run without `--scenario` (and the shipped
+/// index.json) keeps `SCENARIOS`, until the 3-5 data moves them there.  Pots: the two players' bets and the blinds of
+/// the players who folded.
 pub const CANDIDATES: &[Scenario] = &[
     // SB opens to 3, BB calls: SB is out of position
-    Scenario { id: "srp-sb-bb", title: "SB open / BB call", oop: "F-F-F-F-R3", ip: "F-F-F-F-R3-C", pot: 6.0, stack: 97.0, oop_seat: "SB", ip_seat: "BB" },
+    Scenario { id: "srp-sb-bb", title: "SB open / BB call", oop: "F-F-F-F-R3", ip: "F-F-F-F-R3-C", pot: 6.0, stack: 97.0, oop_seat: "SB", ip_seat: "BB", depth: 100 },
     // BTN opens, SB calls, BB folds
-    Scenario { id: "srp-btn-sb", title: "BTN open / SB call", oop: "F-F-F-R2.5-C", ip: "F-F-F-R2.5", pot: 6.0, stack: 97.5, oop_seat: "SB", ip_seat: "BTN" },
-    Scenario { id: "srp-hj-bb", title: "HJ open / BB call", oop: "F-R2.5-F-F-F-C", ip: "F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "HJ" },
-    Scenario { id: "srp-utg-bb", title: "UTG open / BB call", oop: "R2.5-F-F-F-F-C", ip: "R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "UTG" },
-    // CO opens, BTN calls, the blinds fold
-    Scenario { id: "srp-co-btn", title: "CO open / BTN call", oop: "F-F-R2.5", ip: "F-F-R2.5-C", pot: 6.5, stack: 97.5, oop_seat: "CO", ip_seat: "BTN" },
+    Scenario { id: "srp-btn-sb", title: "BTN open / SB call", oop: "F-F-F-R2.5-C", ip: "F-F-F-R2.5", pot: 6.0, stack: 97.5, oop_seat: "SB", ip_seat: "BTN", depth: 100 },
+    Scenario { id: "srp-hj-bb", title: "HJ open / BB call", oop: "F-R2.5-F-F-F-C", ip: "F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "HJ", depth: 100 },
+    Scenario { id: "srp-utg-bb", title: "UTG open / BB call", oop: "R2.5-F-F-F-F-C", ip: "R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "UTG", depth: 100 },
     // CO opens, BTN 3-bets to 7.5, the blinds fold, CO calls
     Scenario {
         id: "3bp-co-btn",
@@ -55,6 +58,7 @@ pub const CANDIDATES: &[Scenario] = &[
         stack: 92.5,
         oop_seat: "CO",
         ip_seat: "BTN",
+        depth: 100,
     },
     // BTN opens, SB 3-bets to 11, BB folds, BTN calls
     Scenario {
@@ -66,14 +70,28 @@ pub const CANDIDATES: &[Scenario] = &[
         stack: 89.0,
         oop_seat: "SB",
         ip_seat: "BTN",
+        depth: 100,
     },
     // SB opens to 3, BB 3-bets to 9, SB calls
-    Scenario { id: "3bp-sb-bb", title: "SB open / BB 3-bet / SB call", oop: "F-F-F-F-R3-R9-C", ip: "F-F-F-F-R3-R9", pot: 18.0, stack: 91.0, oop_seat: "SB", ip_seat: "BB" },
+    Scenario { id: "3bp-sb-bb", title: "SB open / BB 3-bet / SB call", oop: "F-F-F-F-R3-R9-C", ip: "F-F-F-F-R3-R9", pot: 18.0, stack: 91.0, oop_seat: "SB", ip_seat: "BB", depth: 100 },
+    // the shipped single raised pots at 40bb (the 40bb solution has no 3-bet that is called: docs/14 §23-3). The title
+    // is the app's name of the scenario; how it marks the depth is the owner's to decide with the 3-5 data
+    Scenario { id: "srp-btn-bb-40bb", title: "BTN open / BB call (40bb)", oop: "F-F-F-R2.5-F-C", ip: "F-F-F-R2.5", pot: 5.5, stack: 37.5, oop_seat: "BB", ip_seat: "BTN", depth: 40 },
+    Scenario { id: "srp-co-bb-40bb", title: "CO open / BB call (40bb)", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 37.5, oop_seat: "BB", ip_seat: "CO", depth: 40 },
 ];
 
 /// the scenario (or 3-5 candidate) with this id
 pub fn by_id(id: &str) -> Option<&'static Scenario> {
     SCENARIOS.iter().chain(CANDIDATES).find(|s| s.id == id)
+}
+
+/// The raw preflop solution a scenario is cut from, given `pre`, the 100bb one (the tools' `--pre`): `pre` itself for a
+/// 100bb scenario, its sibling `cash6max-<depth>bb` for another depth (`pc.sh` unpacks both into `out/pre/`).
+pub fn pre_dir(pre: &str, sc: &Scenario) -> String {
+    if sc.depth == 100 {
+        return pre.to_string();
+    }
+    std::path::Path::new(pre).with_file_name(format!("cash6max-{}bb", sc.depth)).to_string_lossy().into_owned()
 }
 
 /// class weights (169, `row * 13 + col`) -> combo weights (1,326, in the order of `ct().cards`)
@@ -183,7 +201,13 @@ mod tests {
             assert!(SCENARIOS.iter().all(|s| s.id != sc.id), "{} is both", sc.id);
             assert!(sc.oop.starts_with(sc.ip) || sc.ip.starts_with(sc.oop), "{}", sc.id);
             assert!(sc.pot > 0.0 && sc.stack > 0.0 && sc.oop_seat != sc.ip_seat, "{}", sc.id);
+            // each player has put in (pot - dead blinds) / 2 of the depth: the stack behind is depth less that
+            let dead = sc.pot - 2.0 * (sc.depth as f32 - sc.stack);
+            assert!((0.0..=1.5).contains(&dead), "{}: pot {} and stack {} at {}bb", sc.id, sc.pot, sc.stack, sc.depth);
         }
+        // the 3-5 choice (docs/14 §23-5): seven at 100bb and two at 40bb
+        assert_eq!(CANDIDATES.iter().filter(|s| s.depth == 100).count(), 7);
+        assert_eq!(CANDIDATES.iter().filter(|s| s.depth == 40).map(|s| s.id).collect::<Vec<_>>(), ["srp-btn-bb-40bb", "srp-co-bb-40bb"]);
         let mut ids: Vec<&str> = SCENARIOS.iter().chain(CANDIDATES).map(|s| s.id).collect();
         let n = ids.len();
         ids.sort_unstable();
@@ -191,5 +215,14 @@ mod tests {
         assert_eq!(ids.len(), n, "ids are unique");
         // gen_postflop solves and indexes SCENARIOS only: the shipped data keeps its three scenarios until 3-5
         assert_eq!(SCENARIOS.len(), 3);
+        assert!(SCENARIOS.iter().all(|s| s.depth == 100));
+    }
+
+    #[test]
+    fn a_scenario_at_another_depth_is_cut_from_the_sibling_preflop_solution() {
+        let pre = "out/pre/cash6max-100bb";
+        assert_eq!(pre_dir(pre, &SCENARIOS[0]), pre);
+        assert_eq!(pre_dir(pre, by_id("srp-btn-bb-40bb").unwrap()), "out/pre/cash6max-40bb");
+        assert_eq!(pre_dir("out/pre/cash6max-100bb/", by_id("srp-co-bb-40bb").unwrap()), "out/pre/cash6max-40bb");
     }
 }

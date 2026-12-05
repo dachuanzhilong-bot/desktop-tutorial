@@ -2,7 +2,7 @@
 # REFACTOR_PLAN 3-3-7: 量産の測定と本番を、この PC で回す（Linux / macOS / Windows は WSL2 の中で）。
 #
 #   bash solver/scripts/pc-run.sh measure   # As7d2c の 1 フロップだけ。秒/反復・反復数・G1 の推移を測る
-#   bash solver/scripts/pc-run.sh all       # 3 シナリオ × 21 フロップ。止まったら同じコマンドで続きから
+#   bash solver/scripts/pc-run.sh all       # 3 シナリオ × 21 フロップ（SCENARIOS で変えられる）。止まったら同じコマンドで続きから
 #
 # 環境変数（どれも省略できる）:
 #   SOLVE_THREADS  1 フロップを解くスレッド数（既定: nproc）。12 コア 24 スレッドの CPU なら 12 と 24 を比べるとよい
@@ -12,6 +12,9 @@
 #   G1_TARGET      G1 の目標（% of pot、既定: 0.5）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
 #   EXTRA_ARGS     gen_postflop にそのまま渡す引数（計画のサイズなら "--sizes plan --half"。REFACTOR_PLAN 3-4）
 #   CHECKPOINT_EVERY  途中保存の間隔（反復、既定 100）。計画のサイズの途中保存は 1 つ約 17 GB なので、250 くらいに
+#   SCENARIOS      all で解くシナリオ（空白区切り。既定: 出荷中の 3 つ）。3-5 の候補（scenarios::CANDIDATES）も名前で解ける
+#   INDEX_SCENARIOS  最後に書く index.json に載せるシナリオ（カンマ区切り。既定: 出荷中の 3 つ）。候補を足した量産では、
+#                  出荷中の分と合わせて全部を書く（書いていないシナリオは載らない）
 #
 # 終わっても、Ctrl-C で止めても、$OUT_DIR/pc-report.txt（機械の情報・秒/反復・G1 の推移）を書く。それを貼ってください。
 # 長く回すときは tmux の中か nohup で（例: nohup bash solver/scripts/pc-run.sh all > run.log 2>&1 &）。電源に繋ぎ、スリープしない設定に。
@@ -61,14 +64,8 @@ trap report EXIT
 
 echo "ビルド中..."
 cargo build --release --bin gen_postflop || exit 1
-# 出荷済みのプリフロップ解（100bb）を展開する。出荷物が変わったら（3-4 で 3 ベットを 2 サイズにした解など）展開し直す
-pre_src=../web/public/solutions/cash6max-100bb
-pre_stamp=$(cksum < "$pre_src/manifest.json.gz")
-if [ "$(cat "$pre/.from" 2>/dev/null)" != "$pre_stamp" ]; then
-  rm -f "$pre"/*.bin "$pre/manifest.json"
-  for f in "$pre_src"/*.gz; do gzip -dc "$f" > "$pre/$(basename "$f" .gz)"; done
-  echo "$pre_stamp" > "$pre/.from"
-fi
+# 出荷済みのプリフロップ解（100bb と、3-5 の 40bb のシナリオが使う 40bb）を展開する（済んでいれば飛ばす）
+bash scripts/pc-pre.sh "$out_dir" 100 40 || exit 1
 
 run() { # scenario [more gen_postflop arguments]
   local sc=$1
@@ -83,7 +80,8 @@ if [ "$mode" = measure ]; then
   run srp-btn-bb --only-flop 0
   exit $?
 fi
-for sc in srp-btn-bb srp-co-bb 3bp-btn-bb; do
+# shellcheck disable=SC2086 # SCENARIOS is a list of names
+for sc in ${SCENARIOS:-srp-btn-bb srp-co-bb 3bp-btn-bb}; do
   run "$sc"
   rc=$?
   # 3 = 目標に届かないフロップがあった（書いてあるので先へ進む。最後に報告に載る）。それ以外は止める
@@ -94,7 +92,9 @@ for sc in srp-btn-bb srp-co-bb 3bp-btn-bb; do
 done
 # 1 つのシナリオを解く gen_postflop は、index.json をそのシナリオの分だけで書き直す。最後に、シナリオを指定せずに 1 回
 # 流して、3 シナリオ分の index.json にする（全フロップが書いてあるので、解かずに飛ばして index.json だけを書く）。
-# 2026-12-03 の作り直しでは、これが無くて 3bp-btn-bb の分だけになった（docs/14 §18-5）。
+# 2026-12-03 の作り直しでは、これが無くて 3bp-btn-bb の分だけになった（docs/14 §18-5）。INDEX_SCENARIOS があれば、その全部で。
+index_args=()
+[ -n "${INDEX_SCENARIOS:-}" ] && index_args=(--scenario "$INDEX_SCENARIOS")
 # shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
-./target/release/gen_postflop --all-cards --g1-target "$g1_target" --pre "$pre" --out "$out" $extra 2>&1 | tail -n 3 | tee -a "$out_dir/gen-index.log"
+./target/release/gen_postflop --all-cards --g1-target "$g1_target" --pre "$pre" --out "$out" ${index_args[@]+"${index_args[@]}"} $extra 2>&1 | tail -n 3 | tee -a "$out_dir/gen-index.log"
 echo "全シナリオが済みました。"

@@ -1100,7 +1100,7 @@ REFACTOR_PLAN 3-5（範囲を広げる）の範囲を、計算予算から逆算
 - 23-5 の案で足す 189 ファイル（9 シナリオ × 21 フロップ）: flop+turn に比例とすると約 270 MB、全ファイルが srp-btn-bb の As7d2c と同じ大きさとすると約 550 MB。**合わせて約 390〜740 MB で 1 GB に収まる**が、200bb を足す余地は少ない。最初のシナリオが届いたら実際の大きさで見直す。
 - 計画の「フロップは代表 100 前後」は、データが約 4.8 倍（1.9〜3.5 GB）で Pages に載らず、PC の時間も約 4.8 倍（今の 3 シナリオだけで約 190 時間）になる。100 フロップにするには、解データを Pages 以外に置く必要がある。
 
-### 23-5. 案（持ち主の判断を待つ。計画との違いがあるため）
+### 23-5. 案（2026-12-05 に持ち主がこの案に決めた）
 
 1. **100bb に 7 シナリオを足す**: srp-sb-bb、srp-btn-sb、srp-hj-bb、srp-utg-bb、3bp-co-btn、3bp-btn-sb、3bp-sb-bb。PC 約 60 時間。
 2. **40bb に SRP の 2 つ**（srp-btn-bb、srp-co-bb）。PC 約 19 時間。3 ベットポットは 40bb の解に無い。
@@ -1113,3 +1113,14 @@ REFACTOR_PLAN 3-5（範囲を広げる）の範囲を、計算予算から逆算
 - `SCENARIOS` に足す（`CANDIDATES` から移す）。深度を持たせ（`Scenario` に深度を足す）、`gen_postflop` がシナリオの深度のプリフロップ解を使うようにする。`pc.sh` は 100bb の解しか展開していないので、40bb も展開する。
 - Web: `linkedScenario`（`web/src/lib/postflop/link.ts`）は `pre.stack` と各人のラインで照らすので、足したシナリオも 40bb もそのまま通しプレイでつながる。シナリオの名前は `index.json` の `title`（英語の短い表記）で、40bb を見分ける書き方（`(40bb)` を付けるなど）は画面の文言なので、持ち主の確認の後に決める。
 - 完了条件の `validate:data` と、足したシナリオすべてで `postflopLink` がフロップに進む e2e。
+
+### 23-6. 3-5 の PC の仕事（2026-12-05、3-4 の量産の間に main に入れた。出荷データは変えない）
+
+PC が 3-4 を流している間に、3-5 の量産を `pc.sh` の次の 1 回で流せるようにした。`SCENARIOS` は 3 つのまま（3-4 の量産の最後の `index.json` の作り直しと、途中で `pc.sh` を流し直した場合が、今までと同じに動くように）。
+
+- **`Scenario.depth`**（プリフロップ解の深さ）を足し、`CANDIDATES` を案の 9 つにした（srp-co-btn を外し、`srp-btn-bb-40bb`・`srp-co-bb-40bb` を足した。ポット 5.5・スタック 37.5）。`scenarios::pre_dir` は、100bb なら `--pre` そのもの、それ以外は隣の `cash6max-<深さ>bb` を返す（`gen_postflop`・`measure_exploit`・`size_ev`・`tree_size` が使う）。40bb の名前の `(40bb)` は仮で、画面の文言として 3-5 のデータの PR で持ち主に確かめる（`index.json` は解き直さずに書き直せる）。
+- **`gen_postflop`**: 解くシナリオは `SCENARIOS` と、`--scenario` で名指しした候補。深さが 100 でないシナリオは、隣の解の `manifest.json` の深さが合わなければ解く前に止まる。名前の無いシナリオも止まる（前は何もせずに終わった）。
+- **出荷中の 3 シナリオの出力は前とバイト一致**: 小さな木（ターン 3・リバー 2・フロップの配り 24、計画のサイズ、16 ビット、2 フロップ）で、前と後の `gen_postflop` の出力を `diff -r`（シナリオ指定なしと `--scenario srp-co-bb`）。
+- **スクリプト**: `pc-pre.sh`（出荷済みのプリフロップ解を深さごとに展開。`pc.sh`・`pc-run.sh`・`pc-g2.sh` が 100bb と 40bb を展開する）、`pc-run.sh` の `SCENARIOS`（解くシナリオ）と `INDEX_SCENARIOS`（最後の `index.json` に載せるシナリオ）、`pc-g2.sh` の `SCENARIO`、`pc-publish.sh` の `EXPECT`（既定 63）。どれも省略すれば前と同じ。
+- **`pc-queue.txt`**: `3-5-regen`（9 シナリオ × 21 フロップを 3-4 と同じ解き方で `out/postflop-plan` に足し、12 シナリオ分の `index.json` を書く。`3-4-regen-publish` が済んでいなければ流れない。srp-sb-bb はメモリが一番大きいので最後）→ `3-5-regen-publish`（252 フロップ。全部が G1 0.3% のときだけ）→ `3-5-regen-g2`（srp-sb-bb #0・3bp-co-btn #8・srp-btn-bb-40bb #12）。
+- **このコンテナで流して確かめたこと**（小さな木、`G1_TARGET=50`）: `pc-run.sh all` を既定で流した後に 3-5 の設定で流すと、`index.json` に 5 シナリオ（既定の 3 + 名指しの 2）が載り、40bb のシナリオの `pre` は `"stack":40`。`pc-g2.sh` の all-cards の値が `gen_postflop` の G1 と一致（srp-btn-bb-40bb 48.4813%、3bp-sb-bb 40.3157%。同じレンジ・同じ木で解き直せている）。`pc-publish.sh` は `EXPECT` の数で止まる・進む。3-5 の 3 行は、前の仕事が済んでいないと何もせずに止まる。
