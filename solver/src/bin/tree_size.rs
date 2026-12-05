@@ -6,7 +6,7 @@
 //! the same ranges), against the current sizes.
 //!
 //!   cargo run --release --bin tree_size -- --pre out/pre/cash6max-100bb [--scenario srp-btn-bb] [--flop "As 7d 2c"]
-//!       [--river "As 7d 2c Kh 9s"]
+//!       [--river "As 7d 2c Kh 9s"] [--depth 200]   (--depth: another stack depth, with the --pre of that depth)
 //!
 //! The memory is that of `gen_postflop --all-cards --g1-target` (the river's strategy sums kept: regret + ssum everywhere).
 use tessera_solver::postflop::*;
@@ -49,7 +49,11 @@ fn main() {
     let river = arg(&args, "--river").unwrap_or_else(|| "As 7d 2c Kh 9s".into());
     // the scenario of gen_postflop: the preflop lines of the two players and the pot and stack at the flop
     let sc = scenarios::by_id(&scenario).unwrap_or_else(|| panic!("unknown scenario {}", scenario));
-    let (pot, stack) = (sc.pot, sc.stack);
+    // `--depth <bb>`: the same lines at another stack depth (the preflop solution of that depth, `--pre`; REFACTOR_PLAN
+    // 3-5). The pot is the same (the lines name their amounts); each player has `depth - 100` more behind.
+    let depth: f32 = arg(&args, "--depth").map(|d| d.parse().expect("--depth <bb>")).unwrap_or(100.0);
+    let (pot, stack) = (sc.pot, sc.stack + depth - 100.0);
+    assert!(stack > 0.0, "--depth {} leaves no stack behind in {}", depth, sc.id);
     let sol = solution_io::load(&pre).expect("preflop solution");
     let ranges = scenarios::combo_ranges(&sol, sc);
     let flop_cards: Vec<u8> = flop.split_whitespace().map(card).collect();
@@ -67,7 +71,10 @@ fn main() {
         ("plan 3-4 sizes, raises on every street", [vec![0.33, 0.75, 1.25], vec![0.5, 1.0, 1.5], vec![0.33, 0.75, 1.5]], [true, true, true]),
     ];
     println!("{} {} pot {} stack {}; river start {}", scenario, flop, pot, stack, river);
-    println!("{:<70} {:>10} {:>9} {:>9} {:>8} {:>8} {:>10} {:>8} | river tree: {:>6} {:>9}", "bet sizes", "nodes", "decisions", "work (G)", "mem GB", "x now", "river share", "no-avg GB", "nodes", "work x now");
+    println!("ranges (weighted combos): {} {:.0}, {} {:.0}", sc.oop_seat, ranges[0].iter().sum::<f32>(), sc.ip_seat, ranges[1].iter().sum::<f32>());
+    // "flop+turn (M)": the sum of actions x support combos over the flop and turn decision nodes, what the file of one flop
+    // stores (the river is solved on the device): the size of the file grows with it (REFACTOR_PLAN 3-5, the 1 GB of Pages)
+    println!("{:<70} {:>10} {:>9} {:>9} {:>8} {:>8} {:>10} {:>8} {:>13} | river tree: {:>6} {:>9}", "bet sizes", "nodes", "decisions", "work (G)", "mem GB", "x now", "river share", "no-avg GB", "flop+turn (M)", "nodes", "work x now");
     let mut base: Option<(f64, f64)> = None;
     for (name, bets, raise_sizes) in variants {
         let cfg = Config { pot, stack, bets, raise_sizes, allow_allin: true, turn_cards: 49, river_cards: 48, flop_runouts: 1176, seed: 11, ..Config::default() };
@@ -80,6 +87,19 @@ fn main() {
         // without the river's strategy sums (`gen_postflop --all-cards` without --g1-target): regret everywhere, strategy sums on the flop and turn
         let mem_no_river_avg = (work * 4.0 + (by_street[0] + by_street[1]) * 4.0) / 1e9;
         let (w0, rw0) = *base.get_or_insert((work, rwork));
-        println!("{:<70} {:>10} {:>9} {:>9.2} {:>8.2} {:>8.2} {:>9.0}% {:>8.2} | {:>20} {:>9.2}", name, nodes, decisions, work / 1e9, mem, work / w0, 100.0 * by_street[2] / work, mem_no_river_avg, rnodes, rwork / rw0);
+        println!(
+            "{:<70} {:>10} {:>9} {:>9.2} {:>8.2} {:>8.2} {:>9.0}% {:>8.2} {:>13.2} | {:>20} {:>9.2}",
+            name,
+            nodes,
+            decisions,
+            work / 1e9,
+            mem,
+            work / w0,
+            100.0 * by_street[2] / work,
+            mem_no_river_avg,
+            (by_street[0] + by_street[1]) / 1e6,
+            rnodes,
+            rwork / rw0
+        );
     }
 }
