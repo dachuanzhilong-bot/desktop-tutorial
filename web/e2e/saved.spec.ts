@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -134,6 +135,89 @@ test.describe("saved positions", () => {
     await page.getByTestId("saved-delete").click();
     await page.getByTestId("saved-delete-yes").click();
     await expect(page.getByTestId("saved-empty")).toBeVisible();
+  });
+
+  // a note is reported as saved only after its write has finished; the two tests below make that independent of timing
+  async function openSavedWithOnePosition(page: Page) {
+    await page.goto("/study/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("save-position").click();
+    await expect(page.getByTestId("save-position")).toHaveAttribute("aria-pressed", "true");
+    await page.goto("/study/saved/");
+    await expect(page.getByTestId("saved-item")).toBeVisible();
+  }
+
+  test("a note is reported as saved only once its write has finished", async ({ page }) => {
+    await openSavedWithOnePosition(page);
+    const note = page.getByTestId("saved-note");
+    const status = page.getByTestId("saved-item").getByRole("status");
+
+    // another connection keeps the meta store open for writing, so the app's save has to wait behind it
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("tessera");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const store = db.transaction("meta", "readwrite").objectStore("meta");
+            let held = true;
+            (window as unknown as { releaseMeta: () => void }).releaseMeta = () => {
+              held = false;
+            };
+            // a transaction ends when it has no request left, so it is kept going with one request after another
+            const keepOpen = () => {
+              if (!held) return db.close();
+              store.get("hold").onsuccess = keepOpen;
+            };
+            keepOpen();
+            resolve();
+          };
+        }),
+    );
+
+    await note.fill("まだ書き込み中");
+    await note.blur();
+    await page.waitForTimeout(400); // long enough for a premature message to be drawn
+    await expect(status).toHaveText("");
+
+    await page.evaluate(() => (window as unknown as { releaseMeta: () => void }).releaseMeta());
+    await expect(status).toContainText("メモを保存しました");
+    await page.reload();
+    await expect(page.getByTestId("saved-note")).toHaveValue("まだ書き込み中");
+  });
+
+  test("a note that could not be written says so, and saves on the next try", async ({ page }) => {
+    await openSavedWithOnePosition(page);
+    const note = page.getByTestId("saved-note");
+    const status = page.getByTestId("saved-item").getByRole("status");
+
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      (window as unknown as { restorePut: () => void }).restorePut = () => {
+        IDBObjectStore.prototype.put = put;
+      };
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
+        if (key === "study.bookmarks") throw new DOMException("simulated write failure", "DataError");
+        return put.call(this, value, key);
+      };
+    });
+    await note.fill("書けなかったメモ");
+    await note.blur();
+    await expect(status).toContainText("メモを保存できませんでした");
+    await expect(status).not.toContainText("メモを保存しました");
+    // (by its text: Next's route announcer is a role=alert element too)
+    const failedAlert = page.getByText("保存できませんでした。もう一度お試しください。", { exact: true });
+    await expect(failedAlert).toBeVisible();
+
+    // the field still holds the text, so leaving it again tries again
+    await page.evaluate(() => (window as unknown as { restorePut: () => void }).restorePut());
+    await note.focus();
+    await note.blur();
+    await expect(status).toContainText("メモを保存しました");
+    await expect(failedAlert).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("saved-note")).toHaveValue("書けなかったメモ");
   });
 
   test("the saved positions are in the backup file and come back from it", async ({ page }) => {

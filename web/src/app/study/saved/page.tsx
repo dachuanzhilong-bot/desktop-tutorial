@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { StudyTabs } from "@/components/StudyTabs";
 import { Skeleton } from "@/components/Skeleton";
 import { useSettings } from "@/lib/settings";
@@ -10,11 +10,13 @@ import { useBookmarks } from "@/lib/storage/useBookmarks";
 import { selectSavedPositions } from "@/lib/study/savedPositions";
 import type { SavedPositionSort } from "@/lib/study/savedPositions";
 
-function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note: string) => void; onDelete: (id: string) => void }) {
+function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note: string) => Promise<boolean>; onDelete: (id: string) => void }) {
   const { t, settings } = useSettings();
   const [note, setNote] = useState(b.note);
   const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState("");
+  // counts edits, so a save that finishes after the user has typed again does not report on text it did not save
+  const edits = useRef(0);
   const date = new Date(b.ts).toLocaleDateString(settings.lang === "en" ? "en-US" : "ja-JP");
   return (
     <li className="space-y-2 rounded-card border border-line bg-surface p-3" data-testid="saved-item">
@@ -33,15 +35,16 @@ function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note
           placeholder={t("saved.notePh")}
           data-testid="saved-note"
           onChange={(e) => {
+            edits.current += 1;
             setNote(e.target.value);
             setStatus("");
           }}
-          // saved when the field is left, not on every key
-          onBlur={() => {
-            if (note !== b.note) {
-              onNote(b, note);
-              setStatus(t("saved.noteSaved"));
-            }
+          // saved when the field is left, not on every key; "saved" is shown only once the write has finished
+          onBlur={async () => {
+            if (note === b.note) return;
+            const at = edits.current;
+            const ok = await onNote(b, note);
+            if (at === edits.current) setStatus(t(ok ? "saved.noteSaved" : "saved.noteFailed"));
           }}
           className="mt-0.5 block w-full rounded-control border border-line bg-surface-2 px-3 py-2 text-base text-ink"
         />
