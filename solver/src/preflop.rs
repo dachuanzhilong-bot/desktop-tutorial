@@ -1,5 +1,5 @@
-//! 6-max preflop game: tree construction, equity-realisation payoff model and
-//! export of the solved strategy in the app's binary format.
+//! Preflop game of 2 to 9 seats (6 by default, the shipped solutions): tree construction, equity-realisation payoff
+//! model and export of the solved strategy in the app's binary format.
 //!
 //! IMPORTANT – this is an *approximation* (see docs/07-preflop-model.md):
 //!   * 169 hand classes (suit isomorphism) with exact card-removal counts
@@ -14,16 +14,37 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-pub const POS: [&str; 6] = ["UTG", "HJ", "CO", "BTN", "SB", "BB"];
-pub const SB: usize = 4;
-pub const BB: usize = 5;
+/// names of the seats from the back of the table, big blind first
+const FROM_BACK: [&str; 6] = ["BB", "SB", "BTN", "CO", "HJ", "LJ"];
 
-/// post-flop acting order: SB first ... BTN last
-pub fn post_rank(p: usize) -> usize {
-    match p {
-        SB => 0,
-        BB => 1,
-        x => x + 2,
+/// Names of the seats of an n-player table in preflop acting order (REFACTOR_PLAN 3-6; the rule of the web app's
+/// `lib/solution/seats.ts`): the last two seats are the blinds, the seats are named from the back BB, SB, BTN, CO, HJ,
+/// LJ, and a table of six or more starts with UTG, then UTG+1, UTG+2 ...  Six seats are UTG HJ CO BTN SB BB (the
+/// shipped solutions), two are SB BB, nine are UTG UTG+1 UTG+2 LJ HJ CO BTN SB BB.
+pub fn seat_names(n: usize) -> Vec<String> {
+    assert!((2..=MAXP).contains(&n), "a table of 2 to {} seats, not {}", MAXP, n);
+    let back = if n <= 5 { n } else { FROM_BACK.len().min(n - 1) };
+    let front = (0..n - back).map(|i| if i == 0 { "UTG".to_string() } else { format!("UTG+{}", i) });
+    front.chain(FROM_BACK[..back].iter().rev().map(|s| s.to_string())).collect()
+}
+
+/// the small blind's seat: the second to last (heads-up also the button)
+pub fn sb_seat(n: usize) -> usize {
+    n - 2
+}
+
+/// the big blind's seat: the last
+pub fn bb_seat(n: usize) -> usize {
+    n - 1
+}
+
+/// post-flop acting order of seat `p` at an n-player table (0 acts first): SB, BB, then seat 0 ... the button; heads-up
+/// BB, then SB (the button)
+pub fn post_rank(p: usize, n: usize) -> usize {
+    if n == 2 {
+        1 - p
+    } else {
+        (p + n - sb_seat(n)) % n
     }
 }
 
@@ -89,6 +110,8 @@ impl Realization {
 
 #[derive(Clone, Debug)]
 pub struct Config {
+    /// the number of seats, 2 to `MAXP` (REFACTOR_PLAN 3-6); 6 = the shipped solutions
+    pub seats: usize,
     pub stack: f32,
     pub open: f32,
     pub sb_open: f32,
@@ -124,6 +147,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            seats: 6,
             stack: 100.0,
             open: 2.5,
             sb_open: 3.0,
@@ -169,8 +193,9 @@ enum ClassDef {
 
 #[derive(Clone)]
 struct St {
-    inv: [f32; 6],
-    folded: [bool; 6],
+    /// what each seat has put in (seats past `Config::seats` stay 0)
+    inv: [f32; MAXP],
+    folded: [bool; MAXP],
     level: u8,
     cur: f32,
     /// the bet before `cur` (what a player who is in the pot at the previous level has put in)
@@ -192,6 +217,8 @@ pub struct Preflop {
 
 struct Builder<'a> {
     cfg: &'a Config,
+    /// the number of seats
+    n: usize,
     nodes: Vec<Node>,
     meta: Vec<NodeMeta>,
     term_type: Vec<u8>,
@@ -211,13 +238,11 @@ impl<'a> Builder<'a> {
             return None;
         }
         let mut size = match st.level {
-            0 => match p {
-                SB => c.sb_open,
-                BB => c.bb_iso,
-                _ => c.open,
-            },
+            0 if p == sb_seat(self.n) => c.sb_open,
+            0 if p == bb_seat(self.n) => c.bb_iso,
+            0 => c.open,
             1 => {
-                let ip = post_rank(p) > post_rank(st.last_raiser.unwrap());
+                let ip = post_rank(p, self.n) > post_rank(st.last_raiser.unwrap(), self.n);
                 let base = if ip { c.three_bet_ip_mult * st.cur } else { c.three_bet_ip_mult * st.cur + c.three_bet_oop_add };
                 base + st.callers as f32 * st.cur
             }
@@ -250,7 +275,7 @@ impl<'a> Builder<'a> {
         // no flop, no drop: a hand everybody folds to pays no rake; a flop (even one valued by the EQR model) or an
         // all-in pays it on the whole pot (the folded players' dead money included)
         let rake = if tt == 0 { 0.0 } else { crate::rake::amount(st.inv.iter().sum(), self.cfg.rake_pct, self.cfg.rake_cap) };
-        self.nodes.push(Node { kind, inv: pad_inv(&st.inv), aggressor: None, rake });
+        self.nodes.push(Node { kind, inv: st.inv, aggressor: None, rake });
         self.meta.push(NodeMeta::default());
         self.term_type.push(tt);
         self.nodes.len() - 1
@@ -258,9 +283,10 @@ impl<'a> Builder<'a> {
 
     /// returns (players ordered OOP -> IP, class id, terminal type 1 flop / 2 all-in / 3 three-way flop)
     fn class_for(&mut self, st: &St) -> (Vec<usize>, usize, u8) {
-        let mut live: Vec<usize> = (0..6).filter(|&p| !st.folded[p]).collect();
+        let n = self.n;
+        let mut live: Vec<usize> = (0..n).filter(|&p| !st.folded[p]).collect();
         assert!(live.len() == 2 || live.len() == 3, "showdown must be 2 or 3 handed");
-        live.sort_by_key(|&p| post_rank(p));
+        live.sort_by_key(|&p| post_rank(p, n));
         let allin = st.cur >= self.cfg.stack - 1e-3;
         if allin {
             assert_eq!(live.len(), 2);
@@ -294,7 +320,8 @@ impl<'a> Builder<'a> {
     }
 
     fn build(&mut self, st: &St) -> usize {
-        let live: Vec<usize> = (0..6).filter(|&p| !st.folded[p]).collect();
+        let n = self.n;
+        let live: Vec<usize> = (0..n).filter(|&p| !st.folded[p]).collect();
         if live.len() == 1 {
             return self.terminal(Kind::Fold { winner: live[0] }, st, 0);
         }
@@ -321,13 +348,13 @@ impl<'a> Builder<'a> {
             acts.push((ActKind::Fold, 0.0, n));
         }
         // players already matched to the current bet (the raiser included)
-        let matched = (0..6).filter(|&q| !st.folded[q] && (st.inv[q] - st.cur).abs() < 1e-4).count();
+        let matched = (0..n).filter(|&q| !st.folded[q] && (st.inv[q] - st.cur).abs() < 1e-4).count();
         // from the 3-bet on, a player with less in than the bet before this raise only folds (no cold call or raise)
         let cold = st.level >= 2 && !self.cfg.cold_play && st.inv[p] < st.prev - 1e-4;
         let can_call = if cold {
             false
         } else if st.level == 0 {
-            p == SB || p == BB
+            p == sb_seat(n) || p == bb_seat(n)
         } else if st.level == 1 && st.cur >= self.cfg.stack - 1e-3 {
             to_call > 1e-6 && matched <= 1 // an open-jam can be called by one player only (no three-way all-ins)
         } else if st.level == 1 {
@@ -345,12 +372,12 @@ impl<'a> Builder<'a> {
             n.pending.remove(0);
             if n.pending.is_empty() {
                 // the call closes the action -> remember which realisation applies
-                let live2: Vec<usize> = (0..6).filter(|&q| !n.folded[q]).collect();
+                let live2: Vec<usize> = (0..self.n).filter(|&q| !n.folded[q]).collect();
                 if n.cur < self.cfg.stack - 1e-3 {
                     let pot: f32 = n.inv.iter().sum();
                     let spr = (self.cfg.stack - n.cur) / pot;
                     let kq = (self.cfg.real.k(spr) * 32.0).round() as i32;
-                    let is_ip = live2.iter().all(|&q| q == p || post_rank(p) > post_rank(q));
+                    let is_ip = live2.iter().all(|&q| q == p || post_rank(p, self.n) > post_rank(q, self.n));
                     call_real = Some((kq, is_ip, if live2.len() == 3 { Aggr::Mixed } else { Aggr::Caller }));
                 }
             }
@@ -373,12 +400,12 @@ impl<'a> Builder<'a> {
             n.cur = size;
             n.callers = 0;
             n.last_raiser = Some(p);
-            n.pending = (1..6).map(|i| (p + i) % 6).filter(|&q| !n.folded[q]).collect();
+            n.pending = (1..self.n).map(|i| (p + i) % self.n).filter(|&q| !n.folded[q]).collect();
             let kind = if size >= self.cfg.stack - 1e-3 { ActKind::AllIn } else { ActKind::Raise };
             acts.push((kind, size, n));
         }
         let idx = self.nodes.len();
-        self.nodes.push(Node { kind: Kind::Fold { winner: 0 }, inv: pad_inv(&st.inv), aggressor: st.last_raiser, rake: 0.0 });
+        self.nodes.push(Node { kind: Kind::Fold { winner: 0 }, inv: st.inv, aggressor: st.last_raiser, rake: 0.0 });
         self.meta.push(NodeMeta {
             actions: acts.iter().map(|(k, t, _)| (*k as u8, *t)).collect(),
             call_real,
@@ -394,25 +421,28 @@ impl<'a> Builder<'a> {
 }
 
 pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
+    let n = cfg.seats;
+    assert!((2..=MAXP).contains(&n), "a table of 2 to {} seats, not {}", MAXP, n);
     let mut b = Builder {
         cfg,
+        n,
         nodes: Vec::new(),
         meta: Vec::new(),
         term_type: Vec::new(),
         class_ids: HashMap::new(),
         classes: Vec::new(),
     };
-    let mut inv = [0f32; 6];
-    inv[SB] = 0.5;
-    inv[BB] = 1.0;
+    let mut inv = [0f32; MAXP];
+    inv[sb_seat(n)] = 0.5;
+    inv[bb_seat(n)] = 1.0;
     let st = St {
         inv,
-        folded: [false; 6],
+        folded: [false; MAXP],
         level: 0,
         cur: 1.0,
         prev: 0.0,
         callers: 0,
-        pending: vec![0, 1, 2, 3, 4, 5],
+        pending: (0..n).collect(),
         last_raiser: None,
     };
     b.build(&st);
@@ -465,10 +495,10 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         }
     }
     let game = Game {
-        n_players: 6,
+        n_players: n,
         k,
-        pm: vec![pm; 6],
-        prior: vec![prior; 6],
+        pm: vec![pm; n],
+        prior: vec![prior; n],
         classes,
         nodes: b.nodes,
         raw_eq: Some(t.eq.clone()),
@@ -545,13 +575,13 @@ pub fn act_name(k: u8) -> &'static str {
 }
 
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
-    // position keys (`find_key`): the 3-bets are named by their size; a line the tree does not have is left out
-    let lines: [(&str, &str); 15] = [
-        ("UTG RFI", "root"),
-        ("HJ RFI", "F"),
-        ("CO RFI", "F-F"),
-        ("BTN RFI", "F-F-F"),
-        ("SB RFI", "F-F-F-F"),
+    // position keys (`find_key`): the 3-bets are named by their size; a line the tree does not have is left out.  Every
+    // table has the first-in lines; the lines after them are those of six seats.
+    let n = pf.cfg.seats;
+    let names = seat_names(n);
+    let mut lines: Vec<(String, String)> =
+        (0..n - 1).map(|i| (format!("{} RFI", names[i]), if i == 0 { "root".to_string() } else { vec!["F"; i].join("-") })).collect();
+    let six: [(&str, &str); 10] = [
         ("BB vs SB limp", "F-F-F-F-C"),
         ("BB vs SB open", "F-F-F-F-R3"),
         ("BB vs BTN open", "F-F-F-R2.5-F"),
@@ -563,9 +593,12 @@ pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
         ("BTN open vs BB 3bet", "F-F-F-R2.5-F-R11"),
         ("BTN open vs BB 3bet 9", "F-F-F-R2.5-F-R9"),
     ];
+    if n == 6 {
+        lines.extend(six.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+    }
     let mut s = String::new();
     for (name, key) in lines {
-        if let Some(n) = find_key(pf, key) {
+        if let Some(n) = find_key(pf, &key) {
             if let Some((width, mix)) = node_summary(pf, ev, n) {
                 let acts: Vec<String> = pf.meta[n]
                     .actions
@@ -647,7 +680,7 @@ pub fn export(
             for (ai, &c) in children.iter().enumerate() {
                 let (kind, _) = pf.meta[i].actions[ai];
                 let ch = if chunk == "root" && kind != 0 {
-                    format!("{}-{}", POS[*player].to_lowercase(), if kind == 1 { "limp" } else { "open" })
+                    format!("{}-{}", seat_names(pf.cfg.seats)[*player].to_lowercase(), if kind == 1 { "limp" } else { "open" })
                 } else {
                     chunk.to_string()
                 };
@@ -672,7 +705,7 @@ pub fn export(
         js,
         "{{\"format\":1,\"id\":\"{}\",\"players\":[{}],\"stack\":{},\"blinds\":[0.5,1]{},\"info\":{},\"chunks\":[{}],\"nodes\":[",
         id,
-        POS.iter().map(|p| format!("\"{}\"", p)).collect::<Vec<_>>().join(","),
+        seat_names(pf.cfg.seats).iter().map(|p| format!("\"{}\"", p)).collect::<Vec<_>>().join(","),
         pf.cfg.stack,
         rake,
         info,
@@ -756,13 +789,6 @@ pub fn export(
         std::fs::write(format!("{}/chunk-{}.bin", dir, ci), buf)?;
     }
     Ok(ExportStats { nodes: order.len(), bytes: total_bytes })
-}
-
-/// the engine supports up to `MAXP` players; the preflop game has six
-fn pad_inv(inv: &[f32; 6]) -> [f32; MAXP] {
-    let mut v = [0f32; MAXP];
-    v[..6].copy_from_slice(inv);
-    v
 }
 
 #[cfg(test)]
@@ -878,6 +904,177 @@ mod tests {
             }
         }
         EquityTables { eq, n, samples: 0 }
+    }
+
+    /// FNV-1a, for the fingerprints below
+    fn fnv(h: &mut u64, bytes: &[u8]) {
+        for &b in bytes {
+            *h ^= b as u64;
+            *h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+
+    /// a fingerprint of the game `build_preflop` makes (the tree, the payoff classes, the priors) and of the export of a
+    /// short solve of it (`manifest.json` and the chunks, byte for byte)
+    fn fingerprint(cfg: &Config, t: &EquityTables, tag: &str) -> u64 {
+        let pf = build_preflop(cfg, t);
+        let g = &pf.game;
+        let mut h = 0xcbf29ce484222325u64;
+        let f32s = |h: &mut u64, v: &[f32]| v.iter().for_each(|x| fnv(h, &x.to_bits().to_le_bytes()));
+        let usizes = |h: &mut u64, v: &[usize]| v.iter().for_each(|x| fnv(h, &(*x as u64).to_le_bytes()));
+        usizes(&mut h, &[g.n_players, g.k, g.nodes.len(), g.classes.len()]);
+        for (i, n) in g.nodes.iter().enumerate() {
+            match &n.kind {
+                Kind::Decision { player, children } => {
+                    usizes(&mut h, &[0, *player]);
+                    usizes(&mut h, children);
+                }
+                Kind::Fold { winner } => usizes(&mut h, &[1, *winner]),
+                Kind::Showdown { x, y, class } => usizes(&mut h, &[2, *x, *y, *class]),
+                Kind::Showdown3 { p, class } => usizes(&mut h, &[3, p[0], p[1], p[2], *class]),
+                Kind::Const { .. } | Kind::Icm { .. } => panic!("not a preflop node"),
+            }
+            f32s(&mut h, &n.inv);
+            fnv(&mut h, format!("{:?} {} {:?} {:?} {}", n.aggressor, n.rake.to_bits(), pf.meta[i].actions, pf.meta[i].call_real, pf.term_type[i]).as_bytes());
+        }
+        for c in &g.classes {
+            f32s(&mut h, &c.a);
+            f32s(&mut h, &c.b);
+        }
+        for q in 0..g.n_players {
+            f32s(&mut h, &g.pm[q]);
+            f32s(&mut h, &g.prior[q]);
+        }
+        let mut s = Solver::new(g);
+        s.explore = 0.2;
+        for _ in 0..20 {
+            s.iterate();
+        }
+        s.finalize_avg();
+        let ev = s.evaluate();
+        let dir = std::env::temp_dir().join(format!("tessera-preflop-fp-{}-{}", tag, std::process::id()));
+        let dir = dir.to_str().unwrap().to_string();
+        let st = export(&pf, &ev, &dir, "cash6max-test", "{}", 2e-7).unwrap();
+        fnv(&mut h, &std::fs::read(format!("{}/manifest.json", dir)).unwrap());
+        let mut ci = 0;
+        while let Ok(b) = std::fs::read(format!("{}/chunk-{}.bin", dir, ci)) {
+            fnv(&mut h, &b);
+            ci += 1;
+        }
+        assert!(st.nodes > 0 && ci > 1, "{} nodes, {} chunks", st.nodes, ci);
+        std::fs::remove_dir_all(&dir).ok();
+        h
+    }
+
+    /// REFACTOR_PLAN 3-6: the six-seat game and its export are the ones made while six seats were fixed (`[f32; 6]`,
+    /// `POS`), bit for bit.  The fingerprints were taken with that code; a change of them is a change of the shipped
+    /// solutions' tree or format, not of the number of seats.
+    #[test]
+    fn six_seats_are_the_game_made_while_six_seats_were_fixed() {
+        let t = toy_tables();
+        let mut got = Vec::new();
+        for (tag, cfg) in [
+            ("100", Config::default()),
+            ("40", Config { stack: 40.0, ..Config::default() }),
+            ("20-old-tree", Config { stack: 20.0, three_bet_small: 0.0, cold_play: true, ..Config::default() }),
+            ("100-rake", Config { rake_pct: 5.0, rake_cap: 3.0, ..Config::default() }),
+        ] {
+            got.push(fingerprint(&cfg, &t, tag));
+        }
+        assert_eq!(got, vec![0x340dfe5a7b226f0b, 0x0c4b741c56edea0b, 0x8db67b97703020c6, 0xedca4621ee595c2b], "{:#x?}", got);
+    }
+
+    /// REFACTOR_PLAN 3-6: the seats are named and ordered as the web app does (`lib/solution/seats.ts`, `lib/icm/model.ts`)
+    #[test]
+    fn seat_names_and_the_postflop_order_follow_the_web_app() {
+        let names = |n: usize| seat_names(n).join(" ");
+        assert_eq!(names(2), "SB BB");
+        assert_eq!(names(3), "BTN SB BB");
+        assert_eq!(names(5), "HJ CO BTN SB BB");
+        assert_eq!(names(6), "UTG HJ CO BTN SB BB");
+        assert_eq!(names(7), "UTG LJ HJ CO BTN SB BB");
+        assert_eq!(names(9), "UTG UTG+1 UTG+2 LJ HJ CO BTN SB BB");
+        // after the flop: SB, BB, then seat 0 ... the button; heads-up BB, then SB (the button)
+        assert_eq!((0..2).map(|p| post_rank(p, 2)).collect::<Vec<_>>(), vec![1, 0]);
+        assert_eq!((0..6).map(|p| post_rank(p, 6)).collect::<Vec<_>>(), vec![2, 3, 4, 5, 0, 1]);
+        assert_eq!((0..9).map(|p| post_rank(p, 9)).collect::<Vec<_>>(), vec![2, 3, 4, 5, 6, 7, 8, 0, 1]);
+        assert_eq!((sb_seat(2), bb_seat(2), sb_seat(9), bb_seat(9)), (0, 1, 7, 8));
+    }
+
+    /// REFACTOR_PLAN 3-6: heads-up and nine seats make games whose payouts add up to the pot at every terminal, with the
+    /// blinds, the sizes and the positions of the six-seat rules; a short solve exports the table's seat names
+    #[test]
+    fn heads_up_and_nine_seats_make_whole_games() {
+        let t = toy_tables();
+        let acts = |pf: &Preflop, key: &str| -> Vec<(u8, f32)> { pf.meta[find_key(pf, key).unwrap_or_else(|| panic!("no {}", key))].actions.clone() };
+        let actor = |pf: &Preflop, key: &str| match pf.game.nodes[find_key(pf, key).unwrap()].kind {
+            Kind::Decision { player, .. } => player,
+            _ => unreachable!(),
+        };
+        for seats in [2usize, 9] {
+            let cfg = Config { seats, ..Config::default() };
+            let pf = build_preflop(&cfg, &t);
+            let g = &pf.game;
+            assert_eq!((g.n_players, g.pm.len(), g.prior.len()), (seats, seats, seats));
+            let s = Solver::new(g);
+            let mut three_way = 0;
+            for (i, node) in g.nodes.iter().enumerate() {
+                assert!(node.inv[seats..].iter().all(|&x| x == 0.0), "node {}: a seat past the table put chips in", i);
+                if matches!(node.kind, Kind::Decision { .. }) {
+                    continue;
+                }
+                if matches!(node.kind, Kind::Showdown3 { .. }) {
+                    three_way += 1;
+                }
+                let out = s.terminal_values(i);
+                let paid: f64 = (0..seats).map(|q| (0..g.k).map(|h| g.prior[q][h] as f64 * (out[q * g.k + h] + node.inv[q]) as f64).sum::<f64>()).sum();
+                let pot = node.pot();
+                assert!((paid - pot as f64).abs() < 1e-4 * pot as f64, "{} seats, node {}: payouts {} for a pot of {}", seats, i, paid, pot);
+            }
+            assert_eq!(three_way > 0, seats > 2, "{} seats: {} three-way flops", seats, three_way);
+            // a short solve exports the seat names and one chunk per first-in seat and action
+            let mut sv = Solver::new(g);
+            for _ in 0..5 {
+                sv.iterate();
+            }
+            sv.finalize_avg();
+            let ev = sv.evaluate();
+            let dir = std::env::temp_dir().join(format!("tessera-preflop-seats-{}-{}", seats, std::process::id()));
+            let dir = dir.to_str().unwrap().to_string();
+            export(&pf, &ev, &dir, "test", "{}", 0.0).unwrap();
+            let manifest = std::fs::read_to_string(format!("{}/manifest.json", dir)).unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            let players = format!("\"players\":[{}]", seat_names(seats).iter().map(|p| format!("\"{}\"", p)).collect::<Vec<_>>().join(","));
+            assert!(manifest.contains(&players), "{}", &manifest[..200]);
+            assert!(manifest.contains("\"sb-limp\"") && manifest.contains("\"sb-open\""), "{}", &manifest[..300]);
+        }
+
+        // heads-up: SB (the button) acts first and folds, limps or opens to 3; BB is out of position after the flop
+        let hu = build_preflop(&Config { seats: 2, ..Config::default() }, &t);
+        assert_eq!(actor(&hu, "root"), 0);
+        assert_eq!(acts(&hu, "root"), vec![(0, 0.0), (1, 1.0), (2, 3.0)]);
+        assert_eq!(acts(&hu, "C"), vec![(1, 1.0), (2, 4.0)]);
+        // BB 3-bets out of position: 3 x 3 + 3.5 = 12.5, and the smaller one 10
+        assert_eq!(acts(&hu, "R3"), vec![(0, 0.0), (1, 3.0), (2, 10.0), (2, 12.5)]);
+        let open = find_key(&hu, "R3").unwrap();
+        let call = match &hu.game.nodes[open].kind {
+            Kind::Decision { children, .. } => children[1],
+            _ => unreachable!(),
+        };
+        // a heads-up flop: x = in position (SB, the button), y = out of position (BB)
+        assert!(matches!(hu.game.nodes[call].kind, Kind::Showdown { x: 0, y: 1, .. }));
+        assert!(!hu.meta[open].call_real.unwrap().1, "BB's call is out of position");
+
+        // nine seats: UTG first; the button (seat 6) opens to 2.5 and BB 3-bets it out of position to 11, as at six seats
+        let nine = build_preflop(&Config { seats: 9, ..Config::default() }, &t);
+        assert_eq!(actor(&nine, "root"), 0);
+        assert_eq!(actor(&nine, "F-F-F-F-F-F"), 6);
+        assert_eq!(actor(&nine, "F-F-F-F-F-F-F"), 7);
+        assert_eq!(acts(&nine, "F-F-F-F-F-F-F"), vec![(0, 0.0), (1, 1.0), (2, 3.0)]);
+        assert_eq!(acts(&nine, "F-F-F-F-F-F-R2.5-F"), vec![(0, 0.0), (1, 2.5), (2, 9.0), (2, 11.0)]);
+        assert_eq!(actor(&nine, "F-F-F-F-F-F-R2.5-F"), 8);
+        // the 3-bet in position (HJ over a UTG open): 7.5, and 6
+        assert_eq!(acts(&nine, "R2.5-F-F-F"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
     }
 
     /// REFACTOR_PLAN 3-2: at every terminal of the preflop tree the players' payouts (net result + what they put in,

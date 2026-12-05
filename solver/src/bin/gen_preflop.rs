@@ -1,6 +1,7 @@
-//! Generates a 6-max preflop solution (default 100bb) consumed by the web app.
+//! Generates a preflop solution (default 6 seats, 100bb) consumed by the web app.
 //!
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
+//!   cargo run --release --bin gen_preflop -- --seats 2       (heads-up, 2 to 9 seats; REFACTOR_PLAN 3-6 -> out/cash2max-100bb)
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
@@ -31,7 +32,9 @@ fn main() {
     // rake (REFACTOR_PLAN 3-2): `--rake-pct 5 --rake-cap 3` = 5% of the pot of a hand that sees the flop, at most 3bb.
     // It is part of the id (`cash6max-100bb-r5c3`); without it the id and the output are those made before rake existed.
     let (rake_pct, rake_cap) = rake::from_args(&args);
-    let out_default = format!("out/cash6max-{}bb{}", arg(&args, "--stack", 100.0f32).round() as i64, rake::id_suffix(rake_pct, rake_cap));
+    // the number of seats (REFACTOR_PLAN 3-6): part of the id, `cash<seats>max-...`; 6 = the shipped solutions
+    let seats: usize = arg(&args, "--seats", 6);
+    let out_default = format!("out/cash{}max-{}bb{}", seats, arg(&args, "--stack", 100.0f32).round() as i64, rake::id_suffix(rake_pct, rake_cap));
     let out: String = arg(&args, "--out", out_default);
     let seed: u64 = arg(&args, "--seed", 20260101);
     let log_every: u32 = arg(&args, "--log-every", 250);
@@ -44,6 +47,7 @@ fn main() {
     let report_only: bool = args.iter().any(|a| a == "--report");
 
     let mut cfg = Config::default();
+    cfg.seats = seats;
     cfg.stack = arg(&args, "--stack", cfg.stack);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
@@ -52,7 +56,7 @@ fn main() {
     cfg.cold_play = args.iter().any(|x| x == "--cold-play");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
-    let id = format!("cash6max-{}bb{}", cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
+    let id = format!("cash{}max-{}bb{}", seats, cfg.stack.round() as i64, rake::id_suffix(rake_pct, rake_cap));
     cfg.real.ip_mean = arg(&args, "--ip-mean", cfg.real.ip_mean);
     cfg.real.ip_slope = arg(&args, "--ip-slope", cfg.real.ip_slope);
     cfg.real.oop_mean = arg(&args, "--oop-mean", cfg.real.oop_mean);
