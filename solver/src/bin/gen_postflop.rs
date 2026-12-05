@@ -57,7 +57,7 @@ use std::time::Instant;
 use tessera_solver::allcards::{run_iterations, run_until, Checkpoints, Looks, Plan};
 use tessera_solver::cards::{class_info, RANK_CHARS, NUM_CLASSES};
 use tessera_solver::postflop::*;
-use tessera_solver::scenarios::{combo_ranges, Scenario, SCENARIOS};
+use tessera_solver::scenarios::{combo_ranges, pre_dir, Scenario, CANDIDATES, SCENARIOS};
 use tessera_solver::solution_io;
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
@@ -133,6 +133,15 @@ fn pre_json(sol: &solution_io::PfSolution, seats: &[String], stack: f64, blinds:
     )
 }
 
+/// a raw preflop solution, from its directory, with its manifest's seat names, stack and blinds (`manifest_table`)
+struct Pre {
+    dir: String,
+    sol: solution_io::PfSolution,
+    seats: Vec<String>,
+    stack: f64,
+    blinds: (f32, f32),
+}
+
 /// seat names, stack and blinds of the preflop solution's raw manifest.json
 fn manifest_table(dir: &str) -> (Vec<String>, f64, (f32, f32)) {
     let m = solution_io::parse_json(&std::fs::read_to_string(format!("{}/manifest.json", dir)).expect("preflop manifest.json"));
@@ -184,7 +193,7 @@ fn write_atomic(path: &str, bytes: &[u8]) {
 /// `index.json`: the flops, the scenarios that were run (with their ranges and settings) and the stats
 /// (`(scenario index, flop index, stats JSON)`, in any order)
 #[allow(clippy::too_many_arguments)] // the run's settings, as main has them
-fn index_json(n_flops: usize, only: &str, ranges: &[[Vec<f32>; 2]], iters: u32, turn_cards: usize, river_cards: usize, bets: &str, rake: &str, pre_of: &[String], stats: &[(usize, usize, String)]) -> String {
+fn index_json(n_flops: usize, scs: &[&Scenario], only: &str, ranges: &[[Vec<f32>; 2]], iters: u32, turn_cards: usize, river_cards: usize, bets: &str, rake: &str, pre_of: &[String], stats: &[(usize, usize, String)]) -> String {
     let mut idx = String::from("{\"format\":1,\"flops\":[");
     for (i, f) in FLOPS.iter().take(n_flops.min(FLOPS.len())).enumerate() {
         if i > 0 {
@@ -194,7 +203,7 @@ fn index_json(n_flops: usize, only: &str, ranges: &[[Vec<f32>; 2]], iters: u32, 
     }
     idx.push_str("],\"scenarios\":[");
     let mut first = true;
-    for (i, sc) in SCENARIOS.iter().enumerate() {
+    for (i, sc) in scs.iter().enumerate() {
         if !only.is_empty() && !only.split(',').any(|x| x == sc.id) {
             continue;
         }
@@ -215,7 +224,7 @@ fn index_json(n_flops: usize, only: &str, ranges: &[[Vec<f32>; 2]], iters: u32, 
         if i > 0 {
             idx.push(',');
         }
-        idx.push_str(&format!("\"{}/{}\":{}", SCENARIOS[*si].id, fi, js));
+        idx.push_str(&format!("\"{}/{}\":{}", scs[*si].id, fi, js));
     }
     idx.push_str("}}");
     idx
@@ -223,11 +232,11 @@ fn index_json(n_flops: usize, only: &str, ranges: &[[Vec<f32>; 2]], iters: u32, 
 
 /// `--all-cards`: the stats of the flops written so far (`<out>/<scenario>/<flop>.stats.json` next to a `.bin`), for the
 /// scenarios and flops of the run
-fn stats_on_disk(out: &str, tasks: &[(usize, usize)]) -> Vec<(usize, usize, String)> {
+fn stats_on_disk(out: &str, scs: &[&Scenario], tasks: &[(usize, usize)]) -> Vec<(usize, usize, String)> {
     tasks
         .iter()
         .filter_map(|&(si, fi)| {
-            let base = format!("{}/{}/{}", out, SCENARIOS[si].id, fi);
+            let base = format!("{}/{}/{}", out, scs[si].id, fi);
             if !std::path::Path::new(&format!("{}.bin", base)).exists() {
                 return None;
             }
@@ -309,12 +318,36 @@ fn main() {
     }
     let rake_field = tessera_solver::rake::json(rake_pct, rake_cap).map(|r| format!(",\"rake\":{}", r)).unwrap_or_default();
 
-    let sol = solution_io::load(&pre).expect("preflop solution");
-    let (seats, pre_stack, blinds) = manifest_table(&pre);
+    // the scenarios of the run: the shipped ones, and the 3-5 candidates that `--scenario` names (REFACTOR_PLAN 3-5;
+    // `scenarios::CANDIDATES`). Without them the run is what it was: the same scenarios at the same places.
+    let scs: Vec<&'static Scenario> = SCENARIOS.iter().chain(CANDIDATES.iter().filter(|c| only.split(',').any(|x| x == c.id))).collect();
+    for x in only.split(',').filter(|x| !x.is_empty()) {
+        assert!(scs.iter().any(|sc| sc.id == x), "--scenario {}: no such scenario (scenarios::SCENARIOS, CANDIDATES)", x);
+    }
+    // the raw preflop solution of each depth: `--pre` for 100bb, its sibling `cash6max-<depth>bb` for another (`pre_dir`)
+    let mut pres: Vec<Pre> = Vec::new();
+    for sc in &scs {
+        let dir = pre_dir(&pre, sc);
+        if !pres.iter().any(|p| p.dir == dir) {
+            let sol = solution_io::load(&dir).unwrap_or_else(|_| panic!("preflop solution {} (of {})", dir, sc.id));
+            let (seats, stack, blinds) = manifest_table(&dir);
+            pres.push(Pre { dir: dir.clone(), sol, seats, stack, blinds });
+        }
+        let stack = pres.iter().find(|p| p.dir == dir).map(|p| p.stack).unwrap();
+        // the 100bb scenarios take `--pre` as they always did; another depth must find a solution of its depth
+        assert!(sc.depth == 100 || stack == sc.depth as f64, "{}: {} is a {}bb solution, not {}bb", sc.id, dir, stack, sc.depth);
+    }
+    let pre_of_sc = |sc: &Scenario| pres.iter().find(|p| p.dir == pre_dir(&pre, sc)).unwrap();
     // made before solving: a scenario whose line the preflop solution does not have stops here, not after hours
-    let pre_of: Vec<String> = SCENARIOS.iter().map(|sc| pre_json(&sol, &seats, pre_stack, blinds, sc)).collect();
+    let pre_of: Vec<String> = scs
+        .iter()
+        .map(|sc| {
+            let p = pre_of_sc(sc);
+            pre_json(&p.sol, &p.seats, p.stack, p.blinds, sc)
+        })
+        .collect();
     let mut tasks: Vec<(usize, usize)> = Vec::new();
-    for (si, sc) in SCENARIOS.iter().enumerate() {
+    for (si, sc) in scs.iter().enumerate() {
         if !only.is_empty() && !only.split(',').any(|x| x == sc.id) {
             continue;
         }
@@ -330,8 +363,8 @@ fn main() {
         eprintln!("warning: {} flops at a time x --solve-threads {} = {} threads, more than the cores of this machine", threads.min(tasks.len()), solve_threads, busy);
     }
     // ranges per scenario
-    let ranges: Vec<[Vec<f32>; 2]> = SCENARIOS.iter().map(|sc| combo_ranges(&sol, sc)).collect();
-    for (i, sc) in SCENARIOS.iter().enumerate() {
+    let ranges: Vec<[Vec<f32>; 2]> = scs.iter().map(|sc| combo_ranges(&pre_of_sc(sc).sol, sc)).collect();
+    for (i, sc) in scs.iter().enumerate() {
         let combos = |r: &Vec<f32>| r.iter().sum::<f32>();
         eprintln!("{:<12} {} range {:.0} combos ({:.1}%)  {} range {:.0} combos ({:.1}%)", sc.id, sc.oop_seat, combos(&ranges[i][0]), combos(&ranges[i][0]) / 13.26, sc.ip_seat, combos(&ranges[i][1]), combos(&ranges[i][1]) / 13.26);
     }
@@ -340,13 +373,13 @@ fn main() {
     let index_lock = Mutex::new(());
     // --all-cards: index.json from the stats written so far, of every flop of the scenarios run (also those of earlier
     // runs, e.g. with another --only-flop)
-    let indexed: Vec<(usize, usize)> = (0..SCENARIOS.len())
-        .filter(|&si| only.is_empty() || only.split(',').any(|x| x == SCENARIOS[si].id))
+    let indexed: Vec<(usize, usize)> = (0..scs.len())
+        .filter(|&si| only.is_empty() || only.split(',').any(|x| x == scs[si].id))
         .flat_map(|si| (0..n_flops.min(FLOPS.len())).map(move |fi| (si, fi)))
         .collect();
     let write_index = || {
         let _guard = index_lock.lock().unwrap();
-        let idx = index_json(n_flops, &only, &ranges, if g1_mode { max_iters } else { iters }, turn_cards, river_cards, &bets_json(&bets), &rake_field, &pre_of, &stats_on_disk(&out, &indexed));
+        let idx = index_json(n_flops, &scs, &only, &ranges, if g1_mode { max_iters } else { iters }, turn_cards, river_cards, &bets_json(&bets), &rake_field, &pre_of, &stats_on_disk(&out, &scs, &indexed));
         write_atomic(&format!("{}/index.json", out), idx.as_bytes());
     };
     if all_cards {
@@ -363,9 +396,9 @@ fn main() {
                     break;
                 }
                 let (si, fi) = tasks[i];
-                let sc = &SCENARIOS[si];
+                let sc = scs[si];
                 let dir = format!("{}/{}", out, sc.id);
-                if all_cards && stats_on_disk(&out, &[(si, fi)]).len() == 1 {
+                if all_cards && stats_on_disk(&out, &scs, &[(si, fi)]).len() == 1 {
                     eprintln!("{} flop {:2} {:<9} already written (skipped)", sc.id, fi, FLOPS[fi]);
                     continue;
                 }
@@ -471,7 +504,7 @@ fn main() {
     if all_cards {
         write_index();
     } else {
-        let idx = index_json(n_flops, &only, &ranges, iters, turn_cards, river_cards, &bets_json(&bets), &rake_field, &pre_of, &stats_log.lock().unwrap());
+        let idx = index_json(n_flops, &scs, &only, &ranges, iters, turn_cards, river_cards, &bets_json(&bets), &rake_field, &pre_of, &stats_log.lock().unwrap());
         std::fs::write(format!("{}/index.json", out), idx).unwrap();
     }
     eprintln!("done in {:.0}s", t0.elapsed().as_secs_f32());

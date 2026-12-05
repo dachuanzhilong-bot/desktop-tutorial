@@ -84,7 +84,8 @@ fn main() {
     // the scenario of gen_postflop: the preflop lines of the two players and the pot and stack at the flop
     let sc = scenarios::by_id(&scenario).unwrap_or_else(|| panic!("unknown scenario {}", scenario));
     let (pot, stack) = (sc.pot, sc.stack);
-    let sol = solution_io::load(&pre).expect("preflop solution");
+    // `--pre` is the 100bb solution; a scenario at another depth is cut from its sibling (`pre_dir`, REFACTOR_PLAN 3-5)
+    let sol = solution_io::load(&scenarios::pre_dir(&pre, sc)).expect("preflop solution");
     let ranges = scenarios::combo_ranges(&sol, sc);
     let board: Vec<u8> = flop.split_whitespace().map(card).collect();
     let done = std::fs::read_to_string(&out).unwrap_or_default();

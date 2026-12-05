@@ -31,5 +31,5 @@ web/data.lock.json（release・url・sha256）＋ web/public/postflop/index.json
 
 - 端末のリバーの解のキャッシュ（IndexedDB）のキーには、フロップのファイルのビルド ID が入る。データを差し替えると、リバーは新しく解き直されるので、利用者側でする作業は無い。
 - Release は公開される。生の結果に途中保存（数 GB）を入れない（`pc-publish.sh` は `.bin`・`.json`・`.tsv` だけを入れる）。
-- 63 個そろっていない Release は使わない（`pc-publish.sh` は 63 未満だと止まる。`FORCE=1` は持ち主の判断のときだけ）。
+- そろっていない Release は使わない（`pc-publish.sh` は `EXPECT`（既定 63。3-5 の 12 シナリオは 252）個でないと止まる。`FORCE=1` は持ち主の判断のときだけ）。
 - 古い Release は消さない。`data.lock.json` を戻せば、前のデータに戻せる。

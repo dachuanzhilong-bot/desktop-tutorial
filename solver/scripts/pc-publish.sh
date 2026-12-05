@@ -7,7 +7,8 @@
 #
 # 環境変数（どれも省略できる）:
 #   TAG      Release の名前（既定: pc-postflop-<日時>）
-#   FORCE=1  フロップが 63 個そろっていなくても進む
+#   EXPECT   そろっているはずのフロップの数（既定: 63 = 3 シナリオ × 21。REFACTOR_PLAN 3-5 の 12 シナリオなら 252）
+#   FORCE=1  フロップが EXPECT 個そろっていなくても進む
 #   NO_PUSH=1  tar.gz を作るまで行い、上げない
 #   SRC      結果のディレクトリ（既定: solver/out/postflop-v3）
 #
@@ -22,10 +23,11 @@ src=${SRC:-solver/out/postflop-v3}
 tag=${TAG:-pc-postflop-$(date -u +%Y%m%d-%H%M)}
 
 [ -f "$src/index.json" ] || { echo "$src/index.json がありません。pc-run.sh all を先に最後まで回してください。"; exit 1; }
+expect=${EXPECT:-63}
 n=$(ls "$src"/*/*.bin 2>/dev/null | wc -l)
-echo "書き出し済み: $n フロップ（全部で 63）"
-if [ "$n" -ne 63 ] && [ -z "${FORCE:-}" ]; then
-  echo "63 個そろっていません。pc-run.sh all の続きを回してください（そろっていなくても送るなら FORCE=1）。"
+echo "書き出し済み: $n フロップ（全部で $expect）"
+if [ "$n" -ne "$expect" ] && [ -z "${FORCE:-}" ]; then
+  echo "$expect 個そろっていません。pc-run.sh all の続きを回してください（そろっていなくても送るなら FORCE=1）。"
   exit 1
 fi
 # index.json が、書き出したフロップを全部載せているか（シナリオごとに流すと、最後のシナリオの分だけになる）

@@ -5,7 +5,7 @@
 #
 # やること:
 #   1. GitHub の main を取り込む（この PC の main を origin/main に合わせる）
-#   2. ビルドし、出荷済みのプリフロップ解（100bb）を展開する（済んでいれば飛ばす）
+#   2. ビルドし、出荷済みのプリフロップ解（100bb と 40bb）を展開する（済んでいれば飛ばす）
 #   3. solver/scripts/pc-queue.txt の仕事を上から順に流す。済んだ仕事は飛ばす（止めても、同じ 1 行で続きから）
 #   4. 結果（ログと小さな JSON。数 KB〜数百 KB）を pc-results/ に集め、ブランチ pc/results に送る
 #
@@ -31,14 +31,8 @@ mkdir -p "$PRE" "$out_dir/pc-done" "$out_dir/pc-logs"
 
 echo "== ビルド"
 cargo build --release --bin gen_postflop --bin measure_exploit || exit 1
-# 出荷済みのプリフロップ解（100bb）を展開する。出荷物が変わったら（3-4 で 3 ベットを 2 サイズにした解など）展開し直す
-pre_src=../web/public/solutions/cash6max-100bb
-pre_stamp=$(cksum < "$pre_src/manifest.json.gz")
-if [ "$(cat "$PRE/.from" 2>/dev/null)" != "$pre_stamp" ]; then
-  rm -f "$PRE"/*.bin "$PRE/manifest.json"
-  for f in "$pre_src"/*.gz; do gzip -dc "$f" > "$PRE/$(basename "$f" .gz)"; done
-  echo "$pre_stamp" > "$PRE/.from"
-fi
+# 出荷済みのプリフロップ解を展開する。$PRE は 100bb。40bb のシナリオ（REFACTOR_PLAN 3-5）は、その隣の cash6max-40bb を読む
+bash scripts/pc-pre.sh "$out_dir" 100 40 || exit 1
 
 mem_gb=""
 [ -r /proc/meminfo ] && mem_gb=$(awk '/MemAvailable/ { printf "%d", $2 / 1048576 }' /proc/meminfo)
