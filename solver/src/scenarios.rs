@@ -33,9 +33,47 @@ pub const SCENARIOS: &[Scenario] = &[
     Scenario { id: "srp-co-bb", title: "CO open / BB call", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "CO" },
 ];
 
-/// the scenario with this id
+/// Candidates for REFACTOR_PLAN 3-5 (more scenarios), lines of the 100bb preflop solution: `by_id` finds them, so
+/// `tree_size` and `size_ev` measure them, but `gen_postflop` (which goes through `SCENARIOS`) does not solve or index
+/// them until 3-5 picks them (docs/14 §23).  Pots: the two players' bets and the blinds of the players who folded.
+pub const CANDIDATES: &[Scenario] = &[
+    // SB opens to 3, BB calls: SB is out of position
+    Scenario { id: "srp-sb-bb", title: "SB open / BB call", oop: "F-F-F-F-R3", ip: "F-F-F-F-R3-C", pot: 6.0, stack: 97.0, oop_seat: "SB", ip_seat: "BB" },
+    // BTN opens, SB calls, BB folds
+    Scenario { id: "srp-btn-sb", title: "BTN open / SB call", oop: "F-F-F-R2.5-C", ip: "F-F-F-R2.5", pot: 6.0, stack: 97.5, oop_seat: "SB", ip_seat: "BTN" },
+    Scenario { id: "srp-hj-bb", title: "HJ open / BB call", oop: "F-R2.5-F-F-F-C", ip: "F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "HJ" },
+    Scenario { id: "srp-utg-bb", title: "UTG open / BB call", oop: "R2.5-F-F-F-F-C", ip: "R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "UTG" },
+    // CO opens, BTN calls, the blinds fold
+    Scenario { id: "srp-co-btn", title: "CO open / BTN call", oop: "F-F-R2.5", ip: "F-F-R2.5-C", pot: 6.5, stack: 97.5, oop_seat: "CO", ip_seat: "BTN" },
+    // CO opens, BTN 3-bets to 7.5, the blinds fold, CO calls
+    Scenario {
+        id: "3bp-co-btn",
+        title: "CO open / BTN 3-bet / CO call",
+        oop: "F-F-R2.5-R7.5-F-F-C",
+        ip: "F-F-R2.5-R7.5",
+        pot: 16.5,
+        stack: 92.5,
+        oop_seat: "CO",
+        ip_seat: "BTN",
+    },
+    // BTN opens, SB 3-bets to 11, BB folds, BTN calls
+    Scenario {
+        id: "3bp-btn-sb",
+        title: "BTN open / SB 3-bet / BTN call",
+        oop: "F-F-F-R2.5-R11",
+        ip: "F-F-F-R2.5-R11-F-C",
+        pot: 23.0,
+        stack: 89.0,
+        oop_seat: "SB",
+        ip_seat: "BTN",
+    },
+    // SB opens to 3, BB 3-bets to 9, SB calls
+    Scenario { id: "3bp-sb-bb", title: "SB open / BB 3-bet / SB call", oop: "F-F-F-F-R3-R9-C", ip: "F-F-F-F-R3-R9", pot: 18.0, stack: 91.0, oop_seat: "SB", ip_seat: "BB" },
+];
+
+/// the scenario (or 3-5 candidate) with this id
 pub fn by_id(id: &str) -> Option<&'static Scenario> {
-    SCENARIOS.iter().find(|s| s.id == id)
+    SCENARIOS.iter().chain(CANDIDATES).find(|s| s.id == id)
 }
 
 /// class weights (169, `row * 13 + col`) -> combo weights (1,326, in the order of `ct().cards`)
@@ -136,5 +174,22 @@ mod tests {
             assert!(sc.oop.starts_with(sc.ip) || sc.ip.starts_with(sc.oop), "{}", sc.id);
         }
         assert!(by_id("nope").is_none());
+    }
+
+    #[test]
+    fn candidates_are_found_but_are_not_shipped_scenarios() {
+        for sc in CANDIDATES {
+            assert_eq!(by_id(sc.id).map(|s| s.title), Some(sc.title));
+            assert!(SCENARIOS.iter().all(|s| s.id != sc.id), "{} is both", sc.id);
+            assert!(sc.oop.starts_with(sc.ip) || sc.ip.starts_with(sc.oop), "{}", sc.id);
+            assert!(sc.pot > 0.0 && sc.stack > 0.0 && sc.oop_seat != sc.ip_seat, "{}", sc.id);
+        }
+        let mut ids: Vec<&str> = SCENARIOS.iter().chain(CANDIDATES).map(|s| s.id).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "ids are unique");
+        // gen_postflop solves and indexes SCENARIOS only: the shipped data keeps its three scenarios until 3-5
+        assert_eq!(SCENARIOS.len(), 3);
     }
 }
