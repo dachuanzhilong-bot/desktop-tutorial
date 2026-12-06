@@ -1,0 +1,70 @@
+--g1-target 0.3%: looking every 125 iterations from 1 (the average restarts before iteration 1), at most 2000; the river's average is kept (about 8 GB for an SRP flop)
+--update alt-dcfr: 2 walks of the tree per iteration
+--sizes plan: [[0.33, 0.75, 1.25], [0.5, 1.0, 1.5], [0.33, 0.75, 1.5]]
+srp-btn-bb   BB range 722 combos (54.4%)  BTN range 628 combos (47.3%)
+3bp-btn-bb   BB range 175 combos (13.2%)  BTN range 347 combos (26.2%)
+srp-co-bb    BB range 589 combos (44.4%)  CO range 368 combos (27.7%)
+srp-btn-bb flop  0 As 7d 2c  built: 6283002 nodes (2299596 decisions), 17.14 GB regret+ssum, 18.8s, peak RSS 18.94 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 13 / 2000: 4.72 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 27 / 2000: 4.66 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 41 / 2000: 4.63 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 55 / 2000: 4.62 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 69 / 2000: 4.60 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 83 / 2000: 4.60 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 96 / 2000: 4.61 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 110 / 2000: 4.60 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 124 / 2000: 4.60 s/iteration, peak RSS 18.97 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 125: value 7.1379 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 134 / 2000: 4.60 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 148 / 2000: 4.60 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 162 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 176 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 190 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 204 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 218 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 232 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 246 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 250: value 2.0693 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 256 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 270 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 284 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 298 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 312 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 326 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 340 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 354 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 368 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 375: value 0.8893 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 378 / 2000: 4.59 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 392 / 2000: 4.58 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 406 / 2000: 4.57 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 420 / 2000: 4.57 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 434 / 2000: 4.57 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 448 / 2000: 4.57 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 462 / 2000: 4.57 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 476 / 2000: 4.56 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 490 / 2000: 4.56 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 500: value 0.6698 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 501 / 2000: 4.56 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 515 / 2000: 4.56 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 529 / 2000: 4.56 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 543 / 2000: 4.55 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 557 / 2000: 4.55 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 571 / 2000: 4.55 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 585 / 2000: 4.54 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 599 / 2000: 4.54 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 613 / 2000: 4.54 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 625: value 0.3870 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 626 / 2000: 4.54 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 640 / 2000: 4.54 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 654 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 668 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 682 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 696 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 710 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 724 / 2000: 4.52 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 738 / 2000: 4.53 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 750: value 0.2450 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  750 iterations: 4.65 s/iteration, peak RSS 19.26 GB
+srp-btn-bb flop  0 As 7d 2c  nodes 6283002  expl 0.013 chips (0.24% pot)  2933201 B  3530s  peak RSS 20.28 GB
+done in 3532s

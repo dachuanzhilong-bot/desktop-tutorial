@@ -1,0 +1,60 @@
+3-4-plan-g1: 1 フロップ 3389 秒。量産を流します
+空きメモリ 18 GB（1 フロップあたり約 8 GB）、空きディスク 949 GB（途中保存に 16 GB 前後）、スレッド 24、同時フロップ 1
+ビルド中...
+    Finished `release` profile [optimized] target(s) in 0.00s
+--g1-target 0.3%: looking every 125 iterations from 1 (the average restarts before iteration 1), at most 5000; the river's average is kept (about 8 GB for an SRP flop)
+--update alt-dcfr: 2 walks of the tree per iteration
+--sizes plan: [[0.33, 0.75, 1.25], [0.5, 1.0, 1.5], [0.33, 0.75, 1.5]]
+srp-btn-bb   BB range 694 combos (52.3%)  BTN range 593 combos (44.7%)
+3bp-btn-bb   BB range 162 combos (12.2%)  BTN range 319 combos (24.0%)
+srp-co-bb    BB range 585 combos (44.1%)  CO range 357 combos (26.9%)
+srp-btn-bb flop  0 As 7d 2c  built: 6283002 nodes (2299596 decisions), 15.75 GB regret+ssum, 18.2s, peak RSS 17.55 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 14 / 5000: 4.39 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 28 / 5000: 4.41 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 42 / 5000: 4.42 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 56 / 5000: 4.41 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 70 / 5000: 4.42 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 84 / 5000: 4.41 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 98 / 5000: 4.41 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 112 / 5000: 4.40 s/iteration, peak RSS 17.58 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 125: checkpoint 15.75 GB in 17.9 s
+srp-btn-bb flop  0 As 7d 2c  iteration 125: value 7.2598 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 126 / 5000: 4.39 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 140 / 5000: 4.38 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 154 / 5000: 4.37 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 168 / 5000: 4.37 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 182 / 5000: 4.36 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 196 / 5000: 4.36 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 210 / 5000: 4.36 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 224 / 5000: 4.35 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 238 / 5000: 4.35 s/iteration, peak RSS 17.87 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 250: checkpoint 15.75 GB in 13.1 s
+srp-btn-bb flop  0 As 7d 2c  iteration 250: value 2.1565 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 251 / 5000: 4.35 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 265 / 5000: 4.35 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 279 / 5000: 4.35 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 293 / 5000: 4.35 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 307 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 321 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 335 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 349 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 363 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 375: checkpoint 15.75 GB in 12.3 s
+srp-btn-bb flop  0 As 7d 2c  iteration 375: value 1.0296 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  iteration 376 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 390 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 404 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 418 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 432 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 446 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 460 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 474 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 488 / 5000: 4.34 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  iteration 500: checkpoint 15.75 GB in 14.1 s
+srp-btn-bb flop  0 As 7d 2c  iteration 500: value 0.0000 (target 0.3000)
+srp-btn-bb flop  0 As 7d 2c  500 iterations: 4.59 s/iteration, peak RSS 17.88 GB
+srp-btn-bb flop  0 As 7d 2c  nodes 6283002  expl 0.000 chips (0.00% pot)  10048087 B  2333s  peak RSS 18.92 GB
+double free or corruption (!prev)
+srp-btn-bb が終了コード 134 で止まりました。同じコマンドをもう一度実行すると、続きから回します。
+
+=> out/pc-report.txt を、そのまま貼ってください。
