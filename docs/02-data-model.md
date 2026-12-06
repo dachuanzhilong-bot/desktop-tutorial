@@ -27,6 +27,7 @@
 | `chosen`, `best` | number | 選んだ/最善のアクション番号 |
 | `grade`, `evLoss`, `score` | enum, bb, 0–100 | 判定・EV損失・スコア |
 | `ms`, `rng`, `timeout`, `hint` | | 反応時間、RNGモード、時間切れ、ヒント使用 |
+| `grouped` | true（任意） | サイズをまとめて答えた（REFACTOR_PLAN 5-2）。そのとき `chosen`・`best` は、答えが表したサイズ（EV がいちばん良いサイズ）。まとめなかった答えと、これより前の記録には無い |
 
 `SrsItem`: `box`(0–5)、`due`、`seen`、`lapses`、`lastGrade`、`updated`。
 ボックス間隔は 0 / 10分 / 1日 / 3日 / 7日 / 21日。ミスで box 0 に戻る。
@@ -84,7 +85,7 @@ create table public.attempts (
   ev_loss      real not null check (ev_loss >= 0),
   score        smallint not null check (score between 0 and 100),
   ms           int,
-  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint
+  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint, bit3 sizes grouped
   pos          text,                         -- 局面キー（03-solution-format.md）。これがある行の node_id は参考値
   build        text,                         -- 採点に使った解データのビルド ID
   unique (user_id, client_id, ts, node_id, hand)
