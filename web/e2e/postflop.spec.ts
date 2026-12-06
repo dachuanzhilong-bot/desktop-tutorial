@@ -75,6 +75,29 @@ test.describe("postflop study", () => {
     await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
   });
 
+  test("scenarios are chosen in two steps, and the chosen one is always on screen", async ({ page }) => {
+    // opened by its address, a 3-bet pot shows its group and its button
+    await page.goto("/study/saved/");
+    await page.goto("/study/postflop/#s=3bp-btn-bb&p=QsJd6s@root");
+    await expect(page.getByTestId("group-scenario-100-2")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("scenario-3bp-btn-bb")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("scenario-3bp-btn-bb")).toBeInViewport();
+    await expect(page.getByTestId("scenario-3bp-btn-bb")).toHaveText("BTN vs BB");
+    // the single raised pots: the group opens on its first scenario
+    await page.getByTestId("group-scenario-100-1").click();
+    await expect(page.getByTestId("scenario-srp-btn-bb")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("scenario-3bp-btn-bb")).toHaveCount(0);
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("scenario-srp-co-bb").click();
+    await expect(page.getByTestId("scenario-srp-co-bb")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
+    // the same picker on the practice setup
+    await page.goto("/practice/");
+    await page.getByTestId("mode-post").click();
+    await page.getByTestId("group-pscenario-100-2").click();
+    await expect(page.getByTestId("pscenario-3bp-btn-bb")).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("an address written before position keys (flop and node numbers) is still read, and rewritten with the key", async ({ page }) => {
     await page.goto("/study/postflop/#s=srp-btn-bb&f=2&n=0");
     await expect(page.getByTestId("flop-2")).toHaveAttribute("aria-selected", "true");
