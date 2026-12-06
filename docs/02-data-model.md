@@ -45,6 +45,7 @@
 | `learn.done` | 終えたレッスン | 残す | 統合 |
 | `study.bookmarks` | Study の保存局面。`href` は局面キー（`p=`）を持つ | **消す**（`href` が番号だった） | 統合。番号を含む `href` のものは捨てる |
 | `study.bookmarkDeletions` | 保存局面の削除墓標 | **消す** | 統合 |
+| `practice.presets` | 練習の「保存した条件」（REFACTOR_PLAN 5-7、[17](17-feature-gaps.md) G2）。`{ id, name, created, ts, solution, start }` の配列、新しい順に最大 30 件。`start` は `{ type: "pre", config: { mode, filter, rng, timer } }` か `{ type: "post", config: { kind, scenario, hero, streets, rng, timer, flop, board } }`。`flop` は 1 つに決めたフロップのボード（`"Qs Jd 6s"`。番号ではない）か `null`、`board` はボードの種類（`{ by, key }`、`flop` があるときは `null`）。`solution` はプリフロップの解 ID（深度とレーキ）で、ポストフロップは `null`。名前は 60 文字まで（`lib/storage/presets.ts`） | （v4 より後にできたキー） | 統合（同じ `id` は `ts` の新しい方、`created` は古い方）。形の合わないものは捨て、知らない項目は落とす。同期はしない |
 | `sync.state.<userId>` | 同期のカーソルと端末 ID | **消す**（次の同期は最初から。重複は排除される） | 取り込まない |
 | `practiceSet:<id>` | 用意した出題リスト（復習の 1 ラウンド、Analyze のミス）。問題は `{ pos, hand }` | **消す**（必要なときに作り直される） | 取り込まない |
 | `stats.daily.v1` | 成績・ホームの集計（全体・日ごと・席×スポットごとの合計、判定ごとの件数、ミスノートの 8 件）。`attempts` から作る派生データ（REFACTOR_PLAN ステップ 2-7、`lib/storage/statsCache.ts`） | （v4 より後にできたキー） | 書き出さない・取り込まない。同期もしない |

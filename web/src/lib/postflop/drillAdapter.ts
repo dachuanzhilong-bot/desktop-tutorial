@@ -4,6 +4,7 @@
  * leads to, the keys and saving, and what the table shows at each step. Moved out of components/postflop/PostSession.tsx
  * unchanged.
  */
+import { flopsMatching } from "./boardFilter";
 import type { Key } from "../i18n/ja";
 import type { AnswerOutcome, DrillAdapter, DrillPhase } from "../practice/drill";
 import { judge } from "../practice/engine";
@@ -144,8 +145,11 @@ export function createPostflopDrill(opts: {
       return null;
     }
     sc = index.scenarios.find((s) => s.id === config.scenario);
+    // the flops to deal from: the fixed one, or those of the chosen texture (every flop: the same draw as before)
+    const pool = config.flop !== null ? [config.flop] : flopsMatching(index.flops, config.board);
+    if (!pool.length) return null;
     for (let tries = 0; tries < 10; tries++) {
-      const flopIdx = config.flop ?? Math.floor(rnd() * index.flops.length);
+      const flopIdx = config.flop ?? pool[Math.floor(rnd() * pool.length)];
       let flop = await opts.flop(config.scenario, flopIdx);
       const hero = (config.hero ?? (rnd() < 0.5 ? 0 : 1)) as 0 | 1;
       if (config.kind === "spot") {
