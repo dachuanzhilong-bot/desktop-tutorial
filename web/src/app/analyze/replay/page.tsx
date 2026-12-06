@@ -1,0 +1,171 @@
+"use client";
+/**
+ * The replay of one imported hand (REFACTOR_PLAN 5-8, docs/17 G7): step through the blinds, every action and each
+ * street's cards; at each of the hero's graded preflop decisions, the solution's numbers for the hand. The hand is
+ * named in the address (`#h=<hand id>`) and read from this device's database.
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { PokerTable } from "@/components/PokerTable";
+import { DecisionRow, useManifestOf } from "@/components/analyze/DecisionRow";
+import { solutionOf } from "@/lib/analyze/aggregate";
+import { SEAT_NAMES } from "@/lib/analyze/normalize";
+import type { NormAction } from "@/lib/analyze/normalize";
+import { replayHandId, replaySteps } from "@/lib/analyze/replay";
+import type { ReplayStep } from "@/lib/analyze/replay";
+import type { Key } from "@/lib/i18n/ja";
+import { cardOf } from "@/lib/postflop/combos";
+import { fmtBB } from "@/lib/solution/tree";
+import type { PublicState } from "@/lib/solution/types";
+import { useSettings } from "@/lib/settings";
+import { getRepo } from "@/lib/storage/idb";
+import type { StoredHand } from "@/lib/storage/types";
+
+export default function ReplayPage() {
+  const { t } = useSettings();
+  // undefined: still reading; null: not on this device
+  const [hand, setHand] = useState<StoredHand | null | undefined>(undefined);
+  useEffect(() => {
+    const id = replayHandId(location.hash);
+    let alive = true;
+    (id ? getRepo().listHands() : Promise.resolve([] as StoredHand[]))
+      .then((list) => alive && setHand(list.find((h) => h.id === id) ?? null))
+      .catch(() => alive && setHand(null));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      <header className="space-y-1">
+        <Link href="/analyze/" className="inline-flex min-h-tap items-center text-sm font-semibold text-muted">
+          ← {t("replay.back")}
+        </Link>
+        <h1 className="text-2xl font-extrabold">{t("replay.title")}</h1>
+      </header>
+      {hand === undefined && <p className="text-sm text-muted">…</p>}
+      {hand === null && (
+        <p className="rounded-card border border-line bg-surface p-4 text-sm" data-testid="replay-missing">
+          {t("replay.missing")}
+        </p>
+      )}
+      {hand && <Replay h={hand} />}
+    </div>
+  );
+}
+
+function Replay({ h }: { h: StoredHand }) {
+  const { t } = useSettings();
+  const steps = useMemo(() => replaySteps(h.hand), [h]);
+  const [i, setI] = useState(0);
+  const m = useManifestOf(solutionOf(h));
+  const step = steps[i];
+  const hero = h.hand.heroSeat;
+  const go = useCallback((n: number) => setI(Math.max(0, Math.min(steps.length - 1, n))), [steps.length]);
+  // the next step where the hero acts (preflop or later)
+  const nextMine = steps.findIndex((s, k) => k > i && s.action?.seat === hero);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, summary")) return;
+      if (e.key === "ArrowRight") go(i + 1);
+      else if (e.key === "ArrowLeft") go(i - 1);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [go, i]);
+
+  const actText = (a: NormAction) => {
+    const what = a.kind === "bet" ? t("pf.bet") : t(`act.${a.kind}` as Key);
+    const amount = a.kind === "bet" || a.kind === "raise" || a.kind === "call" ? ` ${fmtBB(a.bb)}` : "";
+    return `${a.allIn ? t("act.allin") : what}${amount}`;
+  };
+  const state: PublicState = { inv: step.bets, folded: step.folded, pot: step.pot, cur: Math.max(...step.bets), level: 0, lastRaiser: null, callers: [], limped: false };
+  const isEnd = step.kind === "end";
+  const shown = isEnd ? SEAT_NAMES.map((_, s) => (s !== hero && h.hand.shown[s] ? ([cardOf(h.hand.shown[s][0]), cardOf(h.hand.shown[s][1])] as const) : null)) : undefined;
+  const decision = step.decision !== null ? (h.analysis.decisions[step.decision] ?? null) : null;
+  const net = h.hand.heroNet;
+
+  return (
+    <div className="space-y-3" data-testid="replay">
+      <p className="text-sm text-muted">
+        <b className="text-ink">{SEAT_NAMES[hero]}</b> · {t("analyze.stackNote", { n: Math.round(h.hand.stacks[hero]) })} · {new Date(h.ts).toLocaleDateString()} ·{" "}
+        {t("analyze.result.net", { n: `${net >= 0 ? "+" : "−"}${Math.abs(net).toFixed(1)}` })}
+      </p>
+      <PokerTable
+        seats={SEAT_NAMES}
+        hero={hero}
+        state={state}
+        stack={0}
+        stacks={step.stacks}
+        actor={step.action ? step.action.seat : null}
+        lastAction={step.last.map((a) => (a ? actText(a) : null))}
+        heroCards={[cardOf(h.hand.heroCards[0]), cardOf(h.hand.heroCards[1])]}
+        dealer={h.hand.names[3] ? 3 : 4}
+        potLabel={t("practice.pot")}
+        board={step.board.map(cardOf)}
+        shown={shown}
+        absent={h.hand.names.map((n) => n === null)}
+      />
+
+      <p className="min-h-tap text-center font-bold" role="status" data-testid="replay-caption">
+        {caption(step, hero, actText, t)}
+      </p>
+
+      {step.decision !== null &&
+        (decision ? (
+          <ul data-testid="replay-decision">
+            <DecisionRow d={decision} m={m} open />
+          </ul>
+        ) : (
+          <p className="text-sm text-muted" data-testid="replay-note">
+            {t("replay.offTree")}
+          </p>
+        ))}
+      {step.kind === "action" && step.action?.seat === hero && step.street > 0 && (
+        <p className="text-sm text-muted" data-testid="replay-note">
+          {t("replay.postflop")}
+        </p>
+      )}
+
+      <div className="flex items-center justify-between gap-2" role="group" aria-label={t("replay.controls")}>
+        <button type="button" onClick={() => go(0)} disabled={i === 0} aria-label={t("replay.first")} className="grid h-tap w-tap place-items-center rounded-full border border-line bg-surface text-lg disabled:opacity-40">
+          ⏮
+        </button>
+        <button type="button" onClick={() => go(i - 1)} disabled={i === 0} aria-label={t("replay.prev")} data-testid="replay-prev" className="grid h-tap w-tap place-items-center rounded-full border border-line bg-surface text-lg disabled:opacity-40">
+          ◀
+        </button>
+        <span className="tabular-nums text-sm font-semibold text-muted" data-testid="replay-pos">
+          {t("replay.pos", { i: i + 1, n: steps.length })}
+        </span>
+        <button type="button" onClick={() => go(i + 1)} disabled={i === steps.length - 1} aria-label={t("replay.next")} data-testid="replay-next" className="grid h-tap w-tap place-items-center rounded-full bg-accent text-lg text-accent-ink disabled:opacity-40">
+          ▶
+        </button>
+        <button type="button" onClick={() => go(steps.length - 1)} disabled={i === steps.length - 1} aria-label={t("replay.last")} data-testid="replay-last" className="grid h-tap w-tap place-items-center rounded-full border border-line bg-surface text-lg disabled:opacity-40">
+          ⏭
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => go(nextMine)}
+        disabled={nextMine < 0}
+        data-testid="replay-mine"
+        className="min-h-tap w-full rounded-control border border-accent text-sm font-bold text-accent-text disabled:border-line disabled:text-muted"
+      >
+        {t("replay.nextMine")}
+      </button>
+    </div>
+  );
+}
+
+function caption(step: ReplayStep, hero: number, actText: (a: NormAction) => string, t: ReturnType<typeof useSettings>["t"]): string {
+  if (step.kind === "blinds") return t("replay.blinds");
+  if (step.kind === "deal") return t(`pf.street.${step.street - 1}` as Key);
+  if (step.kind === "end") return t("replay.end");
+  const a = step.action!;
+  const who = a.seat === hero ? t("replay.you", { seat: SEAT_NAMES[a.seat] }) : SEAT_NAMES[a.seat];
+  return `${who}: ${actText(a)}`;
+}

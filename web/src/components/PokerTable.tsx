@@ -5,7 +5,7 @@ import { buttonSeat, seatSpot, tableLayout } from "@/lib/solution/seats";
 import { fmtBB } from "@/lib/solution/tree";
 import type { PublicState } from "@/lib/solution/types";
 import { FlippingCard } from "./FlippingCard";
-import { CardBack } from "./PlayingCard";
+import { CardBack, PlayingCard } from "./PlayingCard";
 
 interface Props {
   seats: readonly string[];
@@ -20,9 +20,17 @@ interface Props {
   /** the button's seat; by default the one of a table of seats.length (lib/solution/seats.ts) */
   dealer?: number;
   potLabel: string;
+  /** chips behind by seat, when the seats started with different stacks (the replay of a hand); default `stack` minus the bet */
+  stacks?: number[];
+  /** board cards, shown above the pot */
+  board?: Card[];
+  /** cards shown at showdown by seat */
+  shown?: (readonly [Card, Card] | null)[];
+  /** seats nobody sits on: not drawn */
+  absent?: boolean[];
 }
 
-export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel }: Props) {
+export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, board, shown, absent }: Props) {
   const reduce = useReducedMotion();
   const n = seats.length;
   // where each seat and its bet sit: from the number of seats, the hero at the bottom (lib/solution/seats.ts)
@@ -32,6 +40,13 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
     <div className="felt relative mx-auto aspect-[4/3.5] w-full max-w-md rounded-[2.8rem]" role="group" aria-label={`Table, ${potLabel} ${fmtBB(state.pot)}bb`}>
       {/* pot */}
       <div className="absolute left-1/2 top-[36%] -translate-x-1/2 -translate-y-1/2 text-center">
+        {board && board.length > 0 && (
+          <div className="mb-1 flex justify-center gap-0.5" aria-label="board" data-testid="table-board">
+            {board.map((c) => (
+              <PlayingCard key={`${c.rank}${c.suit}`} card={c} size="sm" />
+            ))}
+          </div>
+        )}
         <div className="text-[0.7rem] font-semibold tracking-wide text-white/70">{potLabel}</div>
         <motion.div key={state.pot} initial={reduce ? false : { scale: 1.25 }} animate={{ scale: 1 }} className="text-xl font-extrabold text-white" aria-live="polite">
           {fmtBB(state.pot)}
@@ -40,6 +55,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
       </div>
 
       {Array.from({ length: n }, (_, i) => {
+        if (absent?.[i]) return null;
         const p = seatSpot(layout, i, hero);
         const bet = state.inv[i];
         const folded = state.folded[i];
@@ -66,11 +82,19 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
             </AnimatePresence>
             {/* seat */}
             <div className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${p.x}%`, top: `${p.y}%` }}>
-              {!isHero && !folded && (
-                <div className="mb-0.5 flex justify-center gap-0.5" aria-hidden>
-                  <CardBack />
-                  <CardBack />
+              {!isHero && shown?.[i] ? (
+                <div className="mb-0.5 flex justify-center gap-0.5">
+                  <PlayingCard card={shown[i]![0]} size="sm" />
+                  <PlayingCard card={shown[i]![1]} size="sm" />
                 </div>
+              ) : (
+                !isHero &&
+                !folded && (
+                  <div className="mb-0.5 flex justify-center gap-0.5" aria-hidden>
+                    <CardBack />
+                    <CardBack />
+                  </div>
+                )
               )}
               {isHero && heroCards && (
                 <div className="mb-1 flex justify-center gap-1">
@@ -84,7 +108,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                 } ${folded ? "opacity-40" : ""}`}
               >
                 <div className="text-xs font-extrabold">{seats[i]}</div>
-                <div className="text-[0.68rem] font-semibold opacity-85">{fmtBB(Math.max(0, stack - bet))}</div>
+                <div className="text-[0.68rem] font-semibold opacity-85">{fmtBB(Math.max(0, stacks ? stacks[i] : stack - bet))}</div>
                 {i === button && (
                   <span aria-label="Dealer" className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-white text-[0.65rem] font-extrabold text-black shadow">
                     D
