@@ -93,5 +93,11 @@ test.describe("hand replay on a 390px screen", () => {
     await expect(page.getByTestId("replay-caption")).toHaveText("Blinds");
     await page.getByTestId("replay-mine").click();
     await expect(page.getByTestId("replay-caption")).toHaveText(/^You \(BTN\): Raise 8/);
+    // another hand on the same page, only the address changes: that hand, from its first step
+    await page.evaluate(() => (location.hash = "#h=230000000003"));
+    await expect(page.getByTestId("replay-pos")).toHaveText(/^1 \/ /);
+    await expect(page.getByTestId("replay-caption")).toHaveText("Blinds");
+    await page.getByTestId("replay-mine").click();
+    await expect(page.getByTestId("replay-caption")).toHaveText(/^You \(SB\): All-in 100/);
   });
 });

@@ -22,15 +22,13 @@ interface Props {
   potLabel: string;
   /** chips behind by seat, when the seats started with different stacks (the replay of a hand); default `stack` minus the bet */
   stacks?: number[];
-  /** board cards, shown above the pot */
-  board?: Card[];
   /** cards shown at showdown by seat */
   shown?: (readonly [Card, Card] | null)[];
   /** seats nobody sits on: not drawn */
   absent?: boolean[];
 }
 
-export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, board, shown, absent }: Props) {
+export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, shown, absent }: Props) {
   const reduce = useReducedMotion();
   const n = seats.length;
   // where each seat and its bet sit: from the number of seats, the hero at the bottom (lib/solution/seats.ts)
@@ -40,13 +38,6 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
     <div className="felt relative mx-auto aspect-[4/3.5] w-full max-w-md rounded-[2.8rem]" role="group" aria-label={`Table, ${potLabel} ${fmtBB(state.pot)}bb`}>
       {/* pot */}
       <div className="absolute left-1/2 top-[36%] -translate-x-1/2 -translate-y-1/2 text-center">
-        {board && board.length > 0 && (
-          <div className="mb-1 flex justify-center gap-0.5" aria-label="board" data-testid="table-board">
-            {board.map((c) => (
-              <PlayingCard key={`${c.rank}${c.suit}`} card={c} size="sm" />
-            ))}
-          </div>
-        )}
         <div className="text-[0.7rem] font-semibold tracking-wide text-white/70">{potLabel}</div>
         <motion.div key={state.pot} initial={reduce ? false : { scale: 1.25 }} animate={{ scale: 1 }} className="text-xl font-extrabold text-white" aria-live="polite">
           {fmtBB(state.pot)}

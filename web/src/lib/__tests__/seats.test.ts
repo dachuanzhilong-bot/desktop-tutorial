@@ -181,8 +181,17 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
       expect(p.x).toBe(old(k).x);
       expect(p.y).toBe(old(k).y);
       if (k === 0) expect([p.betX, p.betY]).toEqual([72, 62]);
+      // the seat across from the hero: its chips beside it (next test)
+      else if (k === 3) expect([p.betX, p.betY]).toEqual([p.x + 17, p.y + 5]);
       else expect([p.betX, p.betY]).toEqual([50 + (p.x - 50) * 0.55, 42 + (p.y - 42) * 0.55]);
     });
+  });
+
+  it.each([2, 6])("%i seats: the chips of the seat across from the hero are beside its box, not under it where its last action is", (n) => {
+    const p = tableLayout(n)[n / 2];
+    expect(p.x).toBeCloseTo(50);
+    expect(p.betX - p.x).toBeGreaterThanOrEqual(15); // right of the box (about 15% of the table wide)
+    expect(Math.abs(p.betY - p.y)).toBeLessThanOrEqual(6); // at the height of the box
   });
 
   it.each([2, 9])("%i seats: one spot per seat, the hero at the bottom centre, the others clockwise and evenly spaced", (n) => {

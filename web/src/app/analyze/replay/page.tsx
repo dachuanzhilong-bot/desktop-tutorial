@@ -6,6 +6,7 @@
  */
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PlayingCard } from "@/components/PlayingCard";
 import { PokerTable } from "@/components/PokerTable";
 import { DecisionRow, useManifestOf } from "@/components/analyze/DecisionRow";
 import { solutionOf } from "@/lib/analyze/aggregate";
@@ -26,13 +27,19 @@ export default function ReplayPage() {
   // undefined: still reading; null: not on this device
   const [hand, setHand] = useState<StoredHand | null | undefined>(undefined);
   useEffect(() => {
-    const id = replayHandId(location.hash);
     let alive = true;
-    (id ? getRepo().listHands() : Promise.resolve([] as StoredHand[]))
-      .then((list) => alive && setHand(list.find((h) => h.id === id) ?? null))
-      .catch(() => alive && setHand(null));
+    // the hand of the address; again when only the address's hand changes (the page stays)
+    const read = () => {
+      const id = replayHandId(location.hash);
+      (id ? getRepo().listHands() : Promise.resolve([] as StoredHand[]))
+        .then((list) => alive && setHand(list.find((h) => h.id === id) ?? null))
+        .catch(() => alive && setHand(null));
+    };
+    read();
+    window.addEventListener("hashchange", read);
     return () => {
       alive = false;
+      window.removeEventListener("hashchange", read);
     };
   }, []);
 
@@ -50,7 +57,7 @@ export default function ReplayPage() {
           {t("replay.missing")}
         </p>
       )}
-      {hand && <Replay h={hand} />}
+      {hand && <Replay key={hand.id} h={hand} />}
     </div>
   );
 }
@@ -106,30 +113,21 @@ function Replay({ h }: { h: StoredHand }) {
         heroCards={[cardOf(h.hand.heroCards[0]), cardOf(h.hand.heroCards[1])]}
         dealer={h.hand.names[3] ? 3 : 4}
         potLabel={t("practice.pot")}
-        board={step.board.map(cardOf)}
         shown={shown}
         absent={h.hand.names.map((n) => n === null)}
       />
 
+      {/* the board under the table: in the middle it would sit under the bets of the seats across */}
+      <div className="flex min-h-[3.7rem] items-center justify-center gap-1" aria-label="board" data-testid="table-board">
+        {step.board.map((c, k) => (
+          <span key={c} className={k === 3 || k === 4 ? "ml-1" : ""}>
+            <PlayingCard card={cardOf(c)} size="tbl" />
+          </span>
+        ))}
+      </div>
       <p className="min-h-tap text-center font-bold" role="status" data-testid="replay-caption">
         {caption(step, hero, actText, t)}
       </p>
-
-      {step.decision !== null &&
-        (decision ? (
-          <ul data-testid="replay-decision">
-            <DecisionRow d={decision} m={m} open />
-          </ul>
-        ) : (
-          <p className="text-sm text-muted" data-testid="replay-note">
-            {t("replay.offTree")}
-          </p>
-        ))}
-      {step.kind === "action" && step.action?.seat === hero && step.street > 0 && (
-        <p className="text-sm text-muted" data-testid="replay-note">
-          {t("replay.postflop")}
-        </p>
-      )}
 
       <div className="flex items-center justify-between gap-2" role="group" aria-label={t("replay.controls")}>
         <button type="button" onClick={() => go(0)} disabled={i === 0} aria-label={t("replay.first")} className="grid h-tap w-tap place-items-center rounded-full border border-line bg-surface text-lg disabled:opacity-40">
@@ -157,6 +155,22 @@ function Replay({ h }: { h: StoredHand }) {
       >
         {t("replay.nextMine")}
       </button>
+
+      {step.decision !== null &&
+        (decision ? (
+          <ul data-testid="replay-decision">
+            <DecisionRow d={decision} m={m} open />
+          </ul>
+        ) : (
+          <p className="text-sm text-muted" data-testid="replay-note">
+            {t("replay.offTree")}
+          </p>
+        ))}
+      {step.kind === "action" && step.action?.seat === hero && step.street > 0 && (
+        <p className="text-sm text-muted" data-testid="replay-note">
+          {t("replay.postflop")}
+        </p>
+      )}
     </div>
   );
 }
