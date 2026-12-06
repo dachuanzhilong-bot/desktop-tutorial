@@ -5,6 +5,7 @@ import { GridSkeleton, Skeleton } from "@/components/Skeleton";
 import { SaveButton } from "@/components/SaveButton";
 import { StudyTabs } from "@/components/StudyTabs";
 import { PostflopViewer } from "@/components/postflop/PostflopViewer";
+import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import type { RiverControls } from "@/components/postflop/PostflopViewer";
 import { decodeFlop, PfFlop } from "@/lib/postflop/decode";
 import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
@@ -213,23 +214,15 @@ function PostflopStudy() {
 
       {/* scenario + flop */}
       <section className="space-y-2" aria-label={t("pf.scenario")}>
-        <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-          {index.scenarios.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              aria-pressed={s.id === scenario}
-              data-testid={`scenario-${s.id}`}
-              onClick={() => {
-                setScenario(s.id);
-                setNodeId(0);
-              }}
-              className={`min-h-tap whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold ${s.id === scenario ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`}
-            >
-              {s.title}
-            </button>
-          ))}
-        </div>
+        <ScenarioPicker
+          scenarios={index.scenarios}
+          value={scenario}
+          testid="scenario"
+          onChange={(id) => {
+            setScenario(id);
+            setNodeId(0);
+          }}
+        />
         <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="listbox" aria-label={t("pf.flop")}>
           {index.flops.map((f, i) => {
             const cards = f.split(" ");

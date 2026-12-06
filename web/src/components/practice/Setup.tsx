@@ -5,6 +5,7 @@ import { IconDice, IconTimer } from "@/components/icons";
 import { DEFAULT_FILTER, PracticeFilter } from "@/lib/practice/sampler";
 import { HAND_FILTERS, HandFilterId } from "@/lib/poker/hands";
 import { ReviewCard } from "@/components/practice/ReviewCard";
+import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { useSettings } from "@/lib/settings";
 import { ApproxNote } from "@/components/ApproxNote";
 import { solutionEntry, solutionIdWithRake } from "@/lib/solution/catalog";
@@ -132,13 +133,7 @@ export function Setup({
           <h2 className="text-sm font-bold text-muted">{t("practice.conditions")}</h2>
           <div>
             <p className="mb-1.5 text-sm font-semibold">{t("practice.scenario")}</p>
-            <div className="flex flex-wrap gap-1.5">
-              {scenarios.map((s) => (
-                <Chip key={s.id} on={scenario === s.id} testid={`pscenario-${s.id}`} onClick={() => setScenario(s.id)}>
-                  {s.title}
-                </Chip>
-              ))}
-            </div>
+            <ScenarioPicker scenarios={scenarios} value={scenario} testid="pscenario" onChange={setScenario} />
           </div>
           {flopFixed !== null && flopNames[flopFixed] && (
             <div className="flex items-center justify-between rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-sm">

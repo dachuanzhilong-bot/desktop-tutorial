@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { Skeleton } from "@/components/Skeleton";
 import { StudyTabs } from "@/components/StudyTabs";
+import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { TextureQuiz } from "@/components/report/TextureQuiz";
 import type { Key } from "@/lib/i18n/ja";
 import { cardOf, parseBoard } from "@/lib/postflop/combos";
@@ -48,13 +49,7 @@ function Report({ index }: { index: PfIndex }) {
       <StudyTabs />
       <TextureQuiz />
 
-      <div className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4">
-        {index.scenarios.map((s) => (
-          <button key={s.id} type="button" aria-pressed={s.id === scenario} onClick={() => setScenario(s.id)} className={`min-h-tap whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold ${s.id === scenario ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`}>
-            {s.title}
-          </button>
-        ))}
-      </div>
+      <ScenarioPicker scenarios={index.scenarios} value={scenario} testid="rscenario" onChange={setScenario} />
 
       <section className="space-y-3 rounded-card border border-line bg-surface p-4" aria-label={t("rep.by")}>
         <div>
