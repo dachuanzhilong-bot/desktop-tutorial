@@ -74,6 +74,16 @@ export const en: Record<Key, string> = {
   "hf.suitedConnectors": "Suited connectors",
   "hf.suitedGappers": "Suited one-gappers",
 
+  "bd.title": "Strategy by kind of hand",
+  "bd.hint": "Per kind: its part of the range (the number on the right) and how its hands play. Every hand is in exactly one kind",
+  "bd.hintPost": "Hands with a pair or better go by what they make, hands without a pair by their draw (top pair with a flush draw is top pair)",
+  "bd.suitedBroadway": "Suited broadways (KQs-JTs)",
+  "bd.suitedConnectors": "Suited connectors (T9s-32s)",
+  "bd.suitedGappers": "Suited one-gappers (J9s-42s)",
+  "bd.suitedOther": "Other suited",
+  "bd.offsuitBroadway": "Offsuit broadways (AKo-JTo)",
+  "bd.offsuitOther": "Other offsuit",
+
   "study.title": "Study",
   "study.subtitle": "Browse solutions and learn the shape of ranges",
   "study.line": "Action line",

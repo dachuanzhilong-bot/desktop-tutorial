@@ -72,6 +72,16 @@ export const ja = {
   "hf.suitedConnectors": "スーテッドコネクター",
   "hf.suitedGappers": "スーテッドギャッパー",
 
+  "bd.title": "ハンドの種類ごとの打ち方",
+  "bd.hint": "種類ごとに、レンジの中の割合（右の数字）と、その種類のハンドの打ち方。1つのハンドは1つの種類だけに入る",
+  "bd.hintPost": "ペア以上のハンドは役で、ペアの無いハンドはドローで分ける（フラッシュドローのあるトップペアはトップペア）",
+  "bd.suitedBroadway": "スーテッドブロードウェイ（KQs-JTs）",
+  "bd.suitedConnectors": "スーテッドコネクター（T9s-32s）",
+  "bd.suitedGappers": "スーテッドギャッパー（J9s-42s）",
+  "bd.suitedOther": "その他のスーテッド",
+  "bd.offsuitBroadway": "オフスートブロードウェイ（AKo-JTo）",
+  "bd.offsuitOther": "その他のオフスート",
+
   "study.title": "スタディ",
   "study.subtitle": "解を見て、レンジの形をつかむ",
   "study.line": "アクションライン",
