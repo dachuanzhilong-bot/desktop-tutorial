@@ -1,5 +1,6 @@
 /**
- * The turn report (REFACTOR_PLAN 5-5, docs/17 G4): at a turn deal of a flop's line, every turn card with the first
+ * The turn report (REFACTOR_PLAN 5-5, docs/17 G4): at a turn deal of a flop's line, every stored turn card (a turn the
+ * line rarely reaches is not stored, code -2 in docs/03) with the first
  * decision after it, that decision's strategy (the action mix of the acting range) and the acting range's equity —
  * the numbers Study shows when the turn is opened (`mixOf`, `rangeEquity`, `rangeCombos` in ./aggregate.ts).
  */

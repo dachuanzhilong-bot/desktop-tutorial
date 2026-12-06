@@ -26,9 +26,13 @@ describe("the turn report of a flop's line", () => {
       expect(deals.length).toBeGreaterThan(0);
       for (const c of deals.slice(0, 3)) {
         const rep = turnReport(flop, c.id)!;
-        // the shipped files have every live turn: 52 − 3 flop cards
-        expect(rep.rows.length).toBe(49);
-        expect(new Set(rep.rows.map((r) => r.card)).size).toBe(49);
+        // one row per stored turn: the deal has all 49 live turns, and a turn the line rarely reaches is not stored
+        // (code -2, docs/03; its card button in Study is disabled)
+        expect(c.edges).toHaveLength(49);
+        const stored = c.edges.filter((e) => e.code >= 0);
+        expect(rep.rows.map((r) => r.card)).toEqual(stored.map((e) => e.kind));
+        expect(rep.rows.map((r) => r.node)).toEqual(stored.map((e) => e.code));
+        expect(c.edges.filter((e) => e.code < 0).every((e) => e.code === -2)).toBe(true);
         for (const r of rep.rows) {
           const n = flop.nodes[r.node];
           expect(n.parent).toBe(c.id);
@@ -44,6 +48,18 @@ describe("the turn report of a flop's line", () => {
         }
       }
     }
+  });
+
+  it("a turn that is not stored has no row; the others are all there", () => {
+    // 3-bet pot BTN vs BB on As 7d 2c: a deal of a line where three turns are rarely reached
+    const flop = flops[1];
+    const c = turnDeals(flop).find((n) => n.edges.some((e) => e.code < 0));
+    expect(c).toBeDefined();
+    const rep = turnReport(flop, c!.id)!;
+    const missing = c!.edges.filter((e) => e.code < 0).map((e) => e.kind);
+    expect(missing.length).toBeGreaterThan(0);
+    expect(rep.rows.length).toBe(49 - missing.length);
+    for (const k of missing) expect(rep.rows.some((r) => r.card === k)).toBe(false);
   });
 
   it("the equity is the range's weighted equity, the betting part the bets and raises of the mix", () => {
