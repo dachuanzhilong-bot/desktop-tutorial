@@ -30,8 +30,10 @@ test.describe("hand filters on a 390px screen", () => {
     await spot.selectOption("");
     await expect(hands).toHaveCount(2);
 
-    // street: the CO open saw a flop, the 3-bet hand ended before it
+    // street: both saw the flop; the CO open went to the river, the 3-bet hand ended on the turn
     await page.getByTestId("hh-f-street").selectOption("flop");
+    await expect(hands).toHaveCount(2);
+    await page.getByTestId("hh-f-street").selectOption("river");
     await expect(hands).toHaveCount(1);
     await expect(hands.first().getByTestId("hh-solve")).toBeVisible();
     await page.getByTestId("hh-f-street").selectOption("any");

@@ -171,8 +171,10 @@ describe("aggregation", () => {
     // street: hands that reached it (the board dealt so far)
     expect(ids({ ...all, street: "flop" })).toEqual(list.filter((h) => h.hand.board.length >= 3).map((h) => h.id).sort());
     expect(ids({ ...all, street: "river" })).toEqual(list.filter((h) => h.hand.board.length >= 5).map((h) => h.id).sort());
-    expect(ids({ ...all, street: "flop" })).toContain("230000000001"); // the CO open saw a flop
-    expect(ids({ ...all, street: "flop" })).not.toContain("230000000002"); // the 3-bet folded out preflop
+    expect(ids({ ...all, street: "flop" })).not.toContain("230000000004"); // the heads-up hand ended preflop
+    expect(ids({ ...all, street: "turn" })).toContain("230000000002"); // hero folded the 72o 3-bet on the turn
+    expect(ids({ ...all, street: "river" })).not.toContain("230000000002");
+    expect(ids({ ...all, street: "river" })).toContain("230000000001"); // the CO open went to the river
 
     // filters add up
     expect(ids({ ...all, minLoss: 0.6, street: "flop" })).toEqual(ids({ ...all, minLoss: 0.6 }).filter((id) => ids({ ...all, street: "flop" }).includes(id)));
