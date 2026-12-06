@@ -111,20 +111,58 @@ export function practiceItems(list: StoredHand[], limit = 30, seat?: number, spo
   return out;
 }
 
+/** how long ago a hand was played (rolling, from now) */
+export type HandPeriod = "all" | "7d" | "30d" | "90d";
+export const HAND_PERIODS: HandPeriod[] = ["all", "7d", "30d", "90d"];
+const PERIOD_DAYS: Record<HandPeriod, number> = { all: Infinity, "7d": 7, "30d": 30, "90d": 90 };
+/** the street a hand reached ("any": every hand). Only the preflop decisions are graded; this picks hands by how far they went. */
+export type HandStreet = "any" | "flop" | "turn" | "river";
+export const HAND_STREETS: HandStreet[] = ["any", "flop", "turn", "river"];
+const STREET_CARDS: Record<HandStreet, number> = { any: 0, flop: 3, turn: 4, river: 5 };
+/** the choices of the minimum EV loss of a hand (bb; 0 = every hand). 0.2 and 0.6 are where a decision becomes a mistake / a blunder. */
+export const HAND_MIN_LOSSES = [0, 0.2, 0.6, 2];
+
 export interface HandFilter {
   seat: number | null;
   /** only hands with at least one decision that is not best/correct */
   mistakesOnly: boolean;
   spot: SpotType | null;
   sort: "loss" | "recent";
+  /** played within this period (default: all) */
+  period?: HandPeriod;
+  /** at least this EV loss over the hand (bb, default 0) */
+  minLoss?: number;
+  /** reached this street (default: any) */
+  street?: HandStreet;
 }
 
-export function filterHands(list: StoredHand[], f: HandFilter): StoredHand[] {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** the hands that pass the filter, in its order. `now` is the time the period counts back from. */
+export function filterHands(list: StoredHand[], f: HandFilter, now: number = Date.now()): StoredHand[] {
+  const since = now - PERIOD_DAYS[f.period ?? "all"] * DAY_MS;
+  const minLoss = f.minLoss ?? 0;
+  const cards = STREET_CARDS[f.street ?? "any"];
   const out = list.filter((h) => {
     if (f.seat !== null && h.hand.heroSeat !== f.seat) return false;
     if (f.mistakesOnly && !h.analysis.decisions.some((d) => d.grade !== "best" && d.grade !== "correct")) return false;
     if (f.spot !== null && !h.analysis.decisions.some((d) => d.spot === f.spot)) return false;
+    if (h.ts < since) return false;
+    if (minLoss > 0 && !(h.analysis.evLoss >= minLoss)) return false;
+    if (h.hand.board.length < cards) return false;
     return true;
   });
   return out.sort((a, b) => (f.sort === "loss" ? b.analysis.evLoss - a.analysis.evLoss || b.ts - a.ts : b.ts - a.ts));
+}
+
+/** the spots of the graded decisions in the list, in the order of `order` (for the spot filter's choices) */
+export function spotsIn(list: StoredHand[], order: readonly SpotType[]): SpotType[] {
+  const seen = new Set<SpotType>();
+  for (const h of list) for (const d of h.analysis.decisions) seen.add(d.spot);
+  return order.filter((s) => seen.has(s));
+}
+
+/** an EV loss as a part of the pot before the decision (0..; null when the pot is not known) */
+export function lossOfPot(evLoss: number, pot: number | null): number | null {
+  return pot !== null && pot > 0 ? evLoss / pot : null;
 }

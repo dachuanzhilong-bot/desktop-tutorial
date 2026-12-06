@@ -103,7 +103,10 @@ describe("analysing a hand against the preflop solution", () => {
   });
 });
 
-import { filterHands, practiceItems, summarize, weakSpots } from "../analyze/aggregate";
+import { filterHands, HAND_MIN_LOSSES, lossOfPot, practiceItems, spotsIn, summarize, weakSpots } from "../analyze/aggregate";
+import { SPOT_TYPES } from "../solution/types";
+import { stateAt } from "../solution/tree";
+import { currentPreflopNode } from "../practice/position";
 import type { StoredHand } from "../storage/types";
 
 describe("aggregation", () => {
@@ -135,5 +138,58 @@ describe("aggregation", () => {
     expect(worstFirst[0].id).toBe("230000000002");
     expect(filterHands(list, { seat: null, mistakesOnly: true, spot: null, sort: "recent" }).every((h) => h.analysis.evLoss > 0)).toBe(true);
     expect(filterHands(list, { seat: 4, mistakesOnly: false, spot: null, sort: "loss" }).map((h) => h.id).sort()).toEqual(["230000000003", "230000000004"]);
+  });
+
+  it("filters by period, EV loss and street, and gives the EV loss as a part of the pot (REFACTOR_PLAN 5-6)", async () => {
+    const list: StoredHand[] = [];
+    for (const t of [H_CO_OPEN, H_BAD_3BET, H_ALLIN, H_HEADS_UP]) {
+      const hand = norm(t);
+      list.push({ id: hand.id, site: "pokerstars", ts: hand.ts, importedAt: 0, hand, analysis: await analyzeHand(src, hand) });
+    }
+    const all = { seat: null, mistakesOnly: false, spot: null, sort: "recent" as const };
+    const ids = (f: Parameters<typeof filterHands>[1], now?: number) => filterHands(list, f, now).map((h) => h.id).sort();
+    const everyId = list.map((h) => h.id).sort();
+    // the filter without the new fields is the old one: every hand
+    expect(ids(all)).toEqual(everyId);
+    expect(ids({ ...all, period: "all", minLoss: 0, street: "any" })).toEqual(everyId);
+
+    // period: counted back from `now`, by the time the hand was played
+    const latest = Math.max(...list.map((h) => h.ts));
+    const oldest = Math.min(...list.map((h) => h.ts));
+    expect(ids({ ...all, period: "7d" }, latest + 6 * 86_400_000)).toEqual(everyId);
+    expect(ids({ ...all, period: "7d" }, latest + 8 * 86_400_000)).toEqual([]);
+    expect(ids({ ...all, period: "30d" }, oldest + 30 * 86_400_000)).toEqual(everyId);
+    expect(ids({ ...all, period: "90d" }, latest + 91 * 86_400_000)).toEqual([]);
+
+    // minimum EV loss over the hand, at each choice of the screen
+    for (const min of HAND_MIN_LOSSES) {
+      expect(ids({ ...all, minLoss: min })).toEqual(list.filter((h) => h.analysis.evLoss >= min).map((h) => h.id).sort());
+    }
+    expect(ids({ ...all, minLoss: 0.6 })).toContain("230000000002"); // the 72o 3-bet
+    expect(ids({ ...all, minLoss: 0.6 }).length).toBeLessThan(list.length);
+
+    // street: hands that reached it (the board dealt so far)
+    expect(ids({ ...all, street: "flop" })).toEqual(list.filter((h) => h.hand.board.length >= 3).map((h) => h.id).sort());
+    expect(ids({ ...all, street: "river" })).toEqual(list.filter((h) => h.hand.board.length >= 5).map((h) => h.id).sort());
+    expect(ids({ ...all, street: "flop" })).toContain("230000000001"); // the CO open saw a flop
+    expect(ids({ ...all, street: "flop" })).not.toContain("230000000002"); // the 3-bet folded out preflop
+
+    // filters add up
+    expect(ids({ ...all, minLoss: 0.6, street: "flop" })).toEqual(ids({ ...all, minLoss: 0.6 }).filter((id) => ids({ ...all, street: "flop" }).includes(id)));
+
+    // the spot choices: the spots of the graded decisions, in the screen's order
+    const spots = spotsIn(list, SPOT_TYPES);
+    expect(spots).toContain("vsOpen");
+    expect(spots).toEqual(SPOT_TYPES.filter((s) => list.some((h) => h.analysis.decisions.some((d) => d.spot === s))));
+    for (const s of spots) expect(filterHands(list, { ...all, spot: s }).length).toBeGreaterThan(0);
+
+    // EV loss as a part of the pot before the decision: the 72o 3-bet over a UTG open (pot 1.5 + the open)
+    const d = list.find((h) => h.id === "230000000002")!.analysis.decisions[0];
+    const node = currentPreflopNode(m, d)!;
+    const pot = stateAt(m, node).pot;
+    expect(pot).toBeGreaterThan(1.5);
+    expect(lossOfPot(d.evLoss, pot)).toBeCloseTo(d.evLoss / pot, 10);
+    expect(lossOfPot(1, null)).toBeNull();
+    expect(lossOfPot(1, 0)).toBeNull();
   });
 });
