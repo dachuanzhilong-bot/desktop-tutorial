@@ -183,6 +183,13 @@ export const en: Record<Key, string> = {
   "grade.inaccurate.desc": "EV loss up to 0.2 bb",
   "grade.mistake.desc": "EV loss up to 0.6 bb",
   "grade.blunder.desc": "EV loss above 0.6 bb",
+  "evc.title": "EV of each action",
+  "evc.titleCombo": "EV of each action ({combo})",
+  "evc.action": "Action",
+  "evc.diff": "Vs. best",
+  "evc.grade": "Practice grade",
+  "evc.hint": "Highest EV first. The EV loss and grade of choosing each action in practice (the same numbers as the grading)",
+  "evc.pickCombo": "Tap a combo to compare its EVs. Practice grades each combo on its own",
 
   "stats.title": "Stats",
   "stats.subtitle": "See your progress build up",

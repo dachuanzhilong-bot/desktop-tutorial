@@ -7,6 +7,7 @@ import { ActionLegend, GridAction, GridMode, RangeGrid } from "@/components/Rang
 import { Skeleton, GridSkeleton } from "@/components/Skeleton";
 import { edgeTone, useEdgeText } from "@/components/postflop/edge";
 import { Histogram } from "@/components/Charts";
+import { EvCompare } from "@/components/EvCompare";
 import { Term } from "@/components/Term";
 import { classInfo } from "@/lib/poker/hands";
 import type { Key } from "@/lib/i18n/ja";
@@ -16,6 +17,7 @@ import { toClassSolution, mixOf, rangeCombos } from "@/lib/postflop/aggregate";
 import { CATEGORY_IDS, CategoryId, classify, matchesCategory } from "@/lib/postflop/categories";
 import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib/postflop/combos";
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
+import { comboStats } from "@/lib/postflop/practice";
 import { contextAt, EdgeLabel, labelEdge, stepsTo } from "@/lib/postflop/replay";
 import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
@@ -251,7 +253,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                 <span className="text-xs text-muted">{t("pf.exploit", { n: exploit.toFixed(1) })}</span>
               </div>
 
-              {selected !== null ? <ComboPanel cls={selected} d={d} actions={actions} board={ctx.board} /> : <p className="rounded-card border border-dashed border-line p-4 text-center text-sm text-muted">{t("study.selectHand")}</p>}
+              {selected !== null ? <ComboPanel cls={selected} node={node} d={d} actions={actions} board={ctx.board} /> : <p className="rounded-card border border-dashed border-line p-4 text-center text-sm text-muted">{t("study.selectHand")}</p>}
               {extra?.({ node, d, actions, selected, inFilter, board: ctx.board, seat: seatName(node.actor) })}
 
               <section className="rounded-card border border-line bg-surface p-4" aria-label={t("study.actionMix")}>
@@ -377,10 +379,13 @@ function RiverDeal({ flop, node, river, go }: { flop: PfFlop; node: PfNode; rive
 }
 
 /** per-suit breakdown of the selected chart cell */
-export function ComboPanel({ cls, d, actions, board }: { cls: number; d: DenseNode; actions: GridAction[]; board: number[] }) {
+export function ComboPanel({ cls, node, d, actions, board }: { cls: number; node: PfNode; d: DenseNode; actions: GridAction[]; board: number[] }) {
   const { t } = useSettings();
   const list = COMBOS_OF_CLASS[cls].filter((h) => !board.includes(COMBOS[h].c1) && !board.includes(COMBOS[h].c2));
   const present = list.filter((h) => d.weight[h] > 0);
+  // the combo whose EVs are compared (REFACTOR_PLAN 5-4): the one tapped, else the first in the range
+  const [pick, setPick] = useState<number | null>(null);
+  const shown = pick !== null && present.includes(pick) ? pick : (present[0] ?? null);
   const first = present[0] ?? list[0];
   const inf = first !== undefined ? classify(board, COMBOS[first].c1, COMBOS[first].c2) : null;
   return (
@@ -424,16 +429,23 @@ export function ComboPanel({ cls, d, actions, board }: { cls: number; d: DenseNo
               const [c1, c2] = comboCards(h);
               const w = d.weight[h];
               return (
-                <tr key={h} className={w > 0 ? "" : "opacity-45"}>
+                <tr key={h} className={w > 0 ? "" : "opacity-45"} data-combo={h}>
                   <th scope="row" className="py-1">
-                    <span className="inline-flex gap-0.5">
-                      <PlayingCard card={c1} size="sm" />
-                      <PlayingCard card={c2} size="sm" />
-                    </span>
+                    {w > 0 ? (
+                      <button type="button" aria-pressed={shown === h} onClick={() => setPick(h)} className={`inline-flex min-h-tap items-center gap-0.5 rounded-control px-1 ${shown === h ? "ring-2 ring-accent" : ""}`}>
+                        <PlayingCard card={c1} size="sm" />
+                        <PlayingCard card={c2} size="sm" />
+                      </button>
+                    ) : (
+                      <span className="inline-flex gap-0.5 px-1">
+                        <PlayingCard card={c1} size="sm" />
+                        <PlayingCard card={c2} size="sm" />
+                      </span>
+                    )}
                   </th>
                   <td className="text-right tabular-nums">{Math.round(w * 100)}%</td>
                   {actions.map((_, a) => (
-                    <td key={a} className="text-right tabular-nums">
+                    <td key={a} className="whitespace-nowrap pl-1 text-right tabular-nums">
                       <b>{w > 0 ? Math.round(d.freq[a * NC + h] * 100) : "–"}</b>
                       {w > 0 && <span className="ml-1 text-xs text-muted">{d.ev[a * NC + h].toFixed(1)}</span>}
                     </td>
@@ -445,6 +457,12 @@ export function ComboPanel({ cls, d, actions, board }: { cls: number; d: DenseNo
           </tbody>
         </table>
       </div>
+      {shown !== null && node.type === "decision" && node.data && (
+        <>
+          <EvCompare stats={comboStats(node, shown)} actions={actions} title={t("evc.titleCombo", { combo: cardText(COMBOS[shown].c1) + cardText(COMBOS[shown].c2) })} />
+          {present.length > 1 && <p className="mt-1 text-xs text-muted">{t("evc.pickCombo")}</p>}
+        </>
+      )}
     </section>
   );
 }
