@@ -226,6 +226,12 @@ export const en: Record<Key, string> = {
   "stats.nSamples": "{n}×",
   "stats.noDataCell": "no data",
   "stats.gradeDist": "Grades",
+  "stats.rating": "Skill estimate (rating)",
+  "stats.ratingCount": "From {n} answers",
+  "stats.ratingChange": "{n} in 7 days",
+  "stats.ratingSettling": "Moves fast for {n} more answers",
+  "stats.ratingTrend": "Skill estimate over 30 days",
+  "stats.ratingNote": "A rough number that goes up and down like an Elo rating, from a set difficulty for each kind of problem and the grade (best 1, correct 0.75, inaccurate 0.5, mistake 0.25, blunder 0). It starts at 1000; answers with a hint are not counted. It is made from this device's records only, so it is not a number to compare with other people or other apps.",
 
   "settings.title": "Settings",
   "settings.language": "Language",

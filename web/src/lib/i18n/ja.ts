@@ -224,6 +224,12 @@ export const ja = {
   "stats.nSamples": "{n}回",
   "stats.noDataCell": "データなし",
   "stats.gradeDist": "判定の内訳",
+  "stats.rating": "実力の目安（レーティング）",
+  "stats.ratingCount": "{n}問から",
+  "stats.ratingChange": "7日で {n}",
+  "stats.ratingSettling": "あと{n}問は大きく動きます",
+  "stats.ratingTrend": "実力の目安の推移（30日）",
+  "stats.ratingNote": "問題の種類ごとに決めた難しさと判定（最善 1・正解 0.75・不正確 0.5・ミス 0.25・大ミス 0）から、イロレーティングと同じ計算で上下する目安です。始まりは 1000、ヒントを使った答えは数えません。この端末の記録だけから計算するので、ほかの人やほかのアプリと比べる数字ではありません。",
 
   "settings.title": "設定",
   "settings.language": "言語",
