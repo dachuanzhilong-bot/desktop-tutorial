@@ -41,6 +41,7 @@ flowchart TD
   Home -.->|Phase4| Builder[Range Builder]
   Home -.->|Phase5| Analyze[Analyze: ハンド履歴]
   Analyze -.->|練習セット| PracticeSetup
+  Analyze -->|リプレイ| Replay[ハンドのリプレイ]
   Settings -.->|Phase5| Login[ログイン/同期]
 ```
 実線＝Phase 2で実装済み、点線＝予定。
