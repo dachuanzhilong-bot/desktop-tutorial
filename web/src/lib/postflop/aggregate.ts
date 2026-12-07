@@ -59,3 +59,16 @@ export function rangeCombos(d: DenseNode): number {
   for (let h = 0; h < NC; h++) s += d.weight[h];
   return s;
 }
+
+/** the range's equity against the other range: its combos' equities weighted like the range (0 for an empty range, as Study showed it) */
+export function rangeEquity(d: DenseNode): number {
+  let w = 0;
+  let acc = 0;
+  for (let h = 0; h < NC; h++) {
+    const x = d.weight[h];
+    if (!x) continue;
+    w += x;
+    acc += x * d.eq[h];
+  }
+  return w > 0 ? acc / w : 0;
+}

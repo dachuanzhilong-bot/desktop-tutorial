@@ -2,6 +2,8 @@
 import { ALL_CLASSES, NUM_CLASSES, classCombos } from "@/lib/poker/hands";
 import type { NodeSolution } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
+import { classStats } from "@/lib/study/evCompare";
+import { EvCompare } from "./EvCompare";
 import { PlayingCard } from "./PlayingCard";
 import type { GridAction } from "./RangeGrid";
 import { Term } from "./Term";
@@ -65,6 +67,7 @@ export function HandPanel({ sol, h, actions }: { sol: NodeSolution; h: number; a
         </span>
       </div>
       <FreqBars sol={sol} h={h} actions={actions} best={best} />
+      <EvCompare stats={classStats(sol, h)} actions={actions} />
       <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="rounded-control bg-surface-2 py-2">
           <dt className="text-xs text-muted">

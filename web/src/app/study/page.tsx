@@ -8,6 +8,7 @@ import { ActionLegend, GridAction, RangeGrid, GridMode, preflopGridActions } fro
 import { SolutionGate } from "@/components/SolutionGate";
 import { GridSkeleton } from "@/components/Skeleton";
 import { Histogram } from "@/components/Charts";
+import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { Term } from "@/components/Term";
 import { ALL_CLASSES, classInfo, HAND_FILTERS, HandFilterId, holdsRank, matchesFilter, RANK_CHARS } from "@/lib/poker/hands";
 import { useSettings } from "@/lib/settings";
@@ -21,14 +22,30 @@ import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree
 import { ActionKind, Terminal } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 import { actionCombos, actionMix, actionRange, equityBins, rangeCombosOf, rangeWidth } from "@/lib/study/summary";
+import { preflopBreakdown } from "@/lib/study/breakdown";
+import type { PreflopKind } from "@/lib/study/breakdown";
 import { haptic } from "@/lib/util/haptics";
 import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib/study/links";
 import type { PreflopTarget } from "@/lib/study/links";
 import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
 import { SaveButton } from "@/components/SaveButton";
+import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
+
+/** the name of each kind of starting hand in the strategy by kind of hand */
+const PREFLOP_KIND_LABEL: Record<PreflopKind, Key> = {
+  bigPairs: "hf.bigPairs",
+  smallPairs: "hf.smallPairs",
+  suitedAces: "hf.suitedAces",
+  suitedBroadway: "bd.suitedBroadway",
+  suitedConnectors: "bd.suitedConnectors",
+  suitedGappers: "bd.suitedGappers",
+  suitedOther: "bd.suitedOther",
+  offsuitBroadway: "bd.offsuitBroadway",
+  offsuitOther: "bd.offsuitOther",
+};
 
 function termKey(term: Terminal): Key {
   return term === Terminal.Fold ? "term.fold" : term === Terminal.Flop ? "term.flop" : term === Terminal.FlopMulti ? "term.flopMulti" : "term.allin";
@@ -135,6 +152,7 @@ function Study({ store }: { store: SolutionStore }) {
   const mix = useMemo(() => (sol ? actionMix(sol) : []), [sol]);
   const combos = useMemo(() => (sol ? actionCombos(sol) : []), [sol]);
   const eq = useMemo(() => (sol ? equityBins(sol) : null), [sol]);
+  const kinds = useMemo(() => (sol ? preflopBreakdown(sol) : []), [sol]);
 
   const gridFilter = useMemo(() => {
     if (filter === "all" && blocker === null) return undefined;
@@ -158,16 +176,19 @@ function Study({ store }: { store: SolutionStore }) {
   const toCall = Math.max(0, state.cur - state.inv[node.actor]);
   const info = m.info as { iterations?: number; polish?: number };
 
+  // the position being looked at (its link and its name), saved or shared
+  const posHref = preflopLink(m.stack, pos, selected);
+  const posTitle = `${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted" data-testid="study-sub">
           {t("format.cash6")} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
         </p>
-        <SaveButton
-          href={preflopLink(m.stack, pos, selected)}
-          title={`${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`}
-        />
+        <span className="flex flex-wrap items-center gap-2">
+          <SaveButton href={posHref} title={posTitle} />
+          <ShareButton href={posHref} title={posTitle} />
+        </span>
       </div>
 
       <LineBar steps={steps} players={m.players} currentLabel={`${m.players[node.actor]} ?`} onJump={go} />
@@ -302,6 +323,8 @@ function Study({ store }: { store: SolutionStore }) {
           </ul>
         </section>
       )}
+
+      {sol && <StrategyBreakdown rows={kinds} actions={actions} label={(k) => t(PREFLOP_KIND_LABEL[k])} />}
 
       {/* filters */}
       <section className="space-y-2" aria-label={t("study.filter")}>

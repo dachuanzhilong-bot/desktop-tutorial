@@ -20,7 +20,7 @@ create table if not exists public.attempts (
   ev_loss      real not null check (ev_loss >= 0),
   score        smallint not null check (score between 0 and 100),
   ms           int,
-  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint
+  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint, bit3 sizes grouped
   pos          text,                         -- position key (docs/03); null in rows made before it existed. node_id is then only informative
   build        text,                         -- build ID of the solution data the answer was graded against
   unique (user_id, client_id, ts, node_id, hand)

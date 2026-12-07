@@ -52,6 +52,31 @@ test.describe("five options on a 390px screen", () => {
     await expect(result).toContainText(new RegExp(`\\s${amount.replace(".", "\\.")}\\b`));
   });
 
+  test("practice with the sizes grouped (REFACTOR_PLAN 5-2): the two 3-bets and the re-shove are one 'raise'", async ({ page }) => {
+    await page.goto("/practice/#seat=5&spot=vsOpen");
+    await page.getByTestId("depth-40").click();
+    await expect(page.getByTestId("depth-40")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("toggle-grouped").click();
+    await expect(page.getByTestId("toggle-grouped")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 20_000 });
+
+    const bar = page.getByRole("group", { name: "Actions" });
+    await expect(bar.getByRole("button")).toHaveCount(3);
+    for (const id of ["action-0", "action-1", "action-2"]) await expect(bar.getByTestId(id)).toHaveCount(1);
+    const raise = bar.getByTestId("action-2");
+    // one "raise" without an amount, answered with R
+    await expect(raise).toContainText("レイズ");
+    await expect(raise).not.toContainText(/\d/);
+    await expect(raise).toHaveAttribute("aria-keyshortcuts", "R");
+    await page.keyboard.press("r");
+    const result = page.getByTestId("result");
+    await expect(result).toBeVisible();
+    await expect(page.getByTestId("grade")).toBeVisible();
+    // the frequency bars are the three answers
+    await expect(result).toContainText("レイズ");
+  });
+
   test("study: the legend of a decision with two 3-bet sizes names both", async ({ page }) => {
     // BB facing a BTN open at 100bb: fold, call, 3-bet to 9, 3-bet to 11
     await page.goto("/study/#d=100&p=F-F-F-R2.5-F");

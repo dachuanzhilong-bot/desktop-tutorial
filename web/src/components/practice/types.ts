@@ -7,6 +7,8 @@ export interface PracticeConfig {
   rng: boolean;
   /** seconds per decision, 0 = off */
   timer: number;
+  /** the bet sizes are answered together (REFACTOR_PLAN 5-2, lib/practice/sizeGroups.ts) */
+  grouped?: boolean;
   /** a fixed list of questions (e.g. the mistakes found by Analyze): asked in random order, then again */
   fixed?: { nodeId: number; hand: number }[];
   /** shown in the session header when `fixed` is used */

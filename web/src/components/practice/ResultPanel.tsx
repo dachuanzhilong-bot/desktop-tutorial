@@ -11,8 +11,9 @@ import { fmtBB } from "@/lib/solution/tree";
 import { ActionKind } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 
-export const GRADE_GLYPH: Record<Grade, string> = { best: "★", correct: "✓", inaccurate: "△", mistake: "!", blunder: "✕" };
-export const gradeColor = (g: Grade) => `var(--g-${g})`;
+import { GRADE_GLYPH, gradeColor } from "../grade";
+
+export { GRADE_GLYPH, gradeColor };
 
 export function GradeBadge({ grade, score }: { grade: Grade; score?: number }) {
   const { t } = useSettings();
