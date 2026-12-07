@@ -6,6 +6,7 @@ import { fmtBB } from "@/lib/solution/tree";
 import { useSettings } from "@/lib/settings";
 import type { SolveConfig } from "@/lib/solve/config";
 import type { SavedSolve } from "@/lib/storage/types";
+import { solveLink, solvePracticeLink } from "@/lib/study/links";
 
 /** the solves saved on this device: open in Study, load back into the inputs, delete */
 export function SavedSolveList({ mine, onLoad, onDelete }: { mine: SavedSolve[]; onLoad: (s: SavedSolve) => void; onDelete: (id: string) => void }) {
@@ -31,8 +32,11 @@ export function SavedSolveList({ mine, onLoad, onDelete }: { mine: SavedSolve[];
                 {new Date(s.ts).toLocaleString()} · Exploitability {s.exploit.toFixed(2)}% · {t("pf.pot", { pot: fmtBB((s.cfg as SolveConfig).pot), stack: fmtBB((s.cfg as SolveConfig).stack) })}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Link href={`/study/postflop/#solve=${s.id}`} className="min-h-tap rounded-control bg-accent px-3.5 py-2 text-sm font-bold text-accent-ink">
+                <Link href={solveLink(s.id)} className="min-h-tap rounded-control bg-accent px-3.5 py-2 text-sm font-bold text-accent-ink">
                   {t("solve.openStudy")}
+                </Link>
+                <Link href={solvePracticeLink(s.id)} data-testid={`solve-practice-${s.id}`} className="min-h-tap rounded-control border border-accent px-3.5 py-2 text-sm font-bold text-accent-text">
+                  {t("solve.practice")}
                 </Link>
                 <button type="button" onClick={() => onLoad(s)} className="min-h-tap rounded-control border border-line px-3.5 text-sm font-semibold">
                   {t("solve.reload")}

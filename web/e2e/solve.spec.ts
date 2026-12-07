@@ -159,6 +159,103 @@ test.describe("solve", () => {
     await expect(page.getByTestId("saved-solves")).toContainText("river test");
   });
 
+  test("practises a saved solve; a mistake there opens the solve at its position (REFACTOR_PLAN 5-10)", async ({ page }) => {
+    await page.goto("/solve/");
+    await expect(page.getByTestId("solve-run")).toBeVisible();
+    await presetsLoaded(page);
+    await page.getByRole("button", { name: "クリア" }).click();
+    for (const c of ["Ks", "7d", "2c", "9h", "3s"]) await page.getByTestId(`pick-${c}`).click();
+    await page.getByTestId("range-oop-text").fill("QQ,JJ,TT,AQs,AJs,KQs,KJs,QJs,JTs");
+    await page.getByTestId("range-ip-text").fill("AA,KK,77,22,A5s,A4s,A3s,98s,87s,76s,65s");
+    await page.getByTestId("pot-input").fill("10");
+    await page.getByTestId("stack-input").fill("30");
+    await page.getByTestId("acc-draft").click();
+    await page.getByTestId("solve-run").click();
+    await expect(page.getByTestId("solve-result")).toBeVisible({ timeout: 60_000 });
+    await page.getByLabel("名前").fill("river drill");
+    await page.getByTestId("solve-save").click();
+
+    // the saved list: practise it
+    const practise = page.locator('[data-testid^="solve-practice-"]');
+    await expect(practise).toHaveCount(1);
+    await practise.click();
+    await expect(page).toHaveURL(/\/practice\/#solve=/);
+    await expect(page.getByTestId("practice-solve")).toContainText("river drill");
+    await expect(page.getByTestId("mode-postSpot")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(/Solveで保存した解から出題します/)).toBeVisible();
+    // a river solve has river decisions only: no choice of streets
+    await expect(page.getByTestId("street-0")).toHaveCount(0);
+    // one flop: no kind of board (5-7); a setup is saved for the shipped scenarios only (5-7)
+    await expect(page.getByTestId("practice-board")).toHaveCount(0);
+    await expect(page.getByTestId("preset-save")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await page.getByTestId("start-practice").click();
+    await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByTestId("post-table")).toBeVisible();
+    await page.locator('[data-testid^="action-"]').first().click();
+    await expect(page.getByTestId("result")).toBeVisible();
+
+    // the record: post:solve:<id>, at a position of the solve (the board, then the line)
+    const read = () =>
+      page.evaluate(
+        () =>
+          new Promise<{ solution: string; pos: string }[]>((resolve, reject) => {
+            const open = indexedDB.open("tessera");
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const req = open.result.transaction("attempts").objectStore("attempts").getAll();
+              req.onsuccess = () => {
+                open.result.close();
+                resolve(req.result);
+              };
+            };
+          }),
+      );
+    await expect.poll(async () => (await read()).length).toBe(1);
+    const [rec] = await read();
+    expect(rec.solution).toMatch(/^post:solve:[\w-]+$/);
+    expect(rec.pos.startsWith("Ks9h7d3s2c@")).toBe(true);
+    const id = rec.solution.slice("post:solve:".length);
+
+    // a big mistake there (IP after OOP checks) is in the notebook and opens that solve at that position
+    await page.goto("/stats/");
+    await expect(page.getByRole("heading", { name: "成績" })).toBeVisible();
+    await page.evaluate(
+      (r) =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("tessera");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction("attempts", "readwrite");
+            tx.objectStore("attempts").add(r);
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve();
+            };
+          };
+        }),
+      { ts: Date.now(), sessionId: "t", mode: "postSpot", solution: rec.solution, nodeId: 1, pos: "Ks9h7d3s2c@X", hand: 0, seat: 5, spot: "postRiver", chosen: 1, best: 0, grade: "blunder", evLoss: 2, score: 0, ms: 900, rng: false, timeout: false, hint: false },
+    );
+    await page.reload();
+    const row = page.getByTestId("notebook").getByRole("listitem").first();
+    await expect(row).toContainText("大ミス");
+    await row.getByRole("link").click();
+    await expect(page).toHaveURL(new RegExp(`/study/postflop/#solve=${id}&p=Ks9h7d3s2c@X$`));
+    await expect(page.getByTestId("saved-title")).toContainText("river drill");
+    await expect(page.getByTestId("pf-actor")).toContainText("BTN");
+
+    // and from the solve in Study, back to practising it; the ✕ goes back to the shipped scenarios
+    await page.getByTestId("saved-practice").click();
+    await expect(page).toHaveURL(new RegExp(`/practice/#solve=${id}$`));
+    await expect(page.getByTestId("practice-solve")).toBeVisible();
+    await page.getByTestId("practice-solve-clear").click();
+    await expect(page.getByTestId("practice-solve")).toHaveCount(0);
+    await expect(page.locator('[data-testid^="group-pscenario-"]').first()).toBeVisible();
+    await expect(page.getByTestId("street-0")).toBeVisible();
+    await expect(page.getByTestId("practice-board")).toBeVisible();
+    await expect(page.getByTestId("preset-save")).toBeVisible();
+  });
+
   test("keeps the inputs when leaving the page and coming back", async ({ page }) => {
     await page.goto("/solve/");
     await presetsLoaded(page);

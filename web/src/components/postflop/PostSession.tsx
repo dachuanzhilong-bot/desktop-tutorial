@@ -11,7 +11,9 @@ import { edgeTone, useEdgeText } from "@/components/postflop/edge";
 import { PostTable, PostTableMini } from "@/components/postflop/PostTable";
 import { COMBOS, cardOf } from "@/lib/postflop/combos";
 import { createPostflopDrill, postTableView } from "@/lib/postflop/drillAdapter";
-import { loadFlop, loadIndex, PfIndex } from "@/lib/postflop/loader";
+import type { DrillIndex } from "@/lib/postflop/drillAdapter";
+import { loadFlop, loadIndex } from "@/lib/postflop/loader";
+import type { SolveSource } from "@/lib/postflop/solveSource";
 import { riverLayer } from "@/lib/postflop/riverSolver";
 import { labelEdge } from "@/lib/postflop/replay";
 import type { PostConfig } from "@/lib/postflop/types";
@@ -27,13 +29,16 @@ import { cryptoRandom } from "@/lib/util/rng";
 const STEP_MS = 560;
 const KIND = [ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.AllIn];
 
-/** the post-flop drill: the session (lib/practice/useDrillSession.ts) runs the post-flop game (lib/postflop/drillAdapter.ts); this draws it */
-export function PostSession({ config, repo, onExit }: { config: PostConfig; repo: Repo; onExit: () => void }) {
+/**
+ * the post-flop drill: the session (lib/practice/useDrillSession.ts) runs the post-flop game (lib/postflop/drillAdapter.ts); this draws it.
+ * `source`: where the questions come from instead of the shipped scenarios (a saved solve: lib/postflop/solveSource.ts).
+ */
+export function PostSession({ config, repo, onExit, source }: { config: PostConfig; repo: Repo; onExit: () => void; source?: SolveSource }) {
   const { t } = useSettings();
   const reduce = useReducedMotion();
   const edgeText = useEdgeText();
-  const [drill] = useState(() => createPostflopDrill({ config, repo, rnd: cryptoRandom, index: loadIndex, flop: loadFlop, river: (f, n, c) => riverLayer().open(f, n, c) }));
-  const [index, setIndex] = useState<PfIndex | null>(null);
+  const [drill] = useState(() => createPostflopDrill({ config, repo, rnd: cryptoRandom, index: source?.index ?? loadIndex, flop: source?.flop ?? loadFlop, river: (f, n, c) => riverLayer().open(f, n, c) }));
+  const [index, setIndex] = useState<DrillIndex | null>(null);
 
   useEffect(() => {
     repo
@@ -41,10 +46,10 @@ export function PostSession({ config, repo, onExit }: { config: PostConfig; repo
       .then((all) => drill.setSrs(all))
       .catch(() => {});
     // the scenario's seat names; without the index the drill finds nothing ("empty")
-    loadIndex()
+    (source?.index ?? loadIndex)()
       .then(setIndex)
       .catch(() => {});
-  }, [repo, drill]);
+  }, [repo, drill, source]);
 
   const sc = index?.scenarios.find((s) => s.id === config.scenario);
   const seatNames: [string, string] = sc ? [sc.oop, sc.ip] : ["OOP", "IP"];

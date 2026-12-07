@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import { newId } from "../util/id";
 import { getRepo } from "./idb";
 import { addPreset, readPresets, removePreset } from "./presets";
 import type { PracticePreset } from "./presets";
@@ -16,7 +17,11 @@ export function usePresets() {
       alive = false;
     };
   }, []);
-  const save = useCallback(async (p: PracticePreset) => setList(await addPreset(getRepo(), p)), []);
+  /** a new setup: its id and save time are given here, as the bookmarks do (useBookmarks.ts) */
+  const save = useCallback(async (p: Pick<PracticePreset, "name" | "solution" | "start">) => {
+    const now = Date.now();
+    setList(await addPreset(getRepo(), { id: newId("preset-"), created: now, ts: now, ...p }));
+  }, []);
   const remove = useCallback(async (id: string) => setList(await removePreset(getRepo(), id)), []);
   return { list, save, remove };
 }

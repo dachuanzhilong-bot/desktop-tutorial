@@ -19,7 +19,6 @@ import { newId } from "../util/id";
 import { weightedPick } from "../util/rng";
 import { COMBOS, classOfCards } from "./combos";
 import type { PfFlop, PfNode } from "./decode";
-import type { PfIndex, PfScenario } from "./loader";
 import { advance, buildPostQuestion, pathSteps, pickCombo, pickSpotNode, spotCandidates } from "./practice";
 import type { PAdvance, PEnd, PStep } from "./practice";
 import { riverCards } from "./river";
@@ -64,13 +63,22 @@ const SHORTCUT_KINDS: [string, number][] = [
 
 const END_KEY: Record<number, Key> = { [-1]: "pf.end.fold", [-3]: "pf.end.showdown", [-4]: "pf.end.allin", [-2]: "pf.end.pruned" };
 
+/**
+ * What the drill needs of an index: the flops and each scenario's id and seat names. The shipped index.json (PfIndex)
+ * is one; a solve saved on the Solve screen is another (lib/postflop/solveSource.ts).
+ */
+export interface DrillIndex {
+  flops: readonly string[];
+  scenarios: readonly { id: string; oop: string; ip: string }[];
+}
+
 export function createPostflopDrill(opts: {
   config: PostConfig;
   repo: Repo;
   rnd: () => number;
   now?: () => number;
-  /** the index of scenarios and flops (lib/postflop/loader.ts loadIndex) */
-  index: () => Promise<PfIndex>;
+  /** the index of scenarios and flops (lib/postflop/loader.ts loadIndex, or a saved solve's: lib/postflop/solveSource.ts) */
+  index: () => Promise<DrillIndex>;
   /** a flop's solution (lib/postflop/loader.ts loadFlop) */
   flop: (scenario: string, flop: number) => Promise<PfFlop>;
   /**
@@ -82,7 +90,7 @@ export function createPostflopDrill(opts: {
   const { config, repo, rnd } = opts;
   const now = opts.now ?? Date.now;
   let srs = new SrsIndex();
-  let sc: PfScenario | undefined;
+  let sc: DrillIndex["scenarios"][number] | undefined;
   /** made on the first answer */
   let sessionId = "";
 
@@ -146,7 +154,7 @@ export function createPostflopDrill(opts: {
   }
 
   async function start(): Promise<PostflopRound | null> {
-    let index: PfIndex;
+    let index: DrillIndex;
     try {
       index = await opts.index();
     } catch {
@@ -177,8 +185,10 @@ export function createPostflopDrill(opts: {
         const combo = pickCombo(node, rnd, (c) => srs.find(ref.solution, ref.pos, c), now());
         return { flop, flopIdx, hero: node.actor as 0 | 1, combo, steps: pathSteps(flop, nodeId), q: question(flop, nodeId, combo), ended: null, lastNode: nodeId };
       }
-      // hero's hand from the range at the hero's first decision
-      const first = flop.nodes.find((n) => n.type === "decision" && n.actor === hero && n.street === 0 && n.data)!;
+      // hero's hand from the range at the hero's first decision (on the street the file starts at: the flop, or the
+      // turn or river of a saved solve)
+      const first = flop.nodes.find((n) => n.type === "decision" && n.actor === hero && n.street === flop.nodes[0].street && n.data);
+      if (!first) continue;
       const combo = throughCombo(first, flop.board, config.heroClass, rnd);
       const used = [...flop.board, COMBOS[combo].c1, COMBOS[combo].c2];
       const played = await play(flop, 0, hero, used, combo);

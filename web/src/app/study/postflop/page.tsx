@@ -13,15 +13,15 @@ import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
 import { openLine } from "@/lib/postflop/river";
 import { riverLayer } from "@/lib/postflop/riverSolver";
 import { fmtBB } from "@/lib/solution/tree";
-import { parsePostflopHash, postflopHash, postflopLink, postflopTarget, postflopTargetFlop } from "@/lib/study/links";
-import { flopRootPos, postflopPos } from "@/lib/practice/position";
+import { parsePostflopHash, postflopHash, postflopLink, postflopTarget, postflopTargetFlop, solvePracticeLink } from "@/lib/study/links";
+import { currentPostflopNode, flopRootPos, postflopPos } from "@/lib/practice/position";
 import { parseBoard } from "@/lib/postflop/combos";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
 
-/** a solve made on the Solve screen, opened by #solve=<id> */
-function SavedView({ id }: { id: string }) {
+/** a solve made on the Solve screen, opened by #solve=<id> (at a position of it with &p=<flop>@<line>, e.g. from the mistake notebook) */
+function SavedView({ id, pos }: { id: string; pos: string | null }) {
   const { t } = useSettings();
   const [saved, setSaved] = useState<SavedSolve | null | undefined>(undefined);
   const [flop, setFlop] = useState<PfFlop | null>(null);
@@ -31,10 +31,14 @@ function SavedView({ id }: { id: string }) {
       .getSolve(id)
       .then((s) => {
         setSaved(s ?? null);
-        if (s) setFlop(decodeFlop(s.bytes));
+        if (!s) return;
+        const f = decodeFlop(s.bytes);
+        setFlop(f);
+        // a position the solve does not have opens its root
+        if (pos) setNodeId(currentPostflopNode(f, { pos }) ?? 0);
       })
       .catch(() => setSaved(null));
-  }, [id]);
+  }, [id, pos]);
   if (saved === undefined) return <GridSkeleton />;
   if (saved === null || !flop)
     return (
@@ -54,9 +58,14 @@ function SavedView({ id }: { id: string }) {
               {saved.oopName} {t("pf.oop")} · {saved.ipName} {t("pf.ip")} · {t("pf.pot", { pot: fmtBB(flop.pot), stack: fmtBB(flop.stack) })}
             </p>
           </div>
-          <Link href={`/solve/#from=${saved.id}`} className="min-h-tap rounded-full border border-accent px-3.5 py-2 text-sm font-bold text-accent-text">
-            {t("solve.reload")}
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link href={solvePracticeLink(saved.id)} data-testid="saved-practice" className="min-h-tap rounded-full bg-accent px-3.5 py-2 text-sm font-bold text-accent-ink">
+              {t("solve.practice")}
+            </Link>
+            <Link href={`/solve/#from=${saved.id}`} className="min-h-tap rounded-full border border-accent px-3.5 py-2 text-sm font-bold text-accent-text">
+              {t("solve.reload")}
+            </Link>
+          </div>
         </div>
       </section>
       <PostflopViewer flop={flop} oopName={saved.oopName} ipName={saved.ipName} exploit={saved.exploit} nodeId={nodeId} onNode={setNodeId} />
@@ -81,6 +90,8 @@ function PostflopStudy() {
   const flop = loaded?.key === flopKey ? loaded.flop : null;
   const [nodeId, setNodeId] = useState(0);
   const [solveId, setSolveId] = useState<string | null | undefined>(undefined);
+  /** the position of a saved solve's address (#solve=…&p=…) */
+  const [solvePos, setSolvePos] = useState<string | null>(null);
   /** the line of a deep link (the part of `p=` after the flop): looked up once its flop has loaded; null = nothing to look up */
   const [wantLine, setWantLine] = useState<string | null>(null);
   /** a v3 flop's river solved on this device (lib/postflop/river.ts): the one being solved, how the last one opened */
@@ -93,7 +104,7 @@ function PostflopStudy() {
     // the deep link (#solve=… or #s=…&p=<flop>@<line>, lib/study/links.ts) is only known in the browser, after hydration
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
     setSolveId(want.solve);
-    if (want.solve) return;
+    if (want.solve) return setSolvePos(want.pos);
     if (want.scenario && PF_INDEX.scenarios.some((x) => x.id === want.scenario)) setScenario(want.scenario);
     // the flop is found by its board, the node by its line once the flop is here; what today's data does not have opens the root
     const target = postflopTargetFlop(PF_INDEX.flops, want);
@@ -183,7 +194,7 @@ function PostflopStudy() {
     return (
       <div className="space-y-4">
         {header}
-        <SavedView id={solveId} />
+        <SavedView id={solveId} pos={solvePos} />
       </div>
     );
 

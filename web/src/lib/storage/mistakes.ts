@@ -1,11 +1,11 @@
 import { classInfo } from "../poker/hands";
-import { postflopLink, preflopLink } from "../study/links";
+import { postflopLink, preflopLink, solveLink } from "../study/links";
 import { cardText, COMBOS } from "../postflop/combos";
 import type { PfFlop } from "../postflop/decode";
 import { flopKey } from "../postflop/positionKey";
 import { lineAvailable } from "../postflop/river";
 import type { RiverLayer } from "../postflop/river";
-import { currentFlopIndex, currentPostflopNode, currentPreflopNode, splitPostflopPos } from "../practice/position";
+import { currentFlopIndex, currentPostflopNode, currentPreflopNode, parseSolveSolution, splitPostflopPos } from "../practice/position";
 import { solutionEntry } from "../solution/catalog";
 import type { Manifest } from "../solution/types";
 import type { Attempt } from "./types";
@@ -34,6 +34,8 @@ export interface StudySources {
   flop(scenario: string, flopIndex: number): Promise<PfFlop>;
   /** the rivers solved on this device (lib/postflop/riverSolver.ts): a v3 flop's river lines are looked up with it, never solved */
   river?: RiverLayer;
+  /** a solve saved on this device (the Solve screen), decoded; undefined once it is deleted. Without it, its records have no link */
+  solve?(id: string): Promise<PfFlop | undefined>;
 }
 
 /**
@@ -43,6 +45,12 @@ export interface StudySources {
  */
 export async function resolveStudyHref(a: Attempt, src: StudySources): Promise<string | null> {
   try {
+    // a record of a saved solve (`post:solve:<id>`): its position in that solve, while the solve is there
+    const saved = parseSolveSolution(a.solution);
+    if (saved) {
+      const flop = src.solve ? await src.solve(saved.id) : undefined;
+      return flop && currentPostflopNode(flop, a) !== null ? solveLink(saved.id, a.pos) : null;
+    }
     const where = currentFlopIndex(src.flops, a);
     if (where) {
       const flop = await src.flop(where.scenario, where.flopIndex);

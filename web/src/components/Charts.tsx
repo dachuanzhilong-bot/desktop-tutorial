@@ -49,6 +49,47 @@ export function LineChart({ values, labels, height = 120, min = 0, max = 100, la
   );
 }
 
+/**
+ * Values from the lowest to the highest across the chart (a sorted curve), on an axis from `lo` to `hi`. The zero line
+ * is solid when the axis crosses it.
+ */
+export function CurveChart({ values, lo, hi, height = 110, label, fmt = (v: number) => `${v}`, xLabels }: { values: number[]; lo: number; hi: number; height?: number; label: string; fmt?: (v: number) => string; xLabels?: [string, string] }) {
+  const w = 320;
+  const pad = { l: 34, r: 8, t: 8, b: 18 };
+  const iw = w - pad.l - pad.r;
+  const ih = height - pad.t - pad.b;
+  const n = values.length;
+  const x = (i: number) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
+  const y = (v: number) => pad.t + ih - ((v - lo) / (hi - lo || 1)) * ih;
+  const d = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+  // zero first, then the bounds; a tick too near one already kept is left out so the labels do not overlap
+  const ticks: number[] = [];
+  for (const tk of lo < 0 && hi > 0 ? [0, hi, lo] : [hi, lo, (lo + hi) / 2]) if (ticks.every((k) => Math.abs(y(k) - y(tk)) >= 12)) ticks.push(tk);
+  return (
+    <svg role="img" aria-label={label} viewBox={`0 0 ${w} ${height}`} className="w-full">
+      {ticks.map((tk) => (
+        <g key={tk}>
+          <line x1={pad.l} x2={w - pad.r} y1={y(tk)} y2={y(tk)} stroke="var(--line)" strokeWidth="1" strokeDasharray={tk === 0 ? undefined : "3 3"} />
+          <text x={pad.l - 4} y={y(tk) + 3} textAnchor="end" fontSize="9" fill="var(--muted)">
+            {fmt(tk)}
+          </text>
+        </g>
+      ))}
+      <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" />
+      {xLabels && (
+        <>
+          <text x={pad.l} y={height - 4} fontSize="9" fill="var(--muted)">
+            {xLabels[0]}
+          </text>
+          <text x={w - pad.r} y={height - 4} fontSize="9" fill="var(--muted)" textAnchor="end">
+            {xLabels[1]}
+          </text>
+        </>
+      )}
+    </svg>
+  );
+}
+
 export function Histogram({ bins, labels, height = 90, label, color = "var(--accent)" }: { bins: number[]; labels?: string[]; height?: number; label: string; color?: string }) {
   const w = 320;
   const pad = { t: 6, b: 16 };

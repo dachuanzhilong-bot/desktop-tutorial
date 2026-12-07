@@ -17,12 +17,15 @@ import { GROUPS } from "@/lib/postflop/report";
 import type { Key } from "@/lib/i18n/ja";
 import type { PfScenario } from "@/lib/postflop/loader";
 import { loadIndex } from "@/lib/postflop/loader";
+import { PlayingCard } from "@/components/PlayingCard";
+import { cardOf } from "@/lib/postflop/combos";
+import { solveScenario } from "@/lib/practice/position";
+import type { SavedSolve } from "@/lib/storage/types";
 import { boardChoices } from "@/lib/postflop/boardFilter";
 import type { BoardFilter } from "@/lib/postflop/boardFilter";
 import { postConfigOf, PRESET_NAME_MAX } from "@/lib/storage/presets";
 import type { PracticePreset, PresetPre, PresetStart } from "@/lib/storage/presets";
 import { usePresets } from "@/lib/storage/usePresets";
-import { newId } from "@/lib/util/id";
 import type { PracticeSet, StartConfig } from "./types";
 
 const TIMERS = [0, 5, 10, 20];
@@ -71,6 +74,7 @@ export function Setup({
   initialMode,
   initialScenario,
   initialFlop,
+  solve,
 }: {
   onStart: (c: StartConfig) => void;
   /** starts a prepared question list (a round of reviews) */
@@ -81,6 +85,8 @@ export function Setup({
   initialMode?: "spot" | "hand" | "postSpot" | "post";
   initialScenario?: string;
   initialFlop?: number;
+  /** a solve saved on the Solve screen to ask from (REFACTOR_PLAN 5-10, docs/17 G12); the ✕ goes back to the shipped scenarios */
+  solve?: Pick<SavedSolve, "id" | "title" | "board" | "exploit"> | null;
 }) {
   const { t } = useSettings();
   const { depth, rake } = useSolutionStore();
@@ -105,6 +111,11 @@ export function Setup({
   const [rng, setRng] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [timer, setTimer] = useState(0);
+  const [fromSolve, setFromSolve] = useState(!!solve);
+  const mine = fromSolve && solve ? solve : null;
+  // a saved solve starts on the street of its board (a river solve has river decisions only)
+  const streetChoices = mine ? [0, 1, 2].filter((s) => s >= mine.board.length - 3) : [0, 1, 2];
+  const askStreets = streets.filter((s) => streetChoices.includes(s));
 
   useEffect(() => {
     loadIndex()
@@ -120,7 +131,7 @@ export function Setup({
   /** the conditions on screen, as the practice starts with them */
   const current = (): StartConfig =>
     isPost
-      ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed, board: flopFixed === null ? board : null, ...(grouped ? { grouped } : {}) } }
+      ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario: mine ? solveScenario(mine.id) : scenario, hero, streets: askStreets.length ? askStreets : streetChoices, rng, timer, flop: mine ? 0 : flopFixed, board: mine || flopFixed !== null ? null : board, ...(grouped ? { grouped } : {}) } }
       : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) } };
   /** … and as a setup saves them: one flop by its board, not by its number */
   const toSave = (): PresetStart => {
@@ -156,9 +167,8 @@ export function Setup({
   const savePreset = async () => {
     const name = presetName.trim();
     if (!name) return;
-    const now = Date.now();
     try {
-      await presets.save({ id: newId("preset-"), name, created: now, ts: now, solution: isPost ? null : solutionIdWithRake(depth, rake), start: toSave() });
+      await presets.save({ name, solution: isPost ? null : solutionIdWithRake(depth, rake), start: toSave() });
       setPresetMsg(t("practice.presetSaved", { name }));
       setNaming(false);
     } catch {
@@ -218,7 +228,7 @@ export function Setup({
           <button
             key={m}
             type="button"
-            disabled={m.startsWith("post") && scenarios.length === 0}
+            disabled={m.startsWith("post") && scenarios.length === 0 && !mine}
             aria-pressed={mode === m}
             data-testid={`mode-${m}`}
             onClick={() => setMode(m)}
@@ -233,11 +243,28 @@ export function Setup({
       {isPost && (
         <section className="space-y-3" aria-label={t("practice.conditions")}>
           <h2 className="text-sm font-bold text-muted">{t("practice.conditions")}</h2>
-          <div>
-            <p className="mb-1.5 text-sm font-semibold">{t("practice.scenario")}</p>
-            <ScenarioPicker scenarios={scenarios} value={scenario} testid="pscenario" onChange={setScenario} />
-          </div>
-          {flopFixed !== null && flopNames[flopFixed] && (
+          {mine ? (
+            <div className="flex items-center justify-between gap-2 rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-sm" data-testid="practice-solve">
+              <div className="min-w-0">
+                <p className="text-xs text-muted">{t("practice.fromSolve")}</p>
+                <span className="mt-1 flex gap-0.5">
+                  {mine.board.map((c) => (
+                    <PlayingCard key={c} card={cardOf(c)} size="sm" />
+                  ))}
+                </span>
+                <p className="mt-1 truncate font-bold">{mine.title}</p>
+              </div>
+              <button type="button" onClick={() => setFromSolve(false)} aria-label={t("common.reset")} data-testid="practice-solve-clear" className="grid h-tap w-tap shrink-0 place-items-center rounded-full border border-line text-muted">
+                ✕
+              </button>
+            </div>
+          ) : (
+            <div>
+              <p className="mb-1.5 text-sm font-semibold">{t("practice.scenario")}</p>
+              <ScenarioPicker scenarios={scenarios} value={scenario} testid="pscenario" onChange={setScenario} />
+            </div>
+          )}
+          {!mine && flopFixed !== null && flopNames[flopFixed] && (
             <div className="flex items-center justify-between rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-sm">
               <span>
                 {t("pf.flop")}: <b>{flopNames[flopFixed]}</b>
@@ -247,7 +274,7 @@ export function Setup({
               </button>
             </div>
           )}
-          {flopFixed === null && boards.length > 0 && (
+          {!mine && flopFixed === null && boards.length > 0 && (
             <label className="block">
               <span className="mb-1.5 block text-sm font-semibold">{t("practice.boardKind")}</span>
               <select
@@ -285,11 +312,11 @@ export function Setup({
               </Chip>
             </div>
           </div>
-          {mode === "postSpot" && (
+          {mode === "postSpot" && streetChoices.length > 1 && (
             <div>
               <p className="mb-1.5 text-sm font-semibold">{t("practice.streets")}</p>
               <div className="flex flex-wrap gap-1.5">
-                {[0, 1, 2].map((s) => (
+                {streetChoices.map((s) => (
                   <Chip key={s} on={streets.includes(s)} testid={`street-${s}`} onClick={() => setStreets((cur) => (cur.includes(s) && cur.length > 1 ? cur.filter((x) => x !== s) : cur.includes(s) ? cur : [...cur, s]))}>
                     {t(`pf.street.${s}` as Key)}
                   </Chip>
@@ -363,53 +390,56 @@ export function Setup({
         </div>
       </section>
 
-      <section aria-label={t("practice.presetSave")} className="space-y-1.5">
-        {naming ? (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void savePreset();
-            }}
-          >
-            <input
-              ref={nameInput}
-              value={presetName}
-              maxLength={PRESET_NAME_MAX}
-              onChange={(e) => setPresetName(e.target.value)}
-              aria-label={t("practice.presetName")}
-              data-testid="preset-name"
-              className="min-h-tap min-w-0 flex-1 basis-48 rounded-control border border-line bg-surface px-3"
-            />
-            <button type="submit" disabled={!presetName.trim()} data-testid="preset-confirm" className="min-h-tap rounded-control bg-accent px-4 font-bold text-accent-ink disabled:opacity-50">
-              {t("practice.presetConfirm")}
+      {/* a setup is saved for the shipped scenarios (5-7), not for a solve saved on this device (5-10) */}
+      {!(isPost && mine) && (
+        <section aria-label={t("practice.presetSave")} className="space-y-1.5">
+          {naming ? (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void savePreset();
+              }}
+            >
+              <input
+                ref={nameInput}
+                value={presetName}
+                maxLength={PRESET_NAME_MAX}
+                onChange={(e) => setPresetName(e.target.value)}
+                aria-label={t("practice.presetName")}
+                data-testid="preset-name"
+                className="min-h-tap min-w-0 flex-1 basis-48 rounded-control border border-line bg-surface px-3"
+              />
+              <button type="submit" disabled={!presetName.trim()} data-testid="preset-confirm" className="min-h-tap rounded-control bg-accent px-4 font-bold text-accent-ink disabled:opacity-50">
+                {t("practice.presetConfirm")}
+              </button>
+              <button type="button" onClick={() => setNaming(false)} className="min-h-tap px-2 text-sm text-muted">
+                {t("practice.presetCancel")}
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              data-testid="preset-save"
+              disabled={presets.list === null}
+              onClick={() => {
+                setPresetName(defaultName());
+                setPresetMsg("");
+                setNaming(true);
+                requestAnimationFrame(() => nameInput.current?.focus());
+              }}
+              className="min-h-tap w-full rounded-control border border-line bg-surface text-sm font-semibold text-muted"
+            >
+              {t("practice.presetSave")}
             </button>
-            <button type="button" onClick={() => setNaming(false)} className="min-h-tap px-2 text-sm text-muted">
-              {t("practice.presetCancel")}
-            </button>
-          </form>
-        ) : (
-          <button
-            type="button"
-            data-testid="preset-save"
-            disabled={presets.list === null}
-            onClick={() => {
-              setPresetName(defaultName());
-              setPresetMsg("");
-              setNaming(true);
-              requestAnimationFrame(() => nameInput.current?.focus());
-            }}
-            className="min-h-tap w-full rounded-control border border-line bg-surface text-sm font-semibold text-muted"
-          >
-            {t("practice.presetSave")}
-          </button>
-        )}
-        <p role="status" data-testid="preset-status" className="text-xs text-muted">
-          {presetMsg}
-        </p>
-      </section>
+          )}
+          <p role="status" data-testid="preset-status" className="text-xs text-muted">
+            {presetMsg}
+          </p>
+        </section>
+      )}
 
-      <ApproxNote>{isPost ? t("pf.approxAll") : t("approx.grading", { depth })}</ApproxNote>
+      <ApproxNote>{isPost ? (mine ? t("practice.solveNote", { e: mine.exploit.toFixed(2) }) : t("pf.approxAll")) : t("approx.grading", { depth })}</ApproxNote>
 
       {/* always on screen above the tab bar: practice starts in two taps from anywhere (tab + this button) */}
       <div className="pointer-events-none sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 -mx-4 bg-gradient-to-t from-bg from-60% to-transparent px-4 pb-1 pt-4 [&>button]:pointer-events-auto">

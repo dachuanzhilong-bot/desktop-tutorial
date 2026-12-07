@@ -1,6 +1,6 @@
 "use client";
 import { MotionConfig } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useImmersive } from "@/components/ShellContext";
 import { SolutionGate } from "@/components/SolutionGate";
 import { Session } from "@/components/practice/Session";
@@ -11,6 +11,8 @@ import { resolveItems } from "@/lib/practice/review";
 import { DEFAULT_FILTER } from "@/lib/practice/sampler";
 import type { PracticeFilter } from "@/lib/practice/sampler";
 import { getRepo } from "@/lib/storage/idb";
+import type { SavedSolve } from "@/lib/storage/types";
+import { solveSource } from "@/lib/postflop/solveSource";
 import type { PresetPre } from "@/lib/storage/presets";
 import { solutionEntry } from "@/lib/solution/catalog";
 import type { PracticeConfig } from "@/components/practice/types";
@@ -26,10 +28,12 @@ interface Preset {
   mode?: "spot" | "hand" | "postSpot" | "post";
   scenario?: string;
   flop?: number;
+  /** `#solve=<id>`: ask from a solve saved on the Solve screen (REFACTOR_PLAN 5-10) */
+  solve?: string;
 }
 
 const NO_PRESET: Preset = { filter: {} };
-const presetKey = (p: Preset) => `${p.mode ?? ""}|${p.scenario ?? ""}|${p.flop ?? ""}|${JSON.stringify(p.filter)}`;
+const presetKey = (p: Preset) => `${p.mode ?? ""}|${p.scenario ?? ""}|${p.flop ?? ""}|${p.solve ?? ""}|${JSON.stringify(p.filter)}`;
 
 function parseHash(): Preset {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
@@ -46,6 +50,7 @@ function parseHash(): Preset {
     mode: mode && ["spot", "hand", "postSpot", "post"].includes(mode) ? (mode as Preset["mode"]) : undefined,
     scenario: p.get("scenario") ?? undefined,
     flop: flop !== null && /^\d+$/.test(flop) ? Number(flop) : undefined,
+    solve: p.get("solve") || undefined,
   };
 }
 
@@ -62,6 +67,9 @@ export default function PracticePage() {
   const [run, setRun] = useState(0);
   const [initial, setInitial] = useState<Preset | null>(null);
   const [pending, setPending] = useState<PracticeSet | null>(null);
+  /** the saved solve of a `#solve=` preset, once read */
+  const [solve, setSolve] = useState<SavedSolve | null>(null);
+  const source = useMemo(() => (solve ? solveSource(solve) : undefined), [solve]);
   /** a saved preflop setup waiting for the solution it was saved with */
   const [pendingPreset, setPendingPreset] = useState<{ solution: string; config: PracticeConfig } | null>(null);
   const { setSolution } = useSolutionStore();
@@ -69,6 +77,17 @@ export default function PracticePage() {
   useEffect(() => {
     // the URL hash (presets, question lists from Analyze) is only known in the browser, after hydration
     const preset = parseHash();
+    if (preset.solve) {
+      // a saved solve: the setup opens on post-flop practice from it; a solve that is not there any more is left out
+      getRepo()
+        .getSolve(preset.solve)
+        .then((s) => {
+          setSolve(s ?? null);
+          setInitial(s ? { ...preset, mode: preset.mode === "post" ? "post" : "postSpot" } : { ...preset, solve: undefined });
+        })
+        .catch(() => setInitial({ ...preset, solve: undefined }));
+      return;
+    }
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
     if (!preset.set) return setInitial(preset);
     // a question list from Analyze: start right away
@@ -95,7 +114,7 @@ export default function PracticePage() {
     setPendingPreset({ solution, config: pre });
   };
   if (!config && !pending && !pendingPreset && !shown.set)
-    return <Setup key={presetKey(shown)} initial={shown.filter} initialMode={shown.mode} initialScenario={shown.scenario} initialFlop={shown.flop} onStart={(c) => setConfig(c)} onReview={(s) => { setSolution(s.solution); setPending(s); }} onPreset={startPreset} />;
+    return <Setup key={presetKey(shown)} initial={shown.filter} initialMode={shown.mode} initialScenario={shown.scenario} initialFlop={shown.flop} solve={shown.solve && solve?.id === shown.solve ? solve : null} onStart={(c) => setConfig(c)} onReview={(s) => { setSolution(s.solution); setPending(s); }} onPreset={startPreset} />;
 
   return (
     // every practice animation follows the OS "reduce motion" setting
@@ -122,6 +141,7 @@ export default function PracticePage() {
             key={run}
             config={config.config}
             repo={getRepo()}
+            source={source && config.config.scenario === source.scenario.id ? source : undefined}
             onExit={() => {
               setConfig(null);
               setRun((r) => r + 1);
