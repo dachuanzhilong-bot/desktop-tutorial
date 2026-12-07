@@ -8,11 +8,13 @@ import { Skeleton, GridSkeleton } from "@/components/Skeleton";
 import { edgeTone, useEdgeText } from "@/components/postflop/edge";
 import { Histogram } from "@/components/Charts";
 import { Term } from "@/components/Term";
+import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { classInfo } from "@/lib/poker/hands";
 import type { Key } from "@/lib/i18n/ja";
 import { useSettings } from "@/lib/settings";
 import { ActionKind } from "@/lib/solution/types";
 import { toClassSolution, mixOf, rangeCombos } from "@/lib/postflop/aggregate";
+import { postflopBreakdown } from "@/lib/postflop/breakdown";
 import { CATEGORY_IDS, CategoryId, classify, matchesCategory } from "@/lib/postflop/categories";
 import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib/postflop/combos";
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
@@ -97,6 +99,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   // hand categories per combo for the current board
   const info = useMemo(() => (ctx ? COMBOS.map((c) => (ctx.board.includes(c.c1) || ctx.board.includes(c.c2) ? null : classify(ctx.board, c.c1, c.c2))) : []), [ctx]);
   const mix = useMemo(() => (d ? mixOf(d) : []), [d]);
+  const kinds = useMemo(() => (d && ctx ? postflopBreakdown(d, ctx.board) : []), [d, ctx]);
   const eqBins = useMemo(() => {
     if (!d) return null;
     const bins = new Array(10).fill(0);
@@ -277,6 +280,8 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   ))}
                 </ul>
               </section>
+
+              <StrategyBreakdown rows={kinds} actions={actions} label={(k) => t(`pf.cat.${k}` as Key)} hint={t("bd.hintPost")} />
 
               <section className="space-y-2" aria-label={t("pf.category")}>
                 <h3 className="text-sm font-bold text-muted">{t("pf.category")}</h3>

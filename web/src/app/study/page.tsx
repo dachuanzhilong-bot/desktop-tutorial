@@ -8,6 +8,7 @@ import { ActionLegend, GridAction, RangeGrid, GridMode, preflopGridActions } fro
 import { SolutionGate } from "@/components/SolutionGate";
 import { GridSkeleton } from "@/components/Skeleton";
 import { Histogram } from "@/components/Charts";
+import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { Term } from "@/components/Term";
 import { ALL_CLASSES, classInfo, HAND_FILTERS, HandFilterId, holdsRank, matchesFilter, RANK_CHARS } from "@/lib/poker/hands";
 import { useSettings } from "@/lib/settings";
@@ -21,6 +22,8 @@ import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree
 import { ActionKind, Terminal } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 import { actionCombos, actionMix, actionRange, equityBins, rangeCombosOf, rangeWidth } from "@/lib/study/summary";
+import { preflopBreakdown } from "@/lib/study/breakdown";
+import type { PreflopKind } from "@/lib/study/breakdown";
 import { haptic } from "@/lib/util/haptics";
 import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib/study/links";
 import type { PreflopTarget } from "@/lib/study/links";
@@ -30,6 +33,19 @@ import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
+
+/** the name of each kind of starting hand in the strategy by kind of hand */
+const PREFLOP_KIND_LABEL: Record<PreflopKind, Key> = {
+  bigPairs: "hf.bigPairs",
+  smallPairs: "hf.smallPairs",
+  suitedAces: "hf.suitedAces",
+  suitedBroadway: "bd.suitedBroadway",
+  suitedConnectors: "bd.suitedConnectors",
+  suitedGappers: "bd.suitedGappers",
+  suitedOther: "bd.suitedOther",
+  offsuitBroadway: "bd.offsuitBroadway",
+  offsuitOther: "bd.offsuitOther",
+};
 
 function termKey(term: Terminal): Key {
   return term === Terminal.Fold ? "term.fold" : term === Terminal.Flop ? "term.flop" : term === Terminal.FlopMulti ? "term.flopMulti" : "term.allin";
@@ -136,6 +152,7 @@ function Study({ store }: { store: SolutionStore }) {
   const mix = useMemo(() => (sol ? actionMix(sol) : []), [sol]);
   const combos = useMemo(() => (sol ? actionCombos(sol) : []), [sol]);
   const eq = useMemo(() => (sol ? equityBins(sol) : null), [sol]);
+  const kinds = useMemo(() => (sol ? preflopBreakdown(sol) : []), [sol]);
 
   const gridFilter = useMemo(() => {
     if (filter === "all" && blocker === null) return undefined;
@@ -306,6 +323,8 @@ function Study({ store }: { store: SolutionStore }) {
           </ul>
         </section>
       )}
+
+      {sol && <StrategyBreakdown rows={kinds} actions={actions} label={(k) => t(PREFLOP_KIND_LABEL[k])} />}
 
       {/* filters */}
       <section className="space-y-2" aria-label={t("study.filter")}>
