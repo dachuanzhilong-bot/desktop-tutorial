@@ -6,7 +6,7 @@ import { ApproxNote } from "@/components/ApproxNote";
 import { ActionLegend, GridAction, GridMode, RangeGrid } from "@/components/RangeGrid";
 import { Skeleton, GridSkeleton } from "@/components/Skeleton";
 import { edgeTone, useEdgeText } from "@/components/postflop/edge";
-import { Histogram } from "@/components/Charts";
+import { CurveChart, Histogram } from "@/components/Charts";
 import { Term } from "@/components/Term";
 import { classInfo } from "@/lib/poker/hands";
 import type { Key } from "@/lib/i18n/ja";
@@ -16,6 +16,7 @@ import { toClassSolution, mixOf, rangeCombos } from "@/lib/postflop/aggregate";
 import { CATEGORY_IDS, CategoryId, classify, matchesCategory } from "@/lib/postflop/categories";
 import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib/postflop/combos";
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
+import { EQ_BANDS, equityHistogram, evCurve, inEqBand } from "@/lib/postflop/distribution";
 import { contextAt, EdgeLabel, labelEdge, stepsTo } from "@/lib/postflop/replay";
 import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
@@ -85,6 +86,8 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   const [selected, setSelected] = useState<number | null>(null);
   const [category, setCategory] = useState<CategoryId>("all");
   const [blocker, setBlocker] = useState<number | null>(null);
+  // an equity band of the filter (EQ_BANDS; REFACTOR_PLAN 5-10, docs/17 G13)
+  const [band, setBand] = useState<number | null>(null);
   const node: PfNode = flop.nodes[Math.min(nodeId, flop.nodes.length - 1)];
   const ctx = useMemo(() => (flop && node ? contextAt(flop, node.id) : null), [flop, node]);
   const steps = useMemo(() => (flop && node ? stepsTo(flop, node.id) : []), [flop, node]);
@@ -97,20 +100,8 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   // hand categories per combo for the current board
   const info = useMemo(() => (ctx ? COMBOS.map((c) => (ctx.board.includes(c.c1) || ctx.board.includes(c.c2) ? null : classify(ctx.board, c.c1, c.c2))) : []), [ctx]);
   const mix = useMemo(() => (d ? mixOf(d) : []), [d]);
-  const eqBins = useMemo(() => {
-    if (!d) return null;
-    const bins = new Array(10).fill(0);
-    let tot = 0;
-    let acc = 0;
-    for (let h = 0; h < NC; h++) {
-      const w = d.weight[h];
-      if (!w) continue;
-      bins[Math.min(9, Math.floor(d.eq[h] * 10))] += w;
-      tot += w;
-      acc += w * d.eq[h];
-    }
-    return { bins, mean: tot ? acc / tot : 0 };
-  }, [d]);
+  const eqBins = useMemo(() => (d ? equityHistogram(d) : null), [d]);
+  const evLine = useMemo(() => (d ? evCurve(d) : null), [d]);
 
 
   const inFilter = useCallback(
@@ -118,19 +109,20 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
       const inf = info[h];
       if (!inf || !d || d.weight[h] <= 0) return false;
       if (category !== "all" && !matchesCategory(inf, category)) return false;
+      if (band !== null && !inEqBand(d.eq[h], band)) return false;
       if (blocker !== null) {
         const [c1, c2] = [COMBOS[h].c1 >> 2, COMBOS[h].c2 >> 2];
         if (12 - c1 !== blocker && 12 - c2 !== blocker) return false;
       }
       return true;
     },
-    [info, d, category, blocker],
+    [info, d, category, blocker, band],
   );
 
   const gridFilter = useMemo(() => {
-    if (category === "all" && blocker === null) return undefined;
+    if (category === "all" && blocker === null && band === null) return undefined;
     return (cls: number) => COMBOS_OF_CLASS[cls].some(inFilter);
-  }, [category, blocker, inFilter]);
+  }, [category, blocker, band, inFilter]);
 
   const go = useCallback((id: number) => {
     haptic.tap();
@@ -297,6 +289,14 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                     </button>
                   ))}
                 </div>
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="eq-bands">
+                  <span className="shrink-0 text-sm text-muted">{t("study.eqBand")}</span>
+                  {EQ_BANDS.map(([lo, hi], b) => (
+                    <button key={b} type="button" aria-pressed={band === b} onClick={() => setBand(band === b ? null : b)} data-testid={`eq-band-${b}`} className={`min-h-tap shrink-0 whitespace-nowrap rounded-full border px-3 text-sm font-semibold tabular-nums ${band === b ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`}>
+                      {t("study.eqBandRange", { lo: Math.round(lo * 100), hi: Math.round(hi * 100) })}
+                    </button>
+                  ))}
+                </div>
               </section>
 
               {eqBins && (
@@ -306,6 +306,17 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   <Histogram bins={eqBins.bins} labels={eqBins.bins.map((_, i) => `${i * 10}`)} label={t("study.eqDist")} />
                   <p className="mt-1 text-sm">
                     {t("study.avgEq")}: <b>{(eqBins.mean * 100).toFixed(1)}%</b>
+                  </p>
+                </section>
+              )}
+
+              {evLine && (
+                <section className="rounded-card border border-line bg-surface p-4" data-testid="ev-dist">
+                  <h3 className="mb-1 font-bold">{t("study.evDist")}</h3>
+                  <p className="mb-1 text-xs text-muted">{t("study.evDistHint")}</p>
+                  <CurveChart values={evLine.values} lo={evLine.lo} hi={evLine.hi} fmt={(v) => fmtBB(v, 2)} xLabels={["0%", "100%"]} label={t("study.evDist")} />
+                  <p className="mt-1 text-sm">
+                    {t("study.avgEq")}: <b data-testid="ev-mean">{fmtBB(evLine.mean, 2)}bb</b>
                   </p>
                 </section>
               )}

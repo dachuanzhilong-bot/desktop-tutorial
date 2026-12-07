@@ -43,6 +43,44 @@ test.describe("postflop study", () => {
     }
   });
 
+  test("an equity band lights the hands in it; the EV distribution of the range (REFACTOR_PLAN 5-10)", async ({ page }) => {
+    await page.goto("/study/postflop/#s=srp-btn-bb&p=As7d2c@root");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await expect(page.getByTestId("pf-actor")).toContainText("BB");
+    const lit = page.locator('.cell[data-dim="false"]');
+    // A7s on A 7 2 (two pair): in the top band, not in the bottom one
+    await page.getByTestId("eq-band-3").click();
+    await expect(page.getByTestId("eq-band-3")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("eq-band-3")).toHaveText("75〜100%");
+    await expect(page.locator('.cell[data-cls="7"]')).toHaveAttribute("data-dim", "false");
+    const top = await lit.count();
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(169);
+    await page.getByTestId("eq-band-0").click();
+    await expect(page.getByTestId("eq-band-3")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator('.cell[data-cls="7"]')).toHaveAttribute("data-dim", "true");
+    const bottom = await lit.count();
+    expect(bottom).toBeGreaterThan(0);
+    // with a hand type too: both must hold, so no more cells than the band alone
+    await page.getByRole("button", { name: "フラッシュドロー" }).click();
+    await expect(page.getByRole("button", { name: "フラッシュドロー" })).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => lit.count()).toBeLessThanOrEqual(bottom);
+    await page.getByRole("button", { name: "すべて", exact: true }).click();
+    await expect.poll(() => lit.count()).toBe(bottom);
+    // pressed again: no band
+    await page.getByTestId("eq-band-0").click();
+    await expect(page.locator('.cell[data-dim="true"]')).toHaveCount(0);
+
+    const ev = page.getByTestId("ev-dist");
+    await expect(ev).toBeVisible();
+    await expect(ev.getByRole("img", { name: "EVの分布" })).toBeVisible();
+    // one curve, from the lowest EV to the highest
+    await expect(ev.locator("path")).toHaveCount(1);
+    await expect(page.getByTestId("ev-mean")).toHaveText(/^-?\d+(\.\d+)?bb$/);
+    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(w).toBeLessThanOrEqual(0);
+  });
+
   test("'practise this flop' opens the drill pre-filled with the flop", async ({ page }) => {
     await page.goto("/study/postflop/#s=srp-btn-bb&f=2&n=0");
     await page.getByTestId("practice-this-flop").click();
