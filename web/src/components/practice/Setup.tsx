@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { DepthPicker } from "@/components/DepthPicker";
-import { IconDice, IconTimer } from "@/components/icons";
+import { IconDice, IconMerge, IconTimer } from "@/components/icons";
 import { DEFAULT_FILTER, PracticeFilter } from "@/lib/practice/sampler";
 import { HAND_FILTERS, HandFilterId } from "@/lib/poker/hands";
 import { ReviewCard } from "@/components/practice/ReviewCard";
@@ -86,6 +86,7 @@ export function Setup({
   const isPost = mode === "postSpot" || mode === "post";
   const [filter, setFilter] = useState<PracticeFilter>({ ...DEFAULT_FILTER, ...initial });
   const [rng, setRng] = useState(false);
+  const [grouped, setGrouped] = useState(false);
   const [timer, setTimer] = useState(0);
 
   useEffect(() => {
@@ -221,6 +222,7 @@ export function Setup({
 
       <section className="space-y-2.5">
         <Toggle label={t("practice.rng")} desc={t("practice.rngDesc")} on={rng} onChange={setRng} icon={<IconDice width={22} height={22} />} testid="toggle-rng" />
+        <Toggle label={t("practice.grouped")} desc={t("practice.groupedDesc")} on={grouped} onChange={setGrouped} icon={<IconMerge width={22} height={22} />} testid="toggle-grouped" />
         <div className="rounded-card border border-line bg-surface p-3.5">
           <p className="mb-2 flex items-center gap-2 font-bold">
             <IconTimer width={20} height={20} className="text-muted" />
@@ -245,8 +247,8 @@ export function Setup({
         data-testid="start-practice"
         onClick={() =>
           isPost
-            ? onStart({ type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed } })
-            : onStart({ type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer } })
+            ? onStart({ type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed, ...(grouped ? { grouped } : {}) } })
+            : onStart({ type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) } })
         }
         className="min-h-cta w-full rounded-card bg-accent text-lg font-extrabold text-accent-ink shadow-lg active:scale-[0.98]"
       >

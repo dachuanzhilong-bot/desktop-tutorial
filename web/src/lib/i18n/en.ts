@@ -141,6 +141,8 @@ export const en: Record<Key, string> = {
   "practice.pot": "Pot",
   "practice.hint": "Long-press for a hint (frequency)",
   "practice.hintUsed": "Hint used",
+  "practice.grouped": "Group bet sizes",
+  "practice.groupedDesc": "Answer bet or raise without a size, graded as if you chose the best size",
   "practice.rngRoll": "Roll",
   "practice.rngInstruction": "Follow the frequencies: choose the action the roll points to",
   "practice.rngNeeded": "Action the roll points to",

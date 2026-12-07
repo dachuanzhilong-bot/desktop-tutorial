@@ -139,6 +139,8 @@ export const ja = {
   "practice.pot": "ポット",
   "practice.hint": "長押しでヒント（頻度）",
   "practice.hintUsed": "ヒントを使用",
+  "practice.grouped": "サイズをまとめて答える",
+  "practice.groupedDesc": "ベットとレイズはサイズを選ばずに答える。いちばん良いサイズを選んだとして採点する",
   "practice.rngRoll": "乱数",
   "practice.rngInstruction": "頻度に従って、乱数が示すアクションを選ぼう",
   "practice.rngNeeded": "乱数が指すアクション",

@@ -156,6 +156,24 @@ describe("sync engine", () => {
     expect((await b.repo.allAttempts())[0]).toMatchObject({ rng: true, timeout: true, hint: true });
   });
 
+  it("an answer with the sizes grouped keeps its flag (bit 3); a row without it is not grouped (REFACTOR_PLAN 5-2)", async () => {
+    const server = new FakeBackend();
+    const a = device();
+    const b = device();
+    await a.repo.addAttempt(attempt(1_700_000_000_000, 1, 1, { grouped: true, hint: true }));
+    await a.repo.addAttempt(attempt(1_700_000_001_000, 1, 2));
+    await syncOnce(a.repo, server, "u", a.io);
+    await syncOnce(b.repo, server, "u", b.io);
+    const got = (await b.repo.allAttempts()).sort((x, y) => x.ts - y.ts);
+    expect(got[0]).toMatchObject({ grouped: true, hint: true, rng: false });
+    expect(got[1]).not.toHaveProperty("grouped");
+    // the rows written before the flag existed (bits 0..2 only) read as before
+    const row = attemptToRow(attempt(1_700_000_000_000, 5, 10, { pos: "root", rng: true, timeout: true, hint: true }), "c1");
+    expect(row.flags).toBe(7);
+    expect(rowToAttempt(row)).not.toHaveProperty("grouped");
+    expect(attemptToRow(attempt(1_700_000_000_000, 5, 10, { pos: "root", grouped: true }), "c1").flags).toBe(8);
+  });
+
   it("spaced repetition: the newer record wins on both sides", async () => {
     const server = new FakeBackend();
     const a = device();
