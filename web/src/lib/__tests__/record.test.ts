@@ -207,6 +207,15 @@ describe("recordAnswer saves what the pre-flop screen saved", () => {
     expect(after.srs[0]).toMatchObject({ box: 0, lapses: 1, seen: 1, due: NOW });
   });
 
+  it("an answer with the sizes grouped is marked; one without is written as before (REFACTOR_PLAN 5-2)", async () => {
+    const repo = new MemoryRepo();
+    await recordAnswer(repo, { ...preInput(new SrsIndex(), m, BUILD, "spot", raw()), grouped: true });
+    await recordAnswer(repo, { ...preInput(new SrsIndex(), m, BUILD, "spot", raw({ now: NOW + 1 })), grouped: false });
+    const [a, b] = (await repo.allAttempts()).sort((x, y) => x.ts - y.ts);
+    expect(a).toMatchObject({ chosen: 1, best: 2, grouped: true });
+    expect(b).not.toHaveProperty("grouped");
+  });
+
   it("every grade, one after another on the same (position, hand): the boxes go up and back to 0", async () => {
     const grades: Grade[] = ["best", "correct", "correct", "inaccurate", "best", "mistake", "correct", "blunder"];
     const steps: Step[] = grades.map((grade, k) => ({ game: "pre", mode: k % 2 ? "hand" : "spot", r: raw({ grade, now: NOW + k * 3_600_000, ms: 500 + k, hint: k === 4, roll: k === 6 ? 0.1 : null }) }));

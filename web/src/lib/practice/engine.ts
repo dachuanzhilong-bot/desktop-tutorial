@@ -106,6 +106,12 @@ export interface Question {
   rngAction: number | null;
   /** call price vs pot for the explanation (null when no chips are needed) */
   potOdds: { call: number; pot: number; need: number } | null;
+  /**
+   * the bet sizes answered together (lib/practice/sizeGroups.ts; REFACTOR_PLAN 5-2): then `stats`, `sol` and
+   * `rngAction` are per answer, `groups` lists each answer's actions of the decision and `stats` here are the actions'
+   * own numbers. Absent: one answer per action.
+   */
+  grouped?: { groups: number[][]; stats: ActionStat[] };
 }
 
 /** action order used to lay frequencies along a roll: raises first, then call, then fold */
