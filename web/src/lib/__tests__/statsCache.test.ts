@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { recentMistakes } from "../storage/mistakes";
 import { MemoryRepo } from "../storage/memory";
 import { dailySeries, heatmap, studyStreak, summarize, todayCount, weakSpots } from "../storage/stats";
-import { buildStats, emptyStats, loadHome, loadStats, STATS_CACHE_KEY, statsHeatmap, statsMistakes, statsSeries, statsStreak, statsSummary, statsToday, statsWeakSpots } from "../storage/statsCache";
+import { ratingOf } from "../storage/rating";
+import { buildStats, emptyStats, loadHome, loadStats, STATS_CACHE_KEY, statsHeatmap, statsMistakes, statsRating, statsSeries, statsStreak, statsSummary, statsToday, statsWeakSpots } from "../storage/statsCache";
 import type { StatsCache } from "../storage/statsCache";
 import type { Attempt } from "../storage/types";
 import { randomAttempt, randomHistory, rng } from "./attemptGen";
@@ -33,6 +34,8 @@ function expectSameAsFull(c: StatsCache, list: Attempt[], now = NOW) {
   const grades = { best: 0, correct: 0, inaccurate: 0, mistake: 0, blunder: 0 };
   for (const a of list) grades[a.grade]++;
   expect(c.grades).toEqual(grades);
+  // the rating (REFACTOR_PLAN 5-9): the same as made from every record in the order saved
+  expect(statsRating(c)).toEqual(ratingOf(list));
   // and the totals themselves are what a rebuild from every record gives
   expect(c).toEqual(buildStats(list));
 }
@@ -114,6 +117,9 @@ describe("stats totals: when the saved copy is old", () => {
     ["another version", (c) => ({ ...c, v: 2 })],
     ["made in another time zone (day keys are local days)", (c) => ({ ...c, tz: "Pacific/Chatham-not-this-one" })],
     ["missing fields", (c) => ({ ...c, days: undefined })],
+    // a copy saved before the rating existed (REFACTOR_PLAN 5-9)
+    ["no rating (saved before it existed)", (c) => ({ ...c, rating: undefined })],
+    ["a rating that is not a number", (c) => ({ ...c, rating: { ...c.rating, r: Number.NaN } })],
     ["a sum that is not a number", (c) => ({ ...c, total: { ...c.total, loss: "x" } })],
     // the copy counts more records than there are: some were deleted (the upgrade that drops the old format, another tab's clear)
     ["counts records that were deleted", (c) => ({ ...c, n: c.n + 7 })],

@@ -2,14 +2,15 @@
 
 /** Minimal accessible SVG charts (no dependency). */
 
-export function LineChart({ values, labels, height = 120, max = 100, label }: { values: (number | null)[]; labels?: string[]; height?: number; max?: number; label: string }) {
+/** `min`..`max` is the vertical range (0..100 unless given) */
+export function LineChart({ values, labels, height = 120, min = 0, max = 100, label }: { values: (number | null)[]; labels?: string[]; height?: number; min?: number; max?: number; label: string }) {
   const w = 320;
   const pad = { l: 28, r: 8, t: 8, b: 18 };
   const iw = w - pad.l - pad.r;
   const ih = height - pad.t - pad.b;
   const n = values.length;
   const x = (i: number) => pad.l + (n <= 1 ? iw / 2 : (i / (n - 1)) * iw);
-  const y = (v: number) => pad.t + ih - (v / max) * ih;
+  const y = (v: number) => pad.t + ih - ((v - min) / (max - min)) * ih;
   const pts = values.map((v, i) => (v === null ? null : [x(i), y(v)] as const));
   let d = "";
   let pen = false;
@@ -21,7 +22,7 @@ export function LineChart({ values, labels, height = 120, max = 100, label }: { 
     d += `${pen ? "L" : "M"}${p[0].toFixed(1)} ${p[1].toFixed(1)} `;
     pen = true;
   }
-  const ticks = [0, max / 2, max];
+  const ticks = [min, (min + max) / 2, max];
   return (
     <svg role="img" aria-label={label} viewBox={`0 0 ${w} ${height}`} className="w-full">
       {ticks.map((tk) => (

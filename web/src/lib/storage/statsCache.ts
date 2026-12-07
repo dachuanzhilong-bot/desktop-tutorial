@@ -19,6 +19,8 @@
  */
 import type { Grade } from "../practice/grading";
 import type { SpotType } from "../solution/types";
+import { addRating, emptyRating, isRating } from "./rating";
+import type { Rating } from "./rating";
 import { accAdd, dayKey, emptyAcc, heatCell, seriesOf, startOfDay, streakOf, summaryOf, weakestCells } from "./stats";
 import type { Acc, DayPoint, HeatCell, Summary } from "./stats";
 import type { Attempt, Repo } from "./types";
@@ -47,6 +49,11 @@ export interface StatsCache {
   cells: { seat: number; spot: SpotType; acc: Acc }[];
   /** the notebook: the latest mistakes and blunders, one per solution, position and hand, newest first */
   mistakes: Attempt[];
+  /**
+   * the rating (lib/storage/rating.ts, REFACTOR_PLAN 5-9). Added later: a copy saved before it existed has none and
+   * is made again from every record once (`usable`).
+   */
+  rating: Rating;
 }
 
 const timeZone = () => {
@@ -58,7 +65,7 @@ const timeZone = () => {
 };
 
 export function emptyStats(): StatsCache {
-  return { v: 1, tz: timeZone(), n: 0, lastId: 0, total: emptyAcc(), grades: { best: 0, correct: 0, inaccurate: 0, mistake: 0, blunder: 0 }, days: {}, cells: [], mistakes: [] };
+  return { v: 1, tz: timeZone(), n: 0, lastId: 0, total: emptyAcc(), grades: { best: 0, correct: 0, inaccurate: 0, mistake: 0, blunder: 0 }, days: {}, cells: [], mistakes: [], rating: emptyRating() };
 }
 
 const mistakeKey = (a: Attempt) => `${a.solution}:${a.pos}:${a.hand}`;
@@ -93,6 +100,7 @@ export function addToStats(c: StatsCache, a: Attempt): void {
   if (!cell) c.cells.push((cell = { seat: a.seat, spot: a.spot, acc: emptyAcc() }));
   accAdd(cell.acc, a);
   addMistake(c.mistakes, a);
+  addRating(c.rating, a);
 }
 
 /** the totals of `list` (in id order) made from nothing */
@@ -114,6 +122,7 @@ function usable(v: unknown): v is StatsCache {
   if (!Number.isInteger(c.n) || !Number.isFinite(c.lastId) || !isAcc(c.total)) return false;
   if (!c.grades || typeof c.grades !== "object" || !c.days || typeof c.days !== "object") return false;
   if (!Array.isArray(c.cells) || !c.cells.every((x) => x && isAcc(x.acc)) || !Array.isArray(c.mistakes)) return false;
+  if (!isRating(c.rating)) return false;
   return Object.values(c.days).every(isAcc);
 }
 
@@ -175,3 +184,6 @@ export const statsToday = (c: StatsCache, now: number): number => c.days[dayKey(
 
 /** the notebook (`recentMistakes(all, limit)` for limit <= NOTEBOOK_SIZE) */
 export const statsMistakes = (c: StatsCache, limit = NOTEBOOK_SIZE): Attempt[] => c.mistakes.slice(0, limit);
+
+/** the rating (`ratingOf(all)`) */
+export const statsRating = (c: StatsCache): Rating => c.rating;
