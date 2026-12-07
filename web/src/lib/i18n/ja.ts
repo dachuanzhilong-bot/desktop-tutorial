@@ -193,6 +193,13 @@ export const ja = {
   "grade.inaccurate.desc": "EV損失 0.2bb まで",
   "grade.mistake.desc": "EV損失 0.6bb まで",
   "grade.blunder.desc": "EV損失 0.6bb 超",
+  "evc.title": "アクションごとのEV",
+  "evc.titleCombo": "アクションごとのEV（{combo}）",
+  "evc.action": "アクション",
+  "evc.diff": "最善との差",
+  "evc.grade": "練習での判定",
+  "evc.hint": "EVの高い順。練習でそのアクションを選んだときのEV損失と判定（採点と同じ数字）",
+  "evc.pickCombo": "コンボを押すと、そのコンボのEVを比べる。練習はコンボごとに採点する",
 
   "stats.title": "成績",
   "stats.subtitle": "学習の積み重ねを見える化",
