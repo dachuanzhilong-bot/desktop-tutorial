@@ -54,7 +54,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
-use tessera_solver::allcards::{run_iterations, run_until, Checkpoints, Looks, Plan};
+use tessera_solver::allcards::{checked_exploitability, run_iterations, run_until, Checkpoints, Looks, Plan};
 use tessera_solver::cards::{class_info, RANK_CHARS, NUM_CLASSES};
 use tessera_solver::postflop::*;
 use tessera_solver::scenarios::{combo_ranges, pre_dir, Scenario, CANDIDATES, SCENARIOS};
@@ -245,6 +245,15 @@ fn stats_on_disk(out: &str, scs: &[&Scenario], tasks: &[(usize, usize)]) -> Vec<
         .collect()
 }
 
+/// Stop the whole run, writing nothing for this flop: the solver's numbers broke (NaN; 2026-12-06 on the PC a memory
+/// error made G1 read 0 and the flop was written as reached).  Exit code 1, so `pc.sh` runs the job again, from the
+/// checkpoint before the broken one (`run_until` removed that one).
+fn broken(scenario: &str, flop: usize, why: &str) -> ! {
+    eprintln!("{} flop {:2} {:<9} STOPPED, nothing written for this flop: {}", scenario, flop, FLOPS[flop], why);
+    eprintln!("the numbers are broken (most likely a memory error of the machine); running the same command again continues from the last good checkpoint");
+    std::process::exit(1);
+}
+
 fn main() {
     #[cfg(target_arch = "x86_64")]
     #[allow(deprecated)]
@@ -425,9 +434,13 @@ fn main() {
                     let pot = sc.pot;
                     let mut g1 = |s: &mut Solver| -> f32 {
                         s.finalize_avg();
-                        100.0 * s.exploitability() / pot
+                        100.0 * checked_exploitability(s) / pot
                     };
-                    let info = run_until(&mut solver, &Looks { reset_at: avg_restart, check_every, max_iters, target: g1_target }, ck.as_ref(), if checkpoint.is_empty() { 0 } else { checkpoint_every }, &mut g1, &mut log).expect("checkpoint IO");
+                    let info = match run_until(&mut solver, &Looks { reset_at: avg_restart, check_every, max_iters, target: g1_target }, ck.as_ref(), if checkpoint.is_empty() { 0 } else { checkpoint_every }, &mut g1, &mut log) {
+                        Ok(info) => info,
+                        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => broken(sc.id, fi, &e.to_string()),
+                        Err(e) => panic!("checkpoint IO: {}", e),
+                    };
                     if info.resumed_from > 0 {
                         eprintln!("{} flop {:2} {:<9} resumed from iteration {}", sc.id, fi, FLOPS[fi], info.resumed_from);
                     }
@@ -455,7 +468,10 @@ fn main() {
                 let t_iter = (t.elapsed().as_secs_f32() - t_build) / done_iters.max(1) as f32;
                 eprintln!("{} flop {:2} {:<9} {} iterations: {:.2} s/iteration, peak RSS {}", sc.id, fi, FLOPS[fi], done_iters, t_iter, peak_rss());
                 solver.finalize_avg();
-                let expl = solver.exploitability();
+                let expl = checked_exploitability(&mut solver);
+                if !expl.is_finite() {
+                    broken(sc.id, fi, &format!("the exploitability is {}", expl));
+                }
                 // v3 holds the flop and turn nodes only: with the river's average kept (--g1-target) the river nodes' evaluations
                 // would not fit in memory (1.7 million nodes; the process was killed, exit code 137, on a 32 GB machine)
                 let ev = if all_cards { solver.evaluate_upstream() } else { solver.evaluate() };
