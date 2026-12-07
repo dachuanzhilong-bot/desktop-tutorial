@@ -6,12 +6,14 @@ import { PlayingCard } from "@/components/PlayingCard";
 import { ApproxNote } from "@/components/ApproxNote";
 import { SolutionGate } from "@/components/SolutionGate";
 import { ReviewTabs } from "@/components/analyze/ReviewTabs";
+import { DecisionRow, useManifestOf } from "@/components/analyze/DecisionRow";
 import { GradeBadge } from "@/components/practice/ResultPanel";
 import { analyzeHand, effectiveStack, MAX_STACK, MIN_STACK } from "@/lib/analyze/match";
-import type { DecisionInfo } from "@/lib/analyze/match";
-import { filterHands, HandFilter, mistakeSolution, practiceItems, solutionOf, summarize, weakSpots } from "@/lib/analyze/aggregate";
+import { filterHands, HAND_MIN_LOSSES, HAND_PERIODS, HAND_STREETS, mistakeSolution, practiceItems, solutionOf, spotsIn, summarize, weakSpots } from "@/lib/analyze/aggregate";
+import type { HandFilter, HandPeriod, HandStreet } from "@/lib/analyze/aggregate";
 import { normalizeHand, SEAT_NAMES } from "@/lib/analyze/normalize";
 import { parseHandBlock, splitHandBlocks } from "@/lib/analyze/parse";
+import { replayHref } from "@/lib/analyze/replay";
 import type { ParsedHand } from "@/lib/analyze/parse";
 import { reasonText } from "@/lib/analyze/reasons";
 import type { Key } from "@/lib/i18n/ja";
@@ -25,9 +27,8 @@ import { depthOf, nearestDepth } from "@/lib/solution/loader";
 import { rakeOf } from "@/lib/solution/catalog";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useSolutionStore } from "@/lib/solution/context";
-import { actionLabel, fmtBB, stateAt } from "@/lib/solution/tree";
-import { ActionKind } from "@/lib/solution/types";
-import type { Manifest, SpotType } from "@/lib/solution/types";
+import { SPOT_TYPES } from "@/lib/solution/types";
+import type { SpotType } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { StoredHand } from "@/lib/storage/types";
@@ -73,7 +74,7 @@ function Analyze({ store }: { store: SolutionStore }) {
   const cancelled = useRef(false);
   const [report, setReport] = useState<Report | null>(null);
   const [paste, setPaste] = useState("");
-  const [filter, setFilter] = useState<HandFilter>({ seat: null, mistakesOnly: true, spot: null, sort: "loss" });
+  const [filter, setFilter] = useState<HandFilter>({ seat: null, mistakesOnly: true, spot: null, sort: "loss", period: "all", minLoss: 0, street: "any" });
   const [shown, setShown] = useState(PAGE);
   const [note, setNote] = useState("");
 
@@ -179,6 +180,7 @@ function Analyze({ store }: { store: SolutionStore }) {
   const summary = useMemo(() => summarize(list), [list]);
   const weak = useMemo(() => weakSpots(list), [list]);
   const view = useMemo(() => filterHands(list, filter), [list, filter]);
+  const spots = useMemo(() => spotsIn(list, SPOT_TYPES), [list]);
 
   const makeSet = async (seat?: number, spot?: SpotType) => {
     // one solution (stack depth) per set: the one with the most mistakes
@@ -338,11 +340,45 @@ function Analyze({ store }: { store: SolutionStore }) {
                   </option>
                 ))}
               </select>
+              <select aria-label={t("analyze.f.spot")} data-testid="hh-f-spot" value={filter.spot ?? ""} onChange={(e) => setFilter({ ...filter, spot: e.target.value === "" ? null : (e.target.value as SpotType) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                <option value="">
+                  {t("analyze.f.spot")}: {t("analyze.f.all")}
+                </option>
+                {spots.map((s) => (
+                  <option key={s} value={s}>
+                    {t(`spot.${s}` as Key)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.street")} data-testid="hh-f-street" value={filter.street ?? "any"} onChange={(e) => setFilter({ ...filter, street: e.target.value as HandStreet })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_STREETS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === "any" ? `${t("analyze.f.street")}: ${t("analyze.f.all")}` : t(`analyze.f.street.${s}` as Key)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.minLoss")} data-testid="hh-f-loss" value={filter.minLoss ?? 0} onChange={(e) => setFilter({ ...filter, minLoss: Number(e.target.value) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_MIN_LOSSES.map((x) => (
+                  <option key={x} value={x}>
+                    {t("analyze.f.minLoss")}: {x === 0 ? t("analyze.f.all") : t("analyze.f.minLossAt", { n: x })}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.period")} data-testid="hh-f-period" value={filter.period ?? "all"} onChange={(e) => setFilter({ ...filter, period: e.target.value as HandPeriod })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_PERIODS.map((p) => (
+                  <option key={p} value={p}>
+                    {t("analyze.f.period")}: {p === "all" ? t("analyze.f.all") : t(`analyze.f.period.${p}` as Key)}
+                  </option>
+                ))}
+              </select>
               <select aria-label="sort" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value as HandFilter["sort"] })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
                 <option value="loss">{t("analyze.sort.loss")}</option>
                 <option value="recent">{t("analyze.sort.recent")}</option>
               </select>
             </div>
+            <p className="text-sm text-muted" data-testid="hh-count" aria-live="polite">
+              {view.length === 0 ? t("analyze.f.none") : t("analyze.f.count", { n: view.length })}
+            </p>
             <ul className="space-y-3" data-testid="hh-list">
               {view.slice(0, shown).map((h) => (
                 <HandCard key={h.id} h={h} onChange={refresh} />
@@ -371,29 +407,6 @@ function Analyze({ store }: { store: SolutionStore }) {
       )}
     </div>
   );
-}
-
-/** the manifest of the solution a stored hand was graded against (needed for action names) */
-function useManifestOf(solution: string): Manifest | null {
-  const { getStore } = useSolutionStore();
-  const [m, setM] = useState<Manifest | null>(null);
-  useEffect(() => {
-    let alive = true;
-    getStore(depthOf(solution), rakeOf(solution))
-      .then((s) => alive && setM(s.manifest))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [solution, getStore]);
-  return m;
-}
-
-function actionText(m: Manifest, nodeId: number, idx: number, t: (k: Key) => string): string {
-  const node = m.nodes[nodeId];
-  const a = node.actions[idx];
-  const base = actionLabel(a, node.actor, stateAt(m, nodeId), t);
-  return a.kind >= ActionKind.Raise ? `${base} ${fmtBB(a.to)}` : base;
 }
 
 function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
@@ -444,6 +457,9 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
             {t("analyze.openStudy")}
           </Link>
         )}
+        <Link href={replayHref(h.id)} data-testid="hh-replay" className="min-h-tap rounded-control border border-line px-3 py-2 text-sm font-semibold">
+          {t("analyze.replay")}
+        </Link>
         {a.flopLink && (
           <button type="button" data-testid="hh-solve" onClick={openSolve} title={t("analyze.solveHint", { pot: a.flopLink.pot, stack: a.flopLink.stack })} className="min-h-tap rounded-control border border-accent px-3 text-sm font-bold text-accent-text">
             {t("analyze.openSolve")}
@@ -461,73 +477,6 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
         </button>
       </div>
       {!a.flopLink && h.hand.board.length >= 3 && <p className="text-xs text-muted">{t("analyze.noPostflop")}</p>}
-    </li>
-  );
-}
-
-function DecisionRow({ d, m }: { d: DecisionInfo; m: Manifest | null }) {
-  const { t } = useSettings();
-  const tt = t as (k: Key) => string;
-  if (!m) return <li className="rounded-control bg-surface-2 p-2 text-sm text-muted">…</li>;
-  // the decision's node in today's data, by its position key
-  const nodeId = currentPreflopNode(m, d);
-  // today's data does not have this decision: the grade and the loss still count, the action names cannot be shown
-  if (nodeId === null || !m.nodes[nodeId] || m.nodes[nodeId].actions.length !== d.stats.length)
-    return (
-      <li className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control bg-surface-2 p-2">
-        <GradeBadge grade={d.grade} />
-        <span className="text-sm text-muted">{t(`spot.${d.spot}` as Key)}</span>
-        {d.evLoss > 0.005 && <span className="ml-auto font-bold tabular-nums">{t("analyze.loss", { n: d.evLoss.toFixed(2) })}</span>}
-      </li>
-    );
-  const acts = m.nodes[nodeId].actions;
-  return (
-    <li className="rounded-control bg-surface-2 p-2">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <GradeBadge grade={d.grade} />
-        <span className="text-sm">
-          <span className="text-muted">{t(`spot.${d.spot}` as Key)} · </span>
-          {t("analyze.you")}: <b>{actionText(m, nodeId, d.chosen, tt)}</b> ({Math.round(d.stats[d.chosen].freq * 100)}%)
-          {d.best !== d.chosen && (
-            <>
-              {" · "}
-              {t("analyze.solution")}: <b>{actionText(m, nodeId, d.best, tt)}</b> ({Math.round(d.stats[d.best].freq * 100)}%)
-            </>
-          )}
-        </span>
-        {d.evLoss > 0.005 && <span className="ml-auto font-bold tabular-nums">{t("analyze.loss", { n: d.evLoss.toFixed(2) })}</span>}
-      </div>
-      {d.sizeNote && <p className="mt-1 text-xs text-muted">{t("analyze.sizeNote", { real: fmtBB(d.sizeNote.real), tree: fmtBB(d.sizeNote.tree) })}</p>}
-      <details className="mt-1">
-        <summary className="min-h-tap cursor-pointer text-xs font-semibold text-muted">{t("analyze.details")}</summary>
-        <table className="mt-1 w-full text-sm">
-          <thead>
-            <tr className="text-left text-xs text-muted">
-              <th scope="col" className="font-semibold">
-                {t("analyze.col.action")}
-              </th>
-              <th scope="col" className="text-right font-semibold">
-                {t("analyze.col.freq")}
-              </th>
-              <th scope="col" className="text-right font-semibold">
-                {t("analyze.col.ev")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {acts.map((_, i) => (
-              <tr key={i} className={i === d.chosen ? "font-bold" : ""}>
-                <th scope="row" className="py-0.5 text-left font-inherit">
-                  {actionText(m, nodeId, i, tt)}
-                  {i === d.chosen ? " ◀" : ""}
-                </th>
-                <td className="text-right tabular-nums">{Math.round(d.stats[i].freq * 100)}%</td>
-                <td className="text-right tabular-nums">{d.stats[i].ev.toFixed(2)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </details>
     </li>
   );
 }

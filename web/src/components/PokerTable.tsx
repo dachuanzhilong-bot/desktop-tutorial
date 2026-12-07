@@ -5,7 +5,7 @@ import { buttonSeat, seatSpot, tableLayout } from "@/lib/solution/seats";
 import { fmtBB } from "@/lib/solution/tree";
 import type { PublicState } from "@/lib/solution/types";
 import { FlippingCard } from "./FlippingCard";
-import { CardBack } from "./PlayingCard";
+import { CardBack, PlayingCard } from "./PlayingCard";
 
 interface Props {
   seats: readonly string[];
@@ -20,9 +20,15 @@ interface Props {
   /** the button's seat; by default the one of a table of seats.length (lib/solution/seats.ts) */
   dealer?: number;
   potLabel: string;
+  /** chips behind by seat, when the seats started with different stacks (the replay of a hand); default `stack` minus the bet */
+  stacks?: number[];
+  /** cards shown at showdown by seat */
+  shown?: (readonly [Card, Card] | null)[];
+  /** seats nobody sits on: not drawn */
+  absent?: boolean[];
 }
 
-export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel }: Props) {
+export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, shown, absent }: Props) {
   const reduce = useReducedMotion();
   const n = seats.length;
   // where each seat and its bet sit: from the number of seats, the hero at the bottom (lib/solution/seats.ts)
@@ -40,6 +46,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
       </div>
 
       {Array.from({ length: n }, (_, i) => {
+        if (absent?.[i]) return null;
         const p = seatSpot(layout, i, hero);
         const bet = state.inv[i];
         const folded = state.folded[i];
@@ -66,11 +73,19 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
             </AnimatePresence>
             {/* seat */}
             <div className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${p.x}%`, top: `${p.y}%` }}>
-              {!isHero && !folded && (
-                <div className="mb-0.5 flex justify-center gap-0.5" aria-hidden>
-                  <CardBack />
-                  <CardBack />
+              {!isHero && shown?.[i] ? (
+                <div className="mb-0.5 flex justify-center gap-0.5">
+                  <PlayingCard card={shown[i]![0]} size="sm" />
+                  <PlayingCard card={shown[i]![1]} size="sm" />
                 </div>
+              ) : (
+                !isHero &&
+                !folded && (
+                  <div className="mb-0.5 flex justify-center gap-0.5" aria-hidden>
+                    <CardBack />
+                    <CardBack />
+                  </div>
+                )
               )}
               {isHero && heroCards && (
                 <div className="mb-1 flex justify-center gap-1">
@@ -84,7 +99,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                 } ${folded ? "opacity-40" : ""}`}
               >
                 <div className="text-xs font-extrabold">{seats[i]}</div>
-                <div className="text-[0.68rem] font-semibold opacity-85">{fmtBB(Math.max(0, stack - bet))}</div>
+                <div className="text-[0.68rem] font-semibold opacity-85">{fmtBB(Math.max(0, stacks ? stacks[i] : stack - bet))}</div>
                 {i === button && (
                   <span aria-label="Dealer" className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-white text-[0.65rem] font-extrabold text-black shadow">
                     D

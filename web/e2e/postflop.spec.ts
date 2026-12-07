@@ -239,6 +239,23 @@ test.describe("postflop practice", () => {
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
   });
 
+  test("with the sizes grouped, a spot never asks two bet sizes (REFACTOR_PLAN 5-2)", async ({ page }) => {
+    await page.goto("/practice/");
+    await page.getByTestId("mode-postSpot").click();
+    await page.getByTestId("toggle-grouped").click();
+    await page.getByTestId("start-practice").click();
+    const bar = page.getByRole("group", { name: "Actions" });
+    for (let i = 0; i < 4; i++) {
+      await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+      // one bet (raise) at most: no second size, and an all-in only where it is the only bet
+      await expect(bar.getByTestId("action-2-1")).toHaveCount(0);
+      if (await bar.getByTestId("action-2").count()) await expect(bar.getByTestId("action-3")).toHaveCount(0);
+      await page.locator('[data-testid^="action-"]').last().click();
+      await expect(page.getByTestId("result")).toBeVisible();
+      await page.getByTestId("next-hand").click();
+    }
+  });
+
   test("the RNG mode works for postflop spots", async ({ page }) => {
     await page.goto("/practice/");
     await page.getByTestId("mode-postSpot").click();

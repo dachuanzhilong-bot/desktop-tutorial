@@ -29,6 +29,7 @@ import type { EdgeLabel } from "../postflop/replay";
 import type { PostConfig } from "../postflop/types";
 import type { Answered, DrillPhase } from "../practice/drill";
 import { buildQuestion, judge } from "../practice/engine";
+import { groupQuestion } from "../practice/sizeGroups";
 import type { Question } from "../practice/engine";
 import { classByName, NUM_CLASSES } from "../poker/hands";
 import { MemoryRepo } from "../storage/memory";
@@ -399,5 +400,47 @@ describe("post-flop drill: the table", () => {
     // a fold ends a hand on the table: the folded player and the moves are shown
     const folds = rounds.filter((r) => r.steps.some((s: PStep) => s.label?.key === "fold"));
     for (const r of folds) expect(postTableView(r, r.steps.length, "handEnd", null).foldedP).not.toBeNull();
+  });
+});
+
+describe("post-flop drill: the bet sizes answered together (REFACTOR_PLAN 5-2)", () => {
+  /** decisions with two bets or raises or more, in the shipped flops */
+  const multi = FLOPS.slice(0, 3).flatMap((flop) => decisions(flop).filter((n) => n.edges.filter((e) => e.kind >= 2).length >= 2).map((n) => ({ flop, n })));
+
+  it("every decision with several sizes asks one bet (raise), graded on the sizes together", () => {
+    // today's data: one or two sizes a street (more come with REFACTOR_PLAN 3-4)
+    expect(multi.length).toBeGreaterThanOrEqual(10);
+    const d = drill({ grouped: true });
+    for (const { flop, n } of multi) {
+      const plain = roundAt(flop, n.id);
+      const r = { ...plain, q: groupQuestion(plain.q!, n.edges.map((e) => e.kind)) };
+      const bets = n.edges.flatMap((e, i) => (e.kind >= 2 ? [i] : []));
+      expect(r.q.stats).toHaveLength(n.edges.length - bets.length + 1);
+      const g = r.q.grouped!.groups.findIndex((x) => x.length > 1);
+      expect(r.q.grouped!.groups[g]).toEqual(bets);
+      const o = d.answer(r, g);
+      const best = bets.reduce((b, i) => (plain.q!.stats[i].ev > plain.q!.stats[b].ev + 1e-9 ? i : b));
+      expect(o.action).toBe(best);
+      expect(o.nextNode).toBe(n.edges[best].code >= 0 ? n.edges[best].code : null);
+      expect(o.j.evLoss).toBeCloseTo(Math.max(0, Math.max(...plain.q!.stats.map((s) => s.ev)) - plain.q!.stats[best].ev), 9);
+      expect(d.shortcuts(r).r).toBe(g);
+      // the table shows the size the hand went on with
+      expect(postTableView(r, r.steps.length, "answered", o.action).last[n.actor]).toEqual(labelEdge(flop, n.id, best));
+    }
+  });
+
+  it("a dealt question is grouped, and the record says so", async () => {
+    const repo = new MemoryRepo();
+    const d = drill({ grouped: true }, 5, repo);
+    let r = (await d.start())!;
+    for (let i = 0; i < 30 && !r.q!.grouped; i++) r = (await d.start())!;
+    expect(r.q!.grouped).toBeDefined();
+    const g = r.q!.grouped!.groups.findIndex((x) => x.length > 1);
+    const o = d.answer(r, g);
+    d.record(r, settle(o));
+    await new Promise((res) => setTimeout(res, 0));
+    const [att] = await repo.allAttempts();
+    expect(att).toMatchObject({ chosen: o.action, grouped: true });
+    expect(r.flop.nodes[r.q!.nodeId].edges[att.chosen].kind).toBeGreaterThanOrEqual(2);
   });
 });

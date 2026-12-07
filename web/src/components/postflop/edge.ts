@@ -1,8 +1,12 @@
 "use client";
 import { useCallback } from "react";
 import type { Tone } from "@/components/RangeGrid";
+import { ActionKind } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
 import type { EdgeLabel } from "@/lib/postflop/replay";
+
+/** the action kind of a post-flop edge kind (0 fold, 1 check/call, 2 bet/raise, 3 all-in) */
+export const KIND_ACTION = [ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.AllIn];
 
 export function edgeTone(l: EdgeLabel): Tone {
   switch (l.key) {

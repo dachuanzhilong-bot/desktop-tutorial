@@ -59,6 +59,11 @@ const OVAL = { cx: 50, cy: 44, rx: 41, ry: 33 } as const;
 const BET = { cx: 50, cy: 42, pull: 0.55 } as const;
 /** the hero's chips go beside the hole cards instead */
 const HERO_BET = { x: 72, y: 62 } as const;
+/**
+ * the seat straight across from the hero (an even number of seats): its chips go to the right of its box, because
+ * between it and the pot they covered the seat's last action ("Raise 2.5")
+ */
+const ACROSS_BET = { dx: 17, dy: 5 } as const;
 
 /**
  * Seat spots of an n-seat table as seen by the hero: index k = k seats clockwise from the hero, the hero (k = 0) at the
@@ -70,7 +75,13 @@ export function tableLayout(n: number): SeatSpot[] {
     const a = (90 + k * step) * (Math.PI / 180);
     const x = OVAL.cx + OVAL.rx * Math.cos(a);
     const y = OVAL.cy + OVAL.ry * Math.sin(a);
-    const bet = k === 0 ? { betX: HERO_BET.x, betY: HERO_BET.y } : { betX: BET.cx + (x - BET.cx) * BET.pull, betY: BET.cy + (y - BET.cy) * BET.pull };
+    const across = n % 2 === 0 && k === n / 2;
+    const bet =
+      k === 0
+        ? { betX: HERO_BET.x, betY: HERO_BET.y }
+        : across
+          ? { betX: x + ACROSS_BET.dx, betY: y + ACROSS_BET.dy }
+          : { betX: BET.cx + (x - BET.cx) * BET.pull, betY: BET.cy + (y - BET.cy) * BET.pull };
     return { x, y, ...bet };
   });
 }

@@ -15,6 +15,7 @@ import { loadFlop, loadIndex, PfIndex } from "@/lib/postflop/loader";
 import { riverLayer } from "@/lib/postflop/riverSolver";
 import { labelEdge } from "@/lib/postflop/replay";
 import type { PostConfig } from "@/lib/postflop/types";
+import { mergeAnswers } from "@/lib/practice/sizeGroups";
 import { useDrillSession } from "@/lib/practice/useDrillSession";
 import { useSettings } from "@/lib/settings";
 import { ActionKind } from "@/lib/solution/types";
@@ -55,28 +56,32 @@ export function PostSession({ config, repo, onExit }: { config: PostConfig; repo
   // what the table shows right now
   const view = useMemo(() => {
     if (!round) return null;
-    const v = postTableView(round, shown, phase, answer ? answer.j.chosen : null);
+    const v = postTableView(round, shown, phase, answer ? answer.action : null);
     return { ...v, last: v.last.map((l) => (l ? edgeText(l) : null)) };
   }, [round, shown, phase, answer, edgeText]);
 
+  // one entry per answer: per action, or with the sizes grouped (REFACTOR_PLAN 5-2) the bets (raises) as one, named without a size
   const actions: GridAction[] = useMemo(() => {
     if (!round?.q) return [];
     const flop = round.flop;
     const node = flop.nodes[round.q.nodeId];
-    return node.edges.map((e, i) => {
-      const l = labelEdge(flop, node.id, i);
-      return { kind: KIND[e.kind], tone: edgeTone(l), label: edgeText(l) };
-    });
-  }, [round, edgeText]);
+    const labels = node.edges.map((_, i) => labelEdge(flop, node.id, i));
+    const perEdge = node.edges.map((e, i) => ({ kind: KIND[e.kind], tone: edgeTone(labels[i]), label: edgeText(labels[i]) }));
+    // a decision either bets (nothing to call) or raises a bet
+    const bets = labels.some((l) => l.key === "bet");
+    return mergeAnswers(perEdge, round.q, (ms) => ({ ...ms[0], label: t(bets ? "pf.bet" : "pf.raise") }));
+  }, [round, edgeText, t]);
 
   const barActions: BarAction[] = useMemo(() => {
     if (!round?.q) return [];
     const node = round.flop.nodes[round.q.nodeId];
     let raise = 0;
-    return node.edges.map((e, i) => ({
-      ...actions[i],
+    const keys = node.edges.map((e, i) => (e.kind === 0 ? "F" : e.kind === 1 ? "C" : e.kind === 3 ? "A" : raise++ === 0 ? "R" : String(i + 1)));
+    const answerKeys = mergeAnswers(keys, round.q, () => "R");
+    return actions.map((a, i) => ({
+      ...a,
       to: 0,
-      key: e.kind === 0 ? "F" : e.kind === 1 ? "C" : e.kind === 3 ? "A" : raise++ === 0 ? "R" : String(i + 1),
+      key: answerKeys[i],
       hint: hintIdx === i ? `${Math.round(round.q!.stats[i].freq * 100)}%` : null,
     }));
   }, [round, actions, hintIdx]);
