@@ -5,7 +5,8 @@ import { PlayingCard } from "@/components/PlayingCard";
 import { ApproxNote } from "@/components/ApproxNote";
 import { ActionLegend, GridAction, GridMode, RangeGrid } from "@/components/RangeGrid";
 import { Skeleton, GridSkeleton } from "@/components/Skeleton";
-import { edgeTone, useEdgeText } from "@/components/postflop/edge";
+import { edgeTone, KIND_ACTION, useEdgeText } from "@/components/postflop/edge";
+import { TurnReport } from "@/components/postflop/TurnReport";
 import { Histogram } from "@/components/Charts";
 import { EvCompare } from "@/components/EvCompare";
 import { Term } from "@/components/Term";
@@ -13,8 +14,7 @@ import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { classInfo } from "@/lib/poker/hands";
 import type { Key } from "@/lib/i18n/ja";
 import { useSettings } from "@/lib/settings";
-import { ActionKind } from "@/lib/solution/types";
-import { toClassSolution, mixOf, rangeCombos } from "@/lib/postflop/aggregate";
+import { toClassSolution, mixOf, rangeCombos, rangeEquity } from "@/lib/postflop/aggregate";
 import { postflopBreakdown } from "@/lib/postflop/breakdown";
 import { CATEGORY_IDS, CategoryId, classify, matchesCategory } from "@/lib/postflop/categories";
 import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib/postflop/combos";
@@ -27,7 +27,6 @@ import { fmtBB } from "@/lib/solution/tree";
 import { haptic } from "@/lib/util/haptics";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
-const KIND_ACTION = [ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.AllIn];
 
 export function BoardCards({ board, size = "sm" }: { board: number[]; size?: "sm" | "tbl" }) {
   return (
@@ -105,16 +104,11 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   const eqBins = useMemo(() => {
     if (!d) return null;
     const bins = new Array(10).fill(0);
-    let tot = 0;
-    let acc = 0;
     for (let h = 0; h < NC; h++) {
       const w = d.weight[h];
-      if (!w) continue;
-      bins[Math.min(9, Math.floor(d.eq[h] * 10))] += w;
-      tot += w;
-      acc += w * d.eq[h];
+      if (w) bins[Math.min(9, Math.floor(d.eq[h] * 10))] += w;
     }
-    return { bins, mean: tot ? acc / tot : 0 };
+    return { bins, mean: rangeEquity(d) };
   }, [d]);
 
 
@@ -207,7 +201,9 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                 ))}
               </div>
             </section>
-          ) : (
+          ) : null}
+          {node.type === "chance" && !node.riverStart && <TurnReport flop={flop} chanceId={node.id} seat={seatName} go={go} />}
+          {node.riverStart || node.type === "chance" ? null : (
             <section aria-label={t("study.next")} className="space-y-2">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                 <h2 className="text-sm font-bold text-muted" data-testid="pf-actor">
