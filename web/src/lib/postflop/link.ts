@@ -40,13 +40,14 @@ export function linkedScenario(m: Manifest, nodeId: number, actionIndex: number,
 /**
  * When a preflop hand ends with a heads-up flop that the postflop solutions cover, returns the
  * config that continues the same hand on the flop (same seat, same hand class).
- * `nodeId` / `actionIndex`: the action that ended the preflop betting.
+ * `nodeId` / `actionIndex`: the action that ended the preflop betting. `rng`, `timer` and `grouped` (the bet sizes
+ * answered together, REFACTOR_PLAN 5-2) go on as the preflop drill had them.
  */
-export function postflopLink(m: Manifest, nodeId: number, actionIndex: number, heroSeat: number, heroClass: number, scenarios: readonly PfScenario[], rng: boolean, timer: number): PostConfig | null {
+export function postflopLink(m: Manifest, nodeId: number, actionIndex: number, heroSeat: number, heroClass: number, scenarios: readonly PfScenario[], rng: boolean, timer: number, grouped = false): PostConfig | null {
   const sc = linkedScenario(m, nodeId, actionIndex, scenarios);
   if (!sc?.pre) return null;
   const seat = m.players[heroSeat];
   const hero = seat === sc.pre.oopSeat ? HERO_OOP : seat === sc.pre.ipSeat ? HERO_IP : null;
   if (hero === null) return null;
-  return { kind: "through", scenario: sc.id, hero, streets: [...ALL_STREETS], rng, timer, flop: null, heroClass };
+  return { kind: "through", scenario: sc.id, hero, streets: [...ALL_STREETS], rng, timer, flop: null, heroClass, ...(grouped ? { grouped: true } : {}) };
 }

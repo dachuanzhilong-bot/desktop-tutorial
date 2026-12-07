@@ -44,6 +44,11 @@ interface AnswerBase {
   rng: boolean;
   timeout: boolean;
   hint: boolean;
+  /**
+   * the bet sizes were answered together (REFACTOR_PLAN 5-2): `chosen` and `best` are then the sizes the answers stood
+   * for (their best EV; lib/practice/sizeGroups.ts), and the grade is of the grouped answer
+   */
+  grouped?: boolean;
   /** epoch ms of the answer: `ts` of the record and the clock of spaced repetition */
   now: number;
 }
@@ -105,6 +110,8 @@ function attemptOf(input: AnswerInput, { ref, seat, spot }: ReturnType<typeof pl
       rng: input.rng,
       timeout: input.timeout,
       hint: input.hint,
+      // only when it is so: a record of the sizes answered one by one is written as it always was
+      ...(input.grouped ? { grouped: true } : {}),
     },
     ref,
   );

@@ -8,7 +8,7 @@ import type { Key } from "../i18n/ja";
 import { allSeats } from "../solution/seats";
 import { applyAction, initialState, stateAt } from "../solution/tree";
 import { ActionKind, Terminal } from "../solution/types";
-import type { PublicState } from "../solution/types";
+import type { NodeSolution, PublicState } from "../solution/types";
 import type { Repo } from "../storage/types";
 import { newId } from "../util/id";
 import { shuffle, weightedPick } from "../util/rng";
@@ -16,6 +16,7 @@ import type { AnswerOutcome, DrillAdapter } from "./drill";
 import { buildQuestion, judge, NodeSource, PendingStep, playOutOpponents, Question, stepsTo } from "./engine";
 import { preflopRef } from "./position";
 import { recordAnswer } from "./record";
+import { actionOf, answerKeys, answerOf, groupQuestion } from "./sizeGroups";
 import { candidateNodes, pickHand, pickNode, PracticeFilter } from "./sampler";
 import { SrsIndex } from "./srs";
 import type { SrsItem } from "./srs";
@@ -32,6 +33,8 @@ export interface PreflopRound {
 }
 
 export interface PreflopOutcome extends AnswerOutcome {
+  /** the decision's action taken: the answer itself, or with the sizes grouped the size it stands for (lib/practice/sizeGroups.ts) */
+  action: number;
   /** the table when the hero decided */
   before: PublicState;
   heroAfter: PublicState;
@@ -47,6 +50,8 @@ export interface PreflopDrillConfig {
   mode: "spot" | "hand";
   filter: PracticeFilter;
   rng: boolean;
+  /** the bet sizes are answered together (REFACTOR_PLAN 5-2, lib/practice/sizeGroups.ts) */
+  grouped?: boolean;
   fixed?: { nodeId: number; hand: number }[];
 }
 
@@ -72,6 +77,11 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
   let sessionId = "";
   let fixedOrder: number[] = [];
   let fixedPos = 0;
+  /** the question as it is answered: with the sizes grouped when the drill says so */
+  const ask = (nodeId: number, sol: NodeSolution, hand: number): Question => {
+    const q = buildQuestion(m, nodeId, sol, hand, rnd, config.rng);
+    return config.grouped ? groupQuestion(q, m.nodes[nodeId].actions.map((a) => a.kind)) : q;
+  };
 
   const round = (heroSeat: number, hand: number, cards: [Card, Card], queue: PendingStep[], q: Question): PreflopRound => ({ heroSeat, hand, cards, queue, startState: initialState(m), q, endedWith: null });
 
@@ -87,7 +97,7 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
       }
       const item = config.fixed[fixedOrder[fixedPos++]];
       const sol = await store.node(item.nodeId);
-      const q = buildQuestion(m, item.nodeId, sol, item.hand, rnd, config.rng);
+      const q = ask(item.nodeId, sol, item.hand);
       return round(m.nodes[item.nodeId].actor, item.hand, q.cards, stepsTo(m, item.nodeId), q);
     }
     if (!nodes.length) return null;
@@ -98,7 +108,7 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
       const pos = preflopRef(m, store.build, nodeId).pos;
       const hand = pickHand(sol, config.filter, rnd, (h) => srs.find(m.id, pos, h), now());
       if (sol.weight[hand] < 0.02 || !matchesFilter(hand, config.filter.hands)) continue;
-      const q = buildQuestion(m, nodeId, sol, hand, rnd, config.rng);
+      const q = ask(nodeId, sol, hand);
       return round(m.nodes[nodeId].actor, hand, q.cards, stepsTo(m, nodeId), q);
     }
     return null;
@@ -115,7 +125,7 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
       const out = await playOutOpponents(store, 0, heroSeat, rnd);
       if (out.heroNode === null) continue;
       const sol = await store.node(out.heroNode);
-      const q = { ...buildQuestion(m, out.heroNode, sol, hand, rnd, config.rng), cards };
+      const q = { ...ask(out.heroNode, sol, hand), cards };
       return round(heroSeat, hand, cards, out.steps, q);
     }
     return null;
@@ -132,12 +142,14 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
     answer(r, i) {
       const q = r.q!;
       const meta = m.nodes[q.nodeId];
-      const action = meta.actions[i];
+      const taken = actionOf(q, i);
+      const action = meta.actions[taken];
       const before = stateAt(m, q.nodeId);
       const ended = action.child < 0;
       const endKey: Key = action.child === -2 ? "term.pruned" : action.term === Terminal.Fold ? "term.fold" : action.term === Terminal.Flop ? "term.flop" : action.term === Terminal.FlopMulti ? "term.flopMulti" : "term.allin";
       return {
         j: judge(q, i),
+        action: taken,
         before,
         heroAfter: applyAction(before, meta.actor, action),
         nextNode: ended ? null : action.child,
@@ -152,7 +164,7 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
       let q: Question | null = null;
       if (out.heroNode !== null) {
         const sol = await store.node(out.heroNode);
-        q = { ...buildQuestion(m, out.heroNode, sol, r.hand, rnd, config.rng), cards: r.cards };
+        q = { ...ask(out.heroNode, sol, r.hand), cards: r.cards };
       }
       return { ...r, queue: out.steps, startState: a.heroAfter, q, endedWith: out.ended };
     },
@@ -168,13 +180,13 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
         const i = acts.findIndex((a) => a.kind === kind);
         if (i >= 0) out[key] = i;
       }
-      return out;
+      return answerKeys(out, r.q);
     },
 
     // time limit: fold, or the first action where folding is not on offer
     timeout(r) {
       const fold = m.nodes[r.q!.nodeId].actions.findIndex((a) => a.kind === ActionKind.Fold);
-      return fold >= 0 ? fold : 0;
+      return answerOf(r.q!, fold >= 0 ? fold : 0);
     },
 
     record(r, a) {
@@ -189,8 +201,9 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
         sessionId: (sessionId ||= newId("s-")),
         nodeId: q.nodeId,
         hand: q.hand,
-        chosen: a.j.chosen,
-        best: a.j.bestIndex,
+        chosen: a.action,
+        best: actionOf(q, a.j.bestIndex),
+        ...(q.grouped ? { grouped: true } : {}),
         grade: a.j.grade,
         evLoss: a.j.evLoss,
         score: a.score,
