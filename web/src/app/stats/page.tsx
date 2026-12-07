@@ -13,6 +13,7 @@ import { getRepo } from "@/lib/storage/idb";
 import { readIcmLog, summarizeIcm } from "@/lib/storage/icmLog";
 import { handLabel, resolveStudyHref } from "@/lib/storage/mistakes";
 import type { StudySources } from "@/lib/storage/mistakes";
+import { decodeFlop } from "@/lib/postflop/decode";
 import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
 import { riverLayer } from "@/lib/postflop/riverSolver";
 import { useSolutionStore } from "@/lib/solution/context";
@@ -76,6 +77,11 @@ export default function StatsPage() {
       flops: PF_INDEX.flops,
       flop: loadFlop,
       river: riverLayer(),
+      // a record of practice on a saved solve opens that solve (REFACTOR_PLAN 5-10)
+      solve: async (id) => {
+        const s = await getRepo().getSolve(id);
+        return s ? decodeFlop(s.bytes) : undefined;
+      },
     }),
     [getStore],
   );

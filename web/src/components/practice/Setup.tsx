@@ -16,6 +16,10 @@ import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 import type { PfScenario } from "@/lib/postflop/loader";
 import { loadIndex } from "@/lib/postflop/loader";
+import { PlayingCard } from "@/components/PlayingCard";
+import { cardOf } from "@/lib/postflop/combos";
+import { solveScenario } from "@/lib/practice/position";
+import type { SavedSolve } from "@/lib/storage/types";
 import type { PracticeSet, StartConfig } from "./types";
 
 const TIMERS = [0, 5, 10, 20];
@@ -63,6 +67,7 @@ export function Setup({
   initialMode,
   initialScenario,
   initialFlop,
+  solve,
 }: {
   onStart: (c: StartConfig) => void;
   /** starts a prepared question list (a round of reviews) */
@@ -71,6 +76,8 @@ export function Setup({
   initialMode?: "spot" | "hand" | "postSpot" | "post";
   initialScenario?: string;
   initialFlop?: number;
+  /** a solve saved on the Solve screen to ask from (REFACTOR_PLAN 5-10, docs/17 G12); the ✕ goes back to the shipped scenarios */
+  solve?: Pick<SavedSolve, "id" | "title" | "board" | "exploit"> | null;
 }) {
   const { t } = useSettings();
   const { depth, rake } = useSolutionStore();
@@ -87,6 +94,11 @@ export function Setup({
   const [filter, setFilter] = useState<PracticeFilter>({ ...DEFAULT_FILTER, ...initial });
   const [rng, setRng] = useState(false);
   const [timer, setTimer] = useState(0);
+  const [fromSolve, setFromSolve] = useState(!!solve);
+  const mine = fromSolve && solve ? solve : null;
+  // a saved solve starts on the street of its board (a river solve has river decisions only)
+  const streetChoices = mine ? [0, 1, 2].filter((s) => s >= mine.board.length - 3) : [0, 1, 2];
+  const askStreets = streets.filter((s) => streetChoices.includes(s));
 
   useEffect(() => {
     loadIndex()
@@ -116,7 +128,7 @@ export function Setup({
           <button
             key={m}
             type="button"
-            disabled={m.startsWith("post") && scenarios.length === 0}
+            disabled={m.startsWith("post") && scenarios.length === 0 && !mine}
             aria-pressed={mode === m}
             data-testid={`mode-${m}`}
             onClick={() => setMode(m)}
@@ -131,11 +143,28 @@ export function Setup({
       {isPost && (
         <section className="space-y-3" aria-label={t("practice.conditions")}>
           <h2 className="text-sm font-bold text-muted">{t("practice.conditions")}</h2>
-          <div>
-            <p className="mb-1.5 text-sm font-semibold">{t("practice.scenario")}</p>
-            <ScenarioPicker scenarios={scenarios} value={scenario} testid="pscenario" onChange={setScenario} />
-          </div>
-          {flopFixed !== null && flopNames[flopFixed] && (
+          {mine ? (
+            <div className="flex items-center justify-between gap-2 rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-sm" data-testid="practice-solve">
+              <div className="min-w-0">
+                <p className="text-xs text-muted">{t("practice.fromSolve")}</p>
+                <span className="mt-1 flex gap-0.5">
+                  {mine.board.map((c) => (
+                    <PlayingCard key={c} card={cardOf(c)} size="sm" />
+                  ))}
+                </span>
+                <p className="mt-1 truncate font-bold">{mine.title}</p>
+              </div>
+              <button type="button" onClick={() => setFromSolve(false)} aria-label={t("common.reset")} data-testid="practice-solve-clear" className="grid h-tap w-tap shrink-0 place-items-center rounded-full border border-line text-muted">
+                ✕
+              </button>
+            </div>
+          ) : (
+            <div>
+              <p className="mb-1.5 text-sm font-semibold">{t("practice.scenario")}</p>
+              <ScenarioPicker scenarios={scenarios} value={scenario} testid="pscenario" onChange={setScenario} />
+            </div>
+          )}
+          {!mine && flopFixed !== null && flopNames[flopFixed] && (
             <div className="flex items-center justify-between rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-sm">
               <span>
                 {t("pf.flop")}: <b>{flopNames[flopFixed]}</b>
@@ -159,11 +188,11 @@ export function Setup({
               </Chip>
             </div>
           </div>
-          {mode === "postSpot" && (
+          {mode === "postSpot" && streetChoices.length > 1 && (
             <div>
               <p className="mb-1.5 text-sm font-semibold">{t("practice.streets")}</p>
               <div className="flex flex-wrap gap-1.5">
-                {[0, 1, 2].map((s) => (
+                {streetChoices.map((s) => (
                   <Chip key={s} on={streets.includes(s)} testid={`street-${s}`} onClick={() => setStreets((cur) => (cur.includes(s) && cur.length > 1 ? cur.filter((x) => x !== s) : cur.includes(s) ? cur : [...cur, s]))}>
                     {t(`pf.street.${s}` as Key)}
                   </Chip>
@@ -236,7 +265,7 @@ export function Setup({
         </div>
       </section>
 
-      <ApproxNote>{isPost ? t("pf.approxAll") : t("approx.grading", { depth })}</ApproxNote>
+      <ApproxNote>{isPost ? (mine ? t("practice.solveNote", { e: mine.exploit.toFixed(2) }) : t("pf.approxAll")) : t("approx.grading", { depth })}</ApproxNote>
 
       {/* always on screen above the tab bar: practice starts in two taps from anywhere (tab + this button) */}
       <div className="pointer-events-none sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 -mx-4 bg-gradient-to-t from-bg from-60% to-transparent px-4 pb-1 pt-4 [&>button]:pointer-events-auto">
@@ -245,7 +274,7 @@ export function Setup({
         data-testid="start-practice"
         onClick={() =>
           isPost
-            ? onStart({ type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed } })
+            ? onStart({ type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario: mine ? solveScenario(mine.id) : scenario, hero, streets: askStreets.length ? askStreets : streetChoices, rng, timer, flop: mine ? 0 : flopFixed } })
             : onStart({ type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer } })
         }
         className="min-h-cta w-full rounded-card bg-accent text-lg font-extrabold text-accent-ink shadow-lg active:scale-[0.98]"

@@ -5,6 +5,7 @@
  * data is generated again:
  *   pre-flop   /study/#d=<depth>&p=<line>[&h=<hand class>]        e.g. #d=100&p=F-F-R2.5-F-F&h=14
  *   post-flop  /study/postflop/#s=<scenario>&p=<flop>@<line>      e.g. #s=srp-btn-bb&p=QsJd6s@X-B1.75-C/Td
+ *   saved solve /study/postflop/#solve=<id>[&p=<flop>@<line>]
  * The Study screens look the key up in the data they have loaded; a key that data does not have opens the root.
  *
  * Addresses written before position keys (`n=<number>`, post-flop `f=<flop number>`) are still read, because hand-typed
@@ -20,6 +21,12 @@ import type { Manifest } from "../solution/types";
 export const preflopLink = (depth: number, pos: string, hand: number | null = null): string => `/study/#d=${depth}&p=${pos}${hand === null ? "" : `&h=${hand}`}`;
 /** `pos` = `<flop>@<line>` (lib/practice/position.ts: postflopPos) */
 export const postflopLink = (scenario: string, pos: string): string => `/study/postflop/#s=${scenario}&p=${pos}`;
+
+/** a solve saved on the Solve screen, at a position of it (`<flop>@<line>`) or at its root */
+export const solveLink = (id: string, pos: string | null = null): string => `/study/postflop/#solve=${id}${pos ? `&p=${pos}` : ""}`;
+
+/** the practice screen set to ask from a saved solve (REFACTOR_PLAN 5-10) */
+export const solvePracticeLink = (id: string): string => `/practice/#solve=${id}`;
 
 /** the "#…" part of a link: what the Study screens keep in the address bar */
 export const preflopHash = (depth: number, pos: string, hand: number | null): string => preflopLink(depth, pos, hand).slice("/study/".length);

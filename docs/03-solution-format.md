@@ -209,6 +209,7 @@ node × nNodes (DFS順):
 - ポストフロップの `pos` の解決: `@` の前を `index.json` の `flops`（ボード文字列の一覧）から `flopKey` で探して現在の添字を得る → そのフロップを読み込む → `@` の後ろを `resolvePostflopKey` にかける。どこかで見つからなければ「引けない」（`null`）。
 - 引けない記録（今の解にその局面が無い）は、成績の集計には数えるが、Study へのリンクは出さず、復習や練習セットの問題にもしない。
 - `build` は「どのデータで採点したか」の記録で、局面の解決には使わない。
+- **Solve で保存した解で練習した記録**（REFACTOR_PLAN 5-10、docs/17 G12）: `solution` は `post:solve:<保存した解の id>`（`parseSolveSolution`。`parsePostSolution` は読まないので、出荷したシナリオと取り違えない）。`pos` は同じ形で、ボードはその解のボード（ターン・リバーから解いた解では 4・5 枚）。`build` は無い。局面は、その端末に解が残っていればその解の中で引き、ミスノートからは `/study/postflop/#solve=<id>&p=<pos>` で開く。解を消した端末や、同期で届いた別の端末では引けない（成績には数える）。席は Solve 画面で付けた名前（`BB`・`BTN` など）から引き、席の名前でなければ 0。
 - 間隔反復の主キーは `k:<solution>:<pos>:<hand>`（番号を含まない）。キー文字列は分解せず、項目の `solution`・`pos`・`hand` を読む。
 - **古い記録**（`pos` が無い。ポストフロップは `solution` が `post:<シナリオ>/<フロップの添字>`、間隔反復のキーは `<node>:<hand>` / `<solution>:<node>:<hand>` / `p:<シナリオ>/<添字>:<node>:<combo>`）は読まない。IndexedDB を v4 に上げるときに消し、バックアップと同期からも取り込まない（[02](02-data-model.md)「古い形式の記録」、`web/src/lib/storage/obsolete.ts`）。変換はしない。
 

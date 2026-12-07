@@ -4,7 +4,7 @@
  *
  * A record (Attempt, SrsItem, an analysed decision, an item of a practice set) names its position by
  *   solution  pre-flop: the solution id of the catalog (lib/solution/catalog.ts, one per stack depth);
- *             post-flop: `post:<scenario>` (no flop index)
+ *             post-flop: `post:<scenario>` (no flop index); a solve saved on the Solve screen: `post:solve:<id>`
  *   pos       pre-flop: the action line (lib/solution/positionKey.ts), e.g. `F-F-R2.5-F-F`
  *             post-flop: `<flop>@<line>` (lib/postflop/positionKey.ts), e.g. `As7d2c@X-B1.75-C/Td`
  *   build     build ID of the data it was answered against (informative: tells which data graded it)
@@ -32,6 +32,18 @@ export const postSolution = (scenario: string) => `post:${scenario}`;
 export function parsePostSolution(solution: string): { scenario: string } | null {
   const m = /^post:([\w-]+)$/.exec(solution);
   return m ? { scenario: m[1] } : null;
+}
+
+/**
+ * The scenario of a solve saved on the Solve screen, when it is practised (REFACTOR_PLAN 5-10, docs/17 G12): its
+ * records get `post:solve:<id>`. parsePostSolution does not read it (it is no shipped scenario); parseSolveSolution does.
+ */
+export const solveScenario = (id: string) => `solve:${id}`;
+
+/** the saved solve of a post-flop `solution` (`post:solve:<id>`); null for anything else */
+export function parseSolveSolution(solution: string): { id: string } | null {
+  const m = /^post:solve:([\w-]+)$/.exec(solution);
+  return m ? { id: m[1] } : null;
 }
 
 /** the position of a pre-flop decision; `build` = SolutionStore.build */
