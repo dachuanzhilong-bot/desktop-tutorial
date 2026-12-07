@@ -8,6 +8,8 @@ export interface PostConfig {
   streets: number[];
   rng: boolean;
   timer: number;
+  /** the bet sizes are answered together (REFACTOR_PLAN 5-2, lib/practice/sizeGroups.ts) */
+  grouped?: boolean;
   /** restrict to one flop (index), or null for random */
   flop: number | null;
   /** continue a preflop hand: the hero's 169-chart class */

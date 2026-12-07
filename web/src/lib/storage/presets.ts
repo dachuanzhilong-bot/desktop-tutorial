@@ -26,6 +26,8 @@ export interface PresetPre {
   filter: PracticeFilter;
   rng: boolean;
   timer: number;
+  /** the bet sizes are answered together (REFACTOR_PLAN 5-2); a setup saved before it has none, and is not grouped */
+  grouped?: boolean;
 }
 
 /**
@@ -41,6 +43,8 @@ export interface PresetPost {
   timer: number;
   flop: string | null;
   board: BoardFilter | null;
+  /** as in PresetPre */
+  grouped?: boolean;
 }
 
 export type PresetStart = { type: "pre"; config: PresetPre } | { type: "post"; config: PresetPost };
@@ -62,6 +66,8 @@ const num = (x: unknown): x is number => typeof x === "number" && Number.isFinit
 const bool = (x: unknown, d: boolean): boolean => (typeof x === "boolean" ? x : d);
 const timerOf = (x: unknown): number => (num(x) && x >= 0 && x <= TIMER_MAX ? Math.round(x) : 0);
 const uniq = <T,>(xs: T[]): T[] => [...new Set(xs)];
+/** `grouped` only when it is on, as the drill conditions carry it */
+const groupedOf = (x: unknown): { grouped?: true } => (x === true ? { grouped: true } : {});
 
 function cleanPre(x: unknown): PresetPre | null {
   const c = obj(x);
@@ -71,7 +77,7 @@ function cleanPre(x: unknown): PresetPre | null {
   const spots = Array.isArray(f.spots) ? uniq(f.spots.filter((s): s is SpotType => (SPOT_TYPES as unknown[]).includes(s))) : [];
   const hands = (HAND_FILTERS as unknown[]).includes(f.hands) ? (f.hands as HandFilterId) : DEFAULT_FILTER.hands;
   const flatten = num(f.flatten) && f.flatten >= 0 && f.flatten <= 1 ? f.flatten : DEFAULT_FILTER.flatten;
-  return { mode: c.mode, filter: { seats, spots, hands, mixedOnly: bool(f.mixedOnly, false), flatten }, rng: bool(c.rng, false), timer: timerOf(c.timer) };
+  return { mode: c.mode, filter: { seats, spots, hands, mixedOnly: bool(f.mixedOnly, false), flatten }, rng: bool(c.rng, false), timer: timerOf(c.timer), ...groupedOf(c.grouped) };
 }
 
 function cleanPost(x: unknown): PresetPost | null {
@@ -80,7 +86,7 @@ function cleanPost(x: unknown): PresetPost | null {
   const hero = c.hero === 0 || c.hero === 1 ? c.hero : null;
   const streets = Array.isArray(c.streets) ? uniq(c.streets.filter((s): s is number => s === 0 || s === 1 || s === 2)).sort() : [];
   const flop = typeof c.flop === "string" && c.flop.trim() ? c.flop.trim() : null;
-  return { kind: c.kind, scenario: c.scenario, hero, streets: streets.length ? streets : [0, 1, 2], rng: bool(c.rng, false), timer: timerOf(c.timer), flop, board: flop === null && isBoardFilter(c.board) ? { by: c.board.by, key: c.board.key } : null };
+  return { kind: c.kind, scenario: c.scenario, hero, streets: streets.length ? streets : [0, 1, 2], rng: bool(c.rng, false), timer: timerOf(c.timer), flop, board: flop === null && isBoardFilter(c.board) ? { by: c.board.by, key: c.board.key } : null, ...groupedOf(c.grouped) };
 }
 
 /**

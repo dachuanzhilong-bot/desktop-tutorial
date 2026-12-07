@@ -27,6 +27,7 @@
 | `chosen`, `best` | number | 選んだ/最善のアクション番号 |
 | `grade`, `evLoss`, `score` | enum, bb, 0–100 | 判定・EV損失・スコア |
 | `ms`, `rng`, `timeout`, `hint` | | 反応時間、RNGモード、時間切れ、ヒント使用 |
+| `grouped` | true（任意） | サイズをまとめて答えた（REFACTOR_PLAN 5-2）。そのとき `chosen`・`best` は、答えが表したサイズ（EV がいちばん良いサイズ）。まとめなかった答えと、これより前の記録には無い |
 
 `SrsItem`: `box`(0–5)、`due`、`seen`、`lapses`、`lastGrade`、`updated`。
 ボックス間隔は 0 / 10分 / 1日 / 3日 / 7日 / 21日。ミスで box 0 に戻る。
@@ -45,7 +46,7 @@
 | `learn.done` | 終えたレッスン | 残す | 統合 |
 | `study.bookmarks` | Study の保存局面。`href` は局面キー（`p=`）を持つ | **消す**（`href` が番号だった） | 統合。番号を含む `href` のものは捨てる |
 | `study.bookmarkDeletions` | 保存局面の削除墓標 | **消す** | 統合 |
-| `practice.presets` | 練習の「保存した条件」（REFACTOR_PLAN 5-7、[17](17-feature-gaps.md) G2）。`{ id, name, created, ts, solution, start }` の配列、新しい順に最大 30 件。`start` は `{ type: "pre", config: { mode, filter, rng, timer } }` か `{ type: "post", config: { kind, scenario, hero, streets, rng, timer, flop, board } }`。`flop` は 1 つに決めたフロップのボード（`"Qs Jd 6s"`。番号ではない）か `null`、`board` はボードの種類（`{ by, key }`、`flop` があるときは `null`）。`solution` はプリフロップの解 ID（深度とレーキ）で、ポストフロップは `null`。名前は 60 文字まで（`lib/storage/presets.ts`） | （v4 より後にできたキー） | 統合（同じ `id` は `ts` の新しい方、`created` は古い方）。形の合わないものは捨て、知らない項目は落とす。同期はしない |
+| `practice.presets` | 練習の「保存した条件」（REFACTOR_PLAN 5-7、[17](17-feature-gaps.md) G2）。`{ id, name, created, ts, solution, start }` の配列、新しい順に最大 30 件。`start` は `{ type: "pre", config: { mode, filter, rng, timer, grouped? } }` か `{ type: "post", config: { kind, scenario, hero, streets, rng, timer, flop, board, grouped? } }`。`grouped` はサイズをまとめて答える（5-2）ときだけ `true` で入り、無い古い条件はまとめない。`flop` は 1 つに決めたフロップのボード（`"Qs Jd 6s"`。番号ではない）か `null`、`board` はボードの種類（`{ by, key }`、`flop` があるときは `null`）。`solution` はプリフロップの解 ID（深度とレーキ）で、ポストフロップは `null`。名前は 60 文字まで（`lib/storage/presets.ts`） | （v4 より後にできたキー） | 統合（同じ `id` は `ts` の新しい方、`created` は古い方）。形の合わないものは捨て、知らない項目は落とす。同期はしない |
 | `sync.state.<userId>` | 同期のカーソルと端末 ID | **消す**（次の同期は最初から。重複は排除される） | 取り込まない |
 | `practiceSet:<id>` | 用意した出題リスト（復習の 1 ラウンド、Analyze のミス）。問題は `{ pos, hand }` | **消す**（必要なときに作り直される） | 取り込まない |
 | `stats.daily.v1` | 成績・ホームの集計（全体・日ごと・席×スポットごとの合計、判定ごとの件数、ミスノートの 8 件）。`attempts` から作る派生データ（REFACTOR_PLAN ステップ 2-7、`lib/storage/statsCache.ts`） | （v4 より後にできたキー） | 書き出さない・取り込まない。同期もしない |
@@ -85,7 +86,7 @@ create table public.attempts (
   ev_loss      real not null check (ev_loss >= 0),
   score        smallint not null check (score between 0 and 100),
   ms           int,
-  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint
+  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint, bit3 sizes grouped
   pos          text,                         -- 局面キー（03-solution-format.md）。これがある行の node_id は参考値
   build        text,                         -- 採点に使った解データのビルド ID
   unique (user_id, client_id, ts, node_id, hand)

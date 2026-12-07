@@ -70,6 +70,28 @@ describe("reading saved setups", () => {
   });
 });
 
+describe("answering with the sizes grouped (REFACTOR_PLAN 5-2) in a saved setup", () => {
+  it("a setup saved before it (no grouped) reads as not grouped; grouped: true comes back; anything else is dropped", () => {
+    // the setups above are of the shape before 5-2
+    for (const p of sanitizePresets([PRE, POST])) expect(p.start.config).not.toHaveProperty("grouped");
+    const on = sanitizePresets([
+      { ...PRE, start: { type: "pre", config: { ...PRE.start.config, grouped: true } } },
+      { ...POST, start: { type: "post", config: { ...POST.start.config, grouped: true } } },
+    ]);
+    for (const p of on) expect(p.start.config).toMatchObject({ grouped: true });
+    const odd = sanitizePresets([
+      { ...PRE, start: { type: "pre", config: { ...PRE.start.config, grouped: "yes" } } },
+      { ...POST, start: { type: "post", config: { ...POST.start.config, grouped: false } } },
+    ]);
+    for (const p of odd) expect(p.start.config).not.toHaveProperty("grouped");
+  });
+
+  it("a grouped post-flop setup starts grouped", () => {
+    const c = { ...(POST.start.config as Extract<PracticePreset["start"], { type: "post" }>["config"]), grouped: true };
+    expect(postConfigOf(c, ["srp-btn-bb"], ["Qs Jd 6s"])).toMatchObject({ grouped: true });
+  });
+});
+
 describe("starting a post-flop setup in today's data", () => {
   const cfg = (start: PracticePreset["start"]) => (start.type === "post" ? start.config : null)!;
   const FLOPS = ["As 7d 2c", "Qs Jd 6s", "Td 9d 8d"];

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DepthPicker } from "@/components/DepthPicker";
-import { IconDice, IconTimer } from "@/components/icons";
+import { IconDice, IconMerge, IconTimer } from "@/components/icons";
 import { DEFAULT_FILTER, PracticeFilter } from "@/lib/practice/sampler";
 import { HAND_FILTERS, HandFilterId } from "@/lib/poker/hands";
 import { ReviewCard } from "@/components/practice/ReviewCard";
@@ -103,6 +103,7 @@ export function Setup({
   const isPost = mode === "postSpot" || mode === "post";
   const [filter, setFilter] = useState<PracticeFilter>({ ...DEFAULT_FILTER, ...initial });
   const [rng, setRng] = useState(false);
+  const [grouped, setGrouped] = useState(false);
   const [timer, setTimer] = useState(0);
 
   useEffect(() => {
@@ -119,8 +120,8 @@ export function Setup({
   /** the conditions on screen, as the practice starts with them */
   const current = (): StartConfig =>
     isPost
-      ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed, board: flopFixed === null ? board : null } }
-      : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer } };
+      ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed, board: flopFixed === null ? board : null, ...(grouped ? { grouped } : {}) } }
+      : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) } };
   /** … and as a setup saves them: one flop by its board, not by its number */
   const toSave = (): PresetStart => {
     const c = current();
@@ -346,6 +347,7 @@ export function Setup({
 
       <section className="space-y-2.5">
         <Toggle label={t("practice.rng")} desc={t("practice.rngDesc")} on={rng} onChange={setRng} icon={<IconDice width={22} height={22} />} testid="toggle-rng" />
+        <Toggle label={t("practice.grouped")} desc={t("practice.groupedDesc")} on={grouped} onChange={setGrouped} icon={<IconMerge width={22} height={22} />} testid="toggle-grouped" />
         <div className="rounded-card border border-line bg-surface p-3.5">
           <p className="mb-2 flex items-center gap-2 font-bold">
             <IconTimer width={20} height={20} className="text-muted" />

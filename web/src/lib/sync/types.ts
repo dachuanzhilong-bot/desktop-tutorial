@@ -143,7 +143,7 @@ export function attemptToRow(a: Attempt, clientId: string): AttemptRow {
     ev_loss: a.evLoss,
     score: a.score,
     ms: Number.isFinite(a.ms) ? Math.round(a.ms) : null,
-    flags: (a.rng ? 1 : 0) | (a.timeout ? 2 : 0) | (a.hint ? 4 : 0),
+    flags: (a.rng ? 1 : 0) | (a.timeout ? 2 : 0) | (a.hint ? 4 : 0) | (a.grouped ? 8 : 0),
     // always present (null when unknown): every row of one upload must have the same columns
     pos: a.pos,
     build: a.build ?? null,
@@ -171,6 +171,8 @@ export function rowToAttempt(r: AttemptRow): Attempt | null {
     rng: (r.flags & 1) !== 0,
     timeout: (r.flags & 2) !== 0,
     hint: (r.flags & 4) !== 0,
+    // bit 3 (REFACTOR_PLAN 5-2): only when set, as the record on the device has it
+    ...((r.flags & 8) !== 0 ? { grouped: true } : {}),
     remote: true,
     pos: r.pos,
     ...(typeof r.build === "string" ? { build: r.build } : {}),
