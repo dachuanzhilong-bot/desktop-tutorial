@@ -13,6 +13,9 @@ import type { PracticeFilter } from "@/lib/practice/sampler";
 import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
 import { solveSource } from "@/lib/postflop/solveSource";
+import type { PresetPre } from "@/lib/storage/presets";
+import { solutionEntry } from "@/lib/solution/catalog";
+import type { PracticeConfig } from "@/components/practice/types";
 import { useSolutionStore } from "@/lib/solution/context";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
@@ -51,8 +54,8 @@ function parseHash(): Preset {
   };
 }
 
-/** waits until the solution of the question list is loaded (switching the stack depth if needed), then starts it */
-function SetStarter({ store, pending, onStart }: { store: SolutionStore; pending: PracticeSet; onStart: () => void }) {
+/** waits until the solution of a question list or a saved setup is loaded (switching the stack depth if needed), then starts it */
+function SetStarter({ store, pending, onStart }: { store: SolutionStore; pending: { solution: string }; onStart: () => void }) {
   useEffect(() => {
     if (store.manifest.id === pending.solution) onStart();
   }, [store, pending, onStart]);
@@ -67,6 +70,8 @@ export default function PracticePage() {
   /** the saved solve of a `#solve=` preset, once read */
   const [solve, setSolve] = useState<SavedSolve | null>(null);
   const source = useMemo(() => (solve ? solveSource(solve) : undefined), [solve]);
+  /** a saved preflop setup waiting for the solution it was saved with */
+  const [pendingPreset, setPendingPreset] = useState<{ solution: string; config: PracticeConfig } | null>(null);
   const { setSolution } = useSolutionStore();
   useImmersive(config !== null);
   useEffect(() => {
@@ -100,8 +105,16 @@ export default function PracticePage() {
   // the setup screen needs no solution data: it is part of the static HTML and painted at once.
   // A preset from the URL (read after hydration) remounts it with those values.
   const shown = initial ?? NO_PRESET;
-  if (!config && !pending && !shown.set)
-    return <Setup key={presetKey(shown)} initial={shown.filter} initialMode={shown.mode} initialScenario={shown.scenario} initialFlop={shown.flop} solve={shown.solve && solve?.id === shown.solve ? solve : null} onStart={(c) => setConfig(c)} onReview={(s) => { setSolution(s.solution); setPending(s); }} />;
+  // a saved preflop setup first switches to the solution it was saved with (when it still exists); post-flop ones start from Setup
+  const startPreset = (name: string, solution: string | null, config: PresetPre) => {
+    // the setup's name is shown above the questions
+    const pre: PracticeConfig = { ...config, title: name };
+    if (!solution || !solutionEntry(solution)) return setConfig({ type: "pre", config: pre });
+    setSolution(solution);
+    setPendingPreset({ solution, config: pre });
+  };
+  if (!config && !pending && !pendingPreset && !shown.set)
+    return <Setup key={presetKey(shown)} initial={shown.filter} initialMode={shown.mode} initialScenario={shown.scenario} initialFlop={shown.flop} solve={shown.solve && solve?.id === shown.solve ? solve : null} onStart={(c) => setConfig(c)} onReview={(s) => { setSolution(s.solution); setPending(s); }} onPreset={startPreset} />;
 
   return (
     // every practice animation follows the OS "reduce motion" setting
@@ -145,6 +158,15 @@ export default function PracticePage() {
               if (fixed.length) setConfig({ type: "pre", config: { mode: "spot", filter: { ...DEFAULT_FILTER }, rng: false, timer: 0, fixed, title: pending.title } });
               else setInitial(NO_PRESET);
               setPending(null);
+            }}
+          />
+        ) : pendingPreset ? (
+          <SetStarter
+            store={store}
+            pending={pendingPreset}
+            onStart={() => {
+              setConfig({ type: "pre", config: pendingPreset.config });
+              setPendingPreset(null);
             }}
           />
         ) : null

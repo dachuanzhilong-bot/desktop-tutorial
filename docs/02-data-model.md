@@ -27,6 +27,7 @@
 | `chosen`, `best` | number | 選んだ/最善のアクション番号 |
 | `grade`, `evLoss`, `score` | enum, bb, 0–100 | 判定・EV損失・スコア |
 | `ms`, `rng`, `timeout`, `hint` | | 反応時間、RNGモード、時間切れ、ヒント使用 |
+| `grouped` | true（任意） | サイズをまとめて答えた（REFACTOR_PLAN 5-2）。そのとき `chosen`・`best` は、答えが表したサイズ（EV がいちばん良いサイズ）。まとめなかった答えと、これより前の記録には無い |
 
 `SrsItem`: `box`(0–5)、`due`、`seen`、`lapses`、`lastGrade`、`updated`。
 ボックス間隔は 0 / 10分 / 1日 / 3日 / 7日 / 21日。ミスで box 0 に戻る。
@@ -45,12 +46,23 @@
 | `learn.done` | 終えたレッスン | 残す | 統合 |
 | `study.bookmarks` | Study の保存局面。`href` は局面キー（`p=`）を持つ | **消す**（`href` が番号だった） | 統合。番号を含む `href` のものは捨てる |
 | `study.bookmarkDeletions` | 保存局面の削除墓標 | **消す** | 統合 |
+| `practice.presets` | 練習の「保存した条件」（REFACTOR_PLAN 5-7、[17](17-feature-gaps.md) G2）。`{ id, name, created, ts, solution, start }` の配列、新しい順に最大 30 件。`start` は `{ type: "pre", config: { mode, filter, rng, timer, grouped? } }` か `{ type: "post", config: { kind, scenario, hero, streets, rng, timer, flop, board, grouped? } }`。`grouped` はサイズをまとめて答える（5-2）ときだけ `true` で入り、無い古い条件はまとめない。`flop` は 1 つに決めたフロップのボード（`"Qs Jd 6s"`。番号ではない）か `null`、`board` はボードの種類（`{ by, key }`、`flop` があるときは `null`）。`solution` はプリフロップの解 ID（深度とレーキ）で、ポストフロップは `null`。名前は 60 文字まで（`lib/storage/presets.ts`） | （v4 より後にできたキー） | 統合（同じ `id` は `ts` の新しい方、`created` は古い方）。形の合わないものは捨て、知らない項目は落とす。同期はしない |
 | `sync.state.<userId>` | 同期のカーソルと端末 ID | **消す**（次の同期は最初から。重複は排除される） | 取り込まない |
 | `practiceSet:<id>` | 用意した出題リスト（復習の 1 ラウンド、Analyze のミス）。問題は `{ pos, hand }` | **消す**（必要なときに作り直される） | 取り込まない |
-| `stats.daily.v1` | 成績・ホームの集計（全体・日ごと・席×スポットごとの合計、判定ごとの件数、ミスノートの 8 件）。`attempts` から作る派生データ（REFACTOR_PLAN ステップ 2-7、`lib/storage/statsCache.ts`） | （v4 より後にできたキー） | 書き出さない・取り込まない。同期もしない |
+| `stats.daily.v1` | 成績・ホームの集計（全体・日ごと・席×スポットごとの合計、判定ごとの件数、ミスノートの 8 件、実力の目安 `rating`）。`attempts` から作る派生データ（REFACTOR_PLAN ステップ 2-7・5-9、`lib/storage/statsCache.ts`） | （v4 より後にできたキー） | 書き出さない・取り込まない。同期もしない |
 | その他 | – | 残す | 置き換え |
 
 `stats.daily.v1` は正本ではない。数えた件数 `n` と最後の記録の `id`（`lastId`）とタイムゾーンを持ち、読むときに `lastId` より後の記録（この端末の回答・別タブ・バックアップの読み込み・同期の取得）を足す。足したあとの `n` が記録の件数と合わない（記録が消えた、2 つのタブが同時に書いた）、無い（この仕組みより前からの利用者、`clear()` の後）、形が読めない、別のタイムゾーンで作った、のどれかなら全件から 1 回作り直す。回答のたびに `recordAnswer` が同じ処理をするので、ふだんは 1 件足すだけ。数字は全件から集計した場合と完全に同じ（`statsCache.test.ts`）。
+
+**実力の目安（レーティング、`rating`。REFACTOR_PLAN 5-9、docs/17 G9）** も同じ集計の一部で、単独では保存しない。`{ r: 今の数字, n: 数えた回答の数, days: { 日付キー: その日の最後の回答の後の数字 } }`。作り方（`lib/storage/rating.ts`）:
+
+- 1000 から始め、記録を保存した順に 1 件ずつ、問題を相手にした Elo の式で動かす: `r += K × (点 − 1 / (1 + 10^((難しさ − r) / 400)))`。
+- 点は判定から: 最善 1、正解 0.75、不正確 0.5、ミス 0.25、大ミス 0。
+- 難しさはスポットの種類から（決めた値で、測ったものではない）: RFI 900、リンプ・オープンへの対応 1000、3 ベットへの対応・5 ベット 1050、スクイーズ・スクイーズへの対応・4 ベットへの対応・フロップ 1100、ターン 1150、リバー 1200。
+- K は最初の 30 問が 32、その後は 16。ヒントを見た回答は数えない。
+- 平均 0.9 点で答え続けると、問題の難しさより約 380 上で落ち着く。同じ答えでも順番が違えば数字は変わる（順番が要るので、記録の `id` の順に足す）。
+
+`rating` が無い・形が読めない集計（この項目より前に保存したもの）は、上と同じく全件から 1 回作り直す。この端末の記録だけから作るので、他の端末・他の人・他のアプリの数字とは比べられない（画面にもそう書く）。
 
 ### 古い形式の記録（v4 で消す。REFACTOR_PLAN ステップ 1-4）
 
@@ -84,7 +96,7 @@ create table public.attempts (
   ev_loss      real not null check (ev_loss >= 0),
   score        smallint not null check (score between 0 and 100),
   ms           int,
-  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint
+  flags        smallint not null default 0,  -- bit0 rng, bit1 timeout, bit2 hint, bit3 sizes grouped
   pos          text,                         -- 局面キー（03-solution-format.md）。これがある行の node_id は参考値
   build        text,                         -- 採点に使った解データのビルド ID
   unique (user_id, client_id, ts, node_id, hand)

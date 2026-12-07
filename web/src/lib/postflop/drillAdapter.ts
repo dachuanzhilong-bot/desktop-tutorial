@@ -4,12 +4,14 @@
  * leads to, the keys and saving, and what the table shows at each step. Moved out of components/postflop/PostSession.tsx
  * unchanged.
  */
+import { flopsMatching } from "./boardFilter";
 import type { Key } from "../i18n/ja";
 import type { AnswerOutcome, DrillAdapter, DrillPhase } from "../practice/drill";
 import { judge } from "../practice/engine";
 import type { Question } from "../practice/engine";
 import { postflopRef } from "../practice/position";
 import { recordAnswer } from "../practice/record";
+import { actionOf, answerKeys, answerOf, groupQuestion } from "../practice/sizeGroups";
 import { SrsIndex } from "../practice/srs";
 import type { SrsItem } from "../practice/srs";
 import type { Repo } from "../storage/types";
@@ -39,6 +41,8 @@ export interface PostflopRound {
 }
 
 export interface PostflopOutcome extends AnswerOutcome {
+  /** the decision's edge taken: the answer itself, or with the sizes grouped the size it stands for (lib/practice/sizeGroups.ts) */
+  action: number;
   /** play-through: the node the hand goes on from, or null when the action ends it */
   nextNode: number | null;
   /** play-through: how the action ended the hand (the ResultPanel's `endText`) */
@@ -90,7 +94,12 @@ export function createPostflopDrill(opts: {
   /** made on the first answer */
   let sessionId = "";
 
-  const question = (flop: PfFlop, nodeId: number | null, combo: number) => (nodeId !== null ? buildPostQuestion(flop, nodeId, combo, rnd, config.rng) : null);
+  const question = (flop: PfFlop, nodeId: number | null, combo: number) => {
+    if (nodeId === null) return null;
+    const q = buildPostQuestion(flop, nodeId, combo, rnd, config.rng);
+    // the bet sizes answered together (REFACTOR_PLAN 5-2): the edge kinds are the action kinds
+    return config.grouped ? groupQuestion(q, flop.nodes[nodeId].edges.map((e) => e.kind)) : q;
+  };
 
   /**
    * `advance`, going on through the river of a v3 flop: at a river start a live card is dealt and its river opened
@@ -152,8 +161,11 @@ export function createPostflopDrill(opts: {
       return null;
     }
     sc = index.scenarios.find((s) => s.id === config.scenario);
+    // the flops to deal from: the fixed one, or those of the chosen texture (every flop: the same draw as before)
+    const pool = config.flop !== null ? [config.flop] : flopsMatching(index.flops, config.board);
+    if (!pool.length) return null;
     for (let tries = 0; tries < 10; tries++) {
-      const flopIdx = config.flop ?? Math.floor(rnd() * index.flops.length);
+      const flopIdx = config.flop ?? pool[Math.floor(rnd() * pool.length)];
       let flop = await opts.flop(config.scenario, flopIdx);
       const hero = (config.hero ?? (rnd() < 0.5 ? 0 : 1)) as 0 | 1;
       if (config.kind === "spot") {
@@ -195,8 +207,9 @@ export function createPostflopDrill(opts: {
     question: (r) => r.q,
 
     answer(r, i) {
-      const edge = r.flop.nodes[r.q!.nodeId].edges[i];
-      return { j: judge(r.q!, i), nextNode: edge.code >= 0 ? edge.code : null, endKey: config.kind === "through" ? (END_KEY[edge.code] ?? null) : null };
+      const action = actionOf(r.q!, i);
+      const edge = r.flop.nodes[r.q!.nodeId].edges[action];
+      return { j: judge(r.q!, i), action, nextNode: edge.code >= 0 ? edge.code : null, endKey: config.kind === "through" ? (END_KEY[edge.code] ?? null) : null };
     },
 
     async next(r, a) {
@@ -219,7 +232,7 @@ export function createPostflopDrill(opts: {
       edges.forEach((_, i) => {
         if (i < 9) out[String(i + 1)] = i;
       });
-      return out;
+      return answerKeys(out, r.q);
     },
 
     // time limit: fold, else check, else the first action
@@ -227,7 +240,7 @@ export function createPostflopDrill(opts: {
       const edges = r.flop.nodes[r.q!.nodeId].edges;
       const fold = edges.findIndex((e) => e.kind === 0);
       const chk = edges.findIndex((e) => e.kind === 1);
-      return fold >= 0 ? fold : chk >= 0 ? chk : 0;
+      return answerOf(r.q!, fold >= 0 ? fold : chk >= 0 ? chk : 0);
     },
 
     record(r, a) {
@@ -244,8 +257,9 @@ export function createPostflopDrill(opts: {
         sessionId: (sessionId ||= newId("p-")),
         nodeId: q.nodeId,
         hand: r.combo,
-        chosen: a.j.chosen,
-        best: a.j.bestIndex,
+        chosen: a.action,
+        best: actionOf(q, a.j.bestIndex),
+        ...(q.grouped ? { grouped: true } : {}),
         grade: a.j.grade,
         evLoss: a.j.evLoss,
         score: a.score,

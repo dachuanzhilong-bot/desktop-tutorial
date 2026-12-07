@@ -2,6 +2,7 @@
  * How a postflop range spreads over equity and over EV at one node (the Study charts and the equity band filter;
  * REFACTOR_PLAN 5-10, docs/17 G13). Every combo counts by its weight in the range.
  */
+import { rangeEquity } from "./aggregate";
 import { NC } from "./combos";
 import type { DenseNode } from "./decode";
 
@@ -33,15 +34,13 @@ export interface Histogram {
 export function equityHistogram(d: DenseNode): Histogram {
   const bins = new Array(10).fill(0);
   let total = 0;
-  let acc = 0;
   for (let h = 0; h < NC; h++) {
     const w = d.weight[h];
     if (!w) continue;
     bins[Math.min(9, Math.floor(d.eq[h] * 10))] += w;
     total += w;
-    acc += w * d.eq[h];
   }
-  return { bins, edges: bins.map((_, i) => i / 10).concat(1), mean: total ? acc / total : 0, total };
+  return { bins, edges: bins.map((_, i) => i / 10).concat(1), mean: rangeEquity(d), total };
 }
 
 /** a combo's EV at the node (bb): the EV of each action, by how often the strategy takes it */

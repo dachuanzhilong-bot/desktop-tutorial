@@ -12,17 +12,19 @@ import type { Key } from "@/lib/i18n/ja";
 import { cardOf, parseBoard } from "@/lib/postflop/combos";
 import { loadIndex, PfIndex } from "@/lib/postflop/loader";
 import { textureOf } from "@/lib/postflop/texture";
-import { GROUPS, GroupBy, groupAverages, Metric, METRICS, metricOf } from "@/lib/postflop/report";
+import { filterActive, GROUPS, GroupBy, groupAverages, isSizeMetric, matchesFilter, Metric, metricOf, metricsFor, ORDER, potPct, sideOf, sizeOf, TexFilter } from "@/lib/postflop/report";
 import { useSettings } from "@/lib/settings";
 
 function Report({ index }: { index: PfIndex }) {
   const { t } = useSettings();
   const [scenario, setScenario] = useState(index.scenarios[0]?.id ?? "");
   const [group, setGroup] = useState<GroupBy>("high");
-  const [metric, setMetric] = useState<Metric>("ipBet");
+  const [picked, setMetric] = useState<Metric>("ipBet");
+  // a combination of textures to keep (REFACTOR_PLAN 5-9, docs/17 G11)
+  const [filter, setFilter] = useState<TexFilter>({});
   const sc = index.scenarios.find((s) => s.id === scenario)!;
 
-  const rows = useMemo(
+  const all = useMemo(
     () =>
       index.flops.map((f, i) => {
         const board = parseBoard(f);
@@ -30,8 +32,23 @@ function Report({ index }: { index: PfIndex }) {
       }),
     [index, scenario],
   );
+  // the metrics of this scenario: its own bet sizes; a size of another scenario falls back to the IP bet frequency
+  const metrics = useMemo(() => metricsFor(all.map((r) => r.stats), sc.pot), [all, sc.pot]);
+  const metric: Metric = metrics.includes(picked) ? picked : "ipBet";
+  const rows = useMemo(() => all.filter((r) => matchesFilter(filter, r.tex)), [all, filter]);
   const groups = useMemo(() => groupAverages(rows.map((r) => ({ tex: r.tex, v: metricOf(metric, r.stats, sc.pot) })), group), [rows, group, metric, sc.pot]);
   const labelOf = (g: GroupBy, k: string) => (g === "high" ? t(`rep.high.${k}` as Key) : g === "suit" ? t(`rep.suit.${k}` as Key) : g === "connect" ? t(`rep.connect.${k}` as Key) : t(`rep.paired.${k}` as Key));
+  // the full name (above the bars) and the short one (the buttons, by side; the table)
+  const metricLabel = (m: Metric) => {
+    if (!isSizeMetric(m)) return t(`rep.m.${m}` as Key);
+    const { side, amount } = sizeOf(m);
+    return t(side === "oop" ? "rep.m.oopSize" : "rep.m.ipSize", { pct: potPct(amount, sc.pot) });
+  };
+  const chipLabel = (m: Metric) =>
+    isSizeMetric(m)
+      ? t("rep.c.size", { pct: potPct(sizeOf(m).amount, sc.pot) })
+      : t(m === "oopCheck" ? "rep.c.check" : m === "ipBigBet" ? "rep.c.bigBet" : m === "eqOop" || m === "eqIp" ? "rep.c.eq" : "rep.c.bet");
+  const shortLabel = (m: Metric) => `${t(sideOf(m) === "oop" ? "rep.side.oop" : "rep.side.ip")} ${chipLabel(m)}`;
   const overall = rows.map((r) => metricOf(metric, r.stats, sc.pot)).filter((v): v is number => v !== null);
   const mean = overall.length ? overall.reduce((a, b) => a + b, 0) / overall.length : 0;
   const [sort, setSort] = useState<"order" | "desc">("order");
@@ -39,6 +56,7 @@ function Report({ index }: { index: PfIndex }) {
     const t0 = rows.map((r) => ({ ...r, v: metricOf(metric, r.stats, sc.pot) }));
     return sort === "desc" ? [...t0].sort((a, b) => (b.v ?? -1) - (a.v ?? -1)) : t0;
   }, [rows, metric, sc.pot, sort]);
+  const narrowed = filterActive(filter);
 
   return (
     <div className="space-y-4">
@@ -50,6 +68,42 @@ function Report({ index }: { index: PfIndex }) {
       <TextureQuiz />
 
       <ScenarioPicker scenarios={index.scenarios} value={scenario} testid="rscenario" onChange={setScenario} />
+
+      <section className="space-y-2 rounded-card border border-line bg-surface p-4" aria-labelledby="rep-filter-title" data-testid="rep-filter">
+        <div className="flex flex-wrap items-center justify-between gap-x-3">
+          <h2 id="rep-filter-title" className="text-sm font-bold">
+            {t("rep.filter")}
+          </h2>
+          <span className="text-xs text-muted" data-testid="rep-filter-count">
+            {t("rep.filter.count", { n: rows.length, total: all.length })}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          {GROUPS.map((g) => (
+            <label key={g} className="text-xs font-bold text-muted">
+              {t(`rep.by.${g}` as Key)}
+              <select
+                value={filter[g] ?? ""}
+                onChange={(e) => setFilter({ ...filter, [g]: e.target.value || undefined })}
+                data-testid={`rep-filter-${g}`}
+                className="mt-0.5 block min-h-tap w-full rounded-control border border-line bg-surface-2 px-2 text-sm font-normal text-ink"
+              >
+                <option value="">{t("rep.filter.all")}</option>
+                {ORDER[g].map((k) => (
+                  <option key={k} value={k}>
+                    {labelOf(g, k)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        {narrowed && (
+          <button type="button" onClick={() => setFilter({})} className="min-h-tap rounded-full border border-line px-3 text-xs font-semibold text-muted" data-testid="rep-filter-clear">
+            {t("rep.filter.clear")}
+          </button>
+        )}
+      </section>
 
       <section className="space-y-3 rounded-card border border-line bg-surface p-4" aria-label={t("rep.by")}>
         <div>
@@ -64,16 +118,37 @@ function Report({ index }: { index: PfIndex }) {
         </div>
         <div>
           <p className="mb-1 text-xs font-bold text-muted">{t("rep.metric")}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {METRICS.map((m) => (
-              <button key={m} type="button" aria-pressed={metric === m} onClick={() => setMetric(m)} className={`min-h-tap rounded-full border px-3 text-sm font-semibold ${metric === m ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface-2 text-muted"}`}>
-                {t(`rep.m.${m}` as Key)}
-              </button>
+          <div className="space-y-1.5">
+            {(["oop", "ip"] as const).map((side) => (
+              <div key={side} role="group" aria-labelledby={`rep-side-${side}`} className="grid grid-cols-[2.25rem_1fr] items-start gap-1.5">
+                <span id={`rep-side-${side}`} className="flex min-h-tap items-center text-xs font-bold text-muted">
+                  {t(side === "oop" ? "rep.side.oop" : "rep.side.ip")}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {metrics
+                    .filter((m) => sideOf(m) === side)
+                    .map((m) => (
+                      <button key={m} type="button" aria-pressed={metric === m} onClick={() => setMetric(m)} data-testid={`rep-metric-${m}`} className={`min-h-tap rounded-full border px-3 text-sm font-semibold ${metric === m ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface-2 text-muted"}`}>
+                        {chipLabel(m)}
+                      </button>
+                    ))}
+                </div>
+              </div>
             ))}
           </div>
+          <p className="mt-1 text-xs text-muted">{t("rep.side.ipNote")}</p>
         </div>
 
-        <ul className="space-y-2" aria-label={t(`rep.m.${metric}` as Key)} data-testid="rep-bars">
+        <h2 className="text-sm font-bold" data-testid="rep-metric-name">
+          {metricLabel(metric)}
+        </h2>
+
+        {rows.length === 0 && (
+          <p className="text-sm text-muted" data-testid="rep-none">
+            {t("rep.filter.none")}
+          </p>
+        )}
+        <ul className="space-y-2" aria-label={metricLabel(metric)} data-testid="rep-bars">
           {groups.map((g) => (
             <li key={g.key} className="grid grid-cols-[6.5rem_1fr_3.2rem] items-center gap-2 text-sm">
               <span className="font-semibold">
@@ -97,7 +172,7 @@ function Report({ index }: { index: PfIndex }) {
           <h2 className="font-bold">{t("rep.table")}</h2>
           <button type="button" onClick={() => setSort(sort === "order" ? "desc" : "order")} className="min-h-tap rounded-full border border-line px-3 text-xs font-semibold text-muted">
             {sort === "order" ? "↓ " : "# "}
-            {t(`rep.m.${metric}` as Key)}
+            {shortLabel(metric)}
           </button>
         </div>
         <div className="overflow-x-auto">
@@ -108,10 +183,10 @@ function Report({ index }: { index: PfIndex }) {
                   {t("rep.col.board")}
                 </th>
                 <th scope="col" className="pb-1 text-right font-semibold">
-                  {t(`rep.m.${metric}` as Key)}
+                  {shortLabel(metric)}
                 </th>
                 <th scope="col" className="pb-1 text-right font-semibold">
-                  {t(`rep.m.eqIp` as Key)}
+                  {shortLabel("eqIp")}
                 </th>
                 <th scope="col" className="pb-1" />
               </tr>

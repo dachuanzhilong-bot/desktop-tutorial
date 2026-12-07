@@ -185,6 +185,9 @@ test.describe("solve", () => {
     await expect(page.getByText(/Solveで保存した解から出題します/)).toBeVisible();
     // a river solve has river decisions only: no choice of streets
     await expect(page.getByTestId("street-0")).toHaveCount(0);
+    // one flop: no kind of board (5-7); a setup is saved for the shipped scenarios only (5-7)
+    await expect(page.getByTestId("practice-board")).toHaveCount(0);
+    await expect(page.getByTestId("preset-save")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
     await page.getByTestId("start-practice").click();
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
@@ -249,6 +252,8 @@ test.describe("solve", () => {
     await expect(page.getByTestId("practice-solve")).toHaveCount(0);
     await expect(page.locator('[data-testid^="group-pscenario-"]').first()).toBeVisible();
     await expect(page.getByTestId("street-0")).toBeVisible();
+    await expect(page.getByTestId("practice-board")).toBeVisible();
+    await expect(page.getByTestId("preset-save")).toBeVisible();
   });
 
   test("keeps the inputs when leaving the page and coming back", async ({ page }) => {

@@ -159,6 +159,57 @@ test.describe("aggregate report", () => {
     await expect(page).toHaveURL(/study\/postflop\/#s=/);
     await expect(page.locator(".cell")).toHaveCount(169);
   });
+
+  test("narrows to a combination of textures and shows the frequency of each bet size (REFACTOR_PLAN 5-9)", async ({ page }) => {
+    await page.goto("/study/report/");
+    const rows = page.getByTestId("rep-table").locator("tbody tr");
+    // wait for the flops to load before counting the rows (the table can be empty for a moment)
+    const count = page.getByTestId("rep-filter-count");
+    await expect(count).toHaveText(/^[1-9]\d* \/ [1-9]\d* 種のフロップ$/);
+    const total = Number((await count.textContent())!.split(" ")[0]);
+    await expect(rows).toHaveCount(total);
+    await expect(count).toHaveText(`${total} / ${total} 種のフロップ`);
+    // paired and rainbow
+    await page.getByTestId("rep-filter-paired").selectOption("yes");
+    await page.getByTestId("rep-filter-suit").selectOption("rainbow");
+    await expect(page.getByTestId("rep-filter-count")).toHaveText(`3 / ${total} 種のフロップ`);
+    await expect(rows).toHaveCount(3);
+    await expect(page.getByTestId("rep-table").locator('[aria-label="Ks Kd 5c"]')).toHaveCount(1);
+    // the bars hold only the kept flops: grouped by suit, one bar of three
+    await page.getByRole("button", { name: "スート", exact: true }).click();
+    await expect(page.getByTestId("rep-bars").locator("li")).toHaveCount(1);
+    await expect(page.getByTestId("rep-bars").locator("li")).toContainText(/レインボー\s*\(3\)/);
+
+    // the bet sizes the scenario was solved with, as a share of the pot (now a third and three quarters of 5.5bb)
+    const oopSizes = page.locator('[data-testid^="rep-metric-oop@"]');
+    const ipSizes = page.locator('[data-testid^="rep-metric-ip@"]');
+    expect(await oopSizes.count()).toBeGreaterThanOrEqual(2);
+    expect(await ipSizes.count()).toBeGreaterThanOrEqual(2);
+    // the buttons by side, short; the full name above the bars, the short one in the table
+    await expect(page.getByRole("group", { name: "OOP", exact: true }).locator('[data-testid^="rep-metric-oop@"]')).toHaveCount(await oopSizes.count());
+    await expect(oopSizes.first()).toHaveText(/^\d+%ベット$/);
+    const label = (await oopSizes.first().textContent())!;
+    await oopSizes.first().click();
+    await expect(oopSizes.first()).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("rep-metric-name")).toHaveText(`OOPのベット頻度（${label.replace("ベット", "")}ポット）`);
+    await expect(page.getByTestId("rep-table").locator("thead")).toContainText(`OOP ${label}`);
+    await expect(rows.first().locator("td").first()).toHaveText(/^\d+%$/);
+    await ipSizes.last().click();
+    await expect(page.getByTestId("rep-metric-name")).toHaveText(/^IPのベット頻度（\d+%ポット、OOPチェック後）$/);
+    await page.getByTestId("rep-metric-eqOop").click();
+    await expect(page.getByTestId("rep-metric-name")).toHaveText("OOPのレンジ・エクイティ");
+    await expect(page.getByTestId("rep-table").locator("thead")).toContainText("OOP エクイティ");
+
+    // a combination no solved flop has, then back to every flop
+    await page.getByTestId("rep-filter-suit").selectOption("monotone");
+    await expect(page.getByTestId("rep-none")).toBeVisible();
+    await expect(rows).toHaveCount(0);
+    await page.getByTestId("rep-filter-clear").click();
+    await expect(rows).toHaveCount(total);
+    await expect(page.getByTestId("rep-filter-clear")).toHaveCount(0);
+    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(w).toBeLessThanOrEqual(0);
+  });
 });
 
 test.describe("postflop practice", () => {
@@ -224,6 +275,23 @@ test.describe("postflop practice", () => {
     await expect(page.getByTestId("post-table")).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId("post-table").getByText("BB", { exact: true }).first()).toBeVisible();
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+  });
+
+  test("with the sizes grouped, a spot never asks two bet sizes (REFACTOR_PLAN 5-2)", async ({ page }) => {
+    await page.goto("/practice/");
+    await page.getByTestId("mode-postSpot").click();
+    await page.getByTestId("toggle-grouped").click();
+    await page.getByTestId("start-practice").click();
+    const bar = page.getByRole("group", { name: "Actions" });
+    for (let i = 0; i < 4; i++) {
+      await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+      // one bet (raise) at most: no second size, and an all-in only where it is the only bet
+      await expect(bar.getByTestId("action-2-1")).toHaveCount(0);
+      if (await bar.getByTestId("action-2").count()) await expect(bar.getByTestId("action-3")).toHaveCount(0);
+      await page.locator('[data-testid^="action-"]').last().click();
+      await expect(page.getByTestId("result")).toBeVisible();
+      await page.getByTestId("next-hand").click();
+    }
   });
 
   test("the RNG mode works for postflop spots", async ({ page }) => {

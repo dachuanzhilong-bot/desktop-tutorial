@@ -130,13 +130,19 @@ export function pickCombo(node: PfNode, rnd: () => number, itemOf: (combo: numbe
   return d.hands[weightedPick(w, rnd)];
 }
 
+/** a combo's frequency and EV (bb) of each action at a decision, the numbers its answer is graded on (Study shows them too) */
+export function comboStats(node: PfNode, combo: number): ActionStat[] {
+  const d = node.data!;
+  const j = d.hands.indexOf(combo);
+  return Array.from({ length: node.edges.length }, (_, a) => ({ freq: d.freq[a * d.n + j], ev: d.best[j] - d.loss[a * d.n + j] }));
+}
+
 /** Question object (same shape as the preflop one) for the hero's combo at a postflop node: `sol` is the chart of the classes, the rest is this combo */
 export function buildPostQuestion(flop: PfFlop, nodeId: number, combo: number, rnd: () => number, rng: boolean): Question {
   const node = flop.nodes[nodeId];
   const d = node.data!;
   const j = d.hands.indexOf(combo);
-  const na = node.edges.length;
-  const stats: ActionStat[] = Array.from({ length: na }, (_, a) => ({ freq: d.freq[a * d.n + j], ev: d.best[j] - d.loss[a * d.n + j] }));
+  const stats = comboStats(node, combo);
   let roll: number | null = null;
   let rngAction: number | null = null;
   if (rng) {

@@ -172,3 +172,74 @@ describe("pre-flop drill: dealing", () => {
     }
   });
 });
+
+describe("pre-flop drill: the bet sizes answered together (REFACTOR_PLAN 5-2)", () => {
+  // a decision with two raise sizes (and so something to group), reached often enough to be asked
+  const TWO = m.nodes.filter((n) => n.actions.filter((a) => a.kind === ActionKind.Raise).length >= 2).sort((a, b) => b.reach - a.reach)[0];
+  const kinds = TWO.actions.map((a) => a.kind);
+  const raises = kinds.flatMap((k, i) => (k === ActionKind.Raise || k === ActionKind.AllIn ? [i] : []));
+  const grouped = async (mode: "spot" | "hand" = "spot", repo = new MemoryRepo()) => {
+    const d = drill({ fixed: [{ nodeId: TWO.id, hand: AKS }], grouped: true }, repo);
+    const r = (await d.start())!;
+    return { d: mode === "spot" ? d : drill({ mode, grouped: true }, repo), r, repo };
+  };
+
+  it("the raises are one answer, its frequency theirs together", async () => {
+    expect(raises.length).toBeGreaterThanOrEqual(2);
+    const { r } = await grouped();
+    const plain = (await fixedRound(TWO.id)).r.q!;
+    const q = r.q!;
+    expect(q.stats).toHaveLength(kinds.length - raises.length + 1);
+    expect(q.grouped!.stats).toEqual(plain.stats);
+    const g = q.grouped!.groups.findIndex((x) => x.length > 1);
+    expect(q.grouped!.groups[g]).toEqual(raises);
+    expect(q.stats[g].freq).toBeCloseTo(raises.reduce((s, i) => s + plain.stats[i].freq, 0), 6);
+    expect(q.stats[g].ev).toBe(Math.max(...raises.map((i) => plain.stats[i].ev)));
+    expect(q.sol.na).toBe(q.stats.length);
+  });
+
+  it("answering 'raise' goes on with the size of the best EV, and R and A both choose it", async () => {
+    const { d, r } = await grouped("hand");
+    const q = r.q!;
+    const g = q.grouped!.groups.findIndex((x) => x.length > 1);
+    const best = raises.reduce((b, i) => (q.grouped!.stats[i].ev > q.grouped!.stats[b].ev + 1e-9 ? i : b));
+    const o = d.answer(r, g);
+    expect(o.action).toBe(best);
+    expect(o.nextNode).toBe(TWO.actions[best].child >= 0 ? TWO.actions[best].child : null);
+    expect(o.heroAfter).toEqual(applyAction(stateAt(m, TWO.id), TWO.actor, TWO.actions[best]));
+    expect(o.j).toEqual(judge(q, g));
+    const keys = d.shortcuts(r);
+    expect(keys.r).toBe(g);
+    if (kinds.includes(ActionKind.AllIn)) expect(keys.a).toBe(g);
+    expect(Object.keys(keys).filter((k) => /^[1-9]$/.test(k))).toHaveLength(q.stats.length);
+    // the time limit still folds
+    expect(d.timeout(r)).toBe(q.grouped!.groups.findIndex((x) => TWO.actions[x[0]].kind === ActionKind.Fold));
+  });
+
+  it("the record names the sizes and says the sizes were answered together", async () => {
+    const { d, r, repo } = await grouped();
+    const q = r.q!;
+    const g = q.grouped!.groups.findIndex((x) => x.length > 1);
+    const o = d.answer(r, g);
+    d.record(r, settle(o));
+    await new Promise((res) => setTimeout(res, 0));
+    const [att] = await repo.allAttempts();
+    const plainBest = judge({ ...q, stats: q.grouped!.stats, grouped: undefined }, 0).bestIndex;
+    expect(att).toMatchObject({ chosen: o.action, best: plainBest, grade: o.j.grade, evLoss: o.j.evLoss, grouped: true });
+  });
+
+  it("without the option nothing changes, and the record has no new field", async () => {
+    const repo = new MemoryRepo();
+    const d = drill({ fixed: [{ nodeId: TWO.id, hand: AKS }] }, repo);
+    const r = (await d.start())!;
+    expect(r.q!.grouped).toBeUndefined();
+    expect(r.q!.stats).toHaveLength(kinds.length);
+    const o = d.answer(r, raises[1]);
+    expect(o.action).toBe(raises[1]);
+    d.record(r, settle(o));
+    await new Promise((res) => setTimeout(res, 0));
+    const [att] = await repo.allAttempts();
+    expect(att.chosen).toBe(raises[1]);
+    expect("grouped" in att).toBe(false);
+  });
+});

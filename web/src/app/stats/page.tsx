@@ -19,7 +19,8 @@ import { riverLayer } from "@/lib/postflop/riverSolver";
 import { useSolutionStore } from "@/lib/solution/context";
 import { depthOf, rakeOf } from "@/lib/solution/catalog";
 import type { IcmLogEntry } from "@/lib/storage/icmLog";
-import { emptyStats, loadStats, statsHeatmap, statsMistakes, statsSeries, statsStreak, statsSummary, statsToday, statsWeakSpots } from "@/lib/storage/statsCache";
+import { RATING_SETTLE, ratingChange, ratingSeries } from "@/lib/storage/rating";
+import { emptyStats, loadStats, statsHeatmap, statsMistakes, statsRating, statsSeries, statsStreak, statsSummary, statsToday, statsWeakSpots } from "@/lib/storage/statsCache";
 import type { StatsCache } from "@/lib/storage/statsCache";
 import type { Attempt } from "@/lib/storage/types";
 import { GRADES } from "@/lib/practice/grading";
@@ -64,6 +65,9 @@ export default function StatsPage() {
   const streak = statsStreak(cur, now);
   const today = statsToday(cur, now);
   const notebook = useMemo(() => statsMistakes(cur), [cur]);
+  const rating = statsRating(cur);
+  const ratingDays = useMemo(() => ratingSeries(rating, 30, now), [rating, now]);
+  const ratingMove = ratingChange(rating, 7, now);
   // Study links of the notebook: each record's position key is looked up in today's data, which needs the manifest
   // or the flop file; until then, and when the position is not there any more, the row has no link
   const { getStore } = useSolutionStore();
@@ -188,6 +192,8 @@ export default function StatsPage() {
         </div>
       ) : (
         <>
+          <RatingCard r={rating.r} n={rating.n} move={ratingMove} days={ratingDays} labels={[series[0].date.slice(5), series[series.length - 1].date.slice(5)]} />
+
           <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
             {[
               [t("stats.attempts"), String(sum.n)],
@@ -361,5 +367,44 @@ export default function StatsPage() {
 
       {backup}
     </div>
+  );
+}
+
+/** the rating (lib/storage/rating.ts; REFACTOR_PLAN 5-9, docs/17 G9): the number, its move in 7 days and 30 days of it */
+function RatingCard({ r, n, move, days, labels }: { r: number; n: number; move: number | null; days: (number | null)[]; labels: string[] }) {
+  const { t } = useSettings();
+  const shown = days.map((v) => (v === null ? null : Math.round(v)));
+  const have = shown.filter((v): v is number => v !== null);
+  // a range that holds the line, in steps of 50, at least 100 high
+  const lo = Math.floor((Math.min(...have, r) - 10) / 50) * 50;
+  const hi = Math.max(lo + 100, Math.ceil((Math.max(...have, r) + 10) / 50) * 50);
+  const m = move === null ? null : Math.round(move);
+  const signed = m === null ? "" : m > 0 ? `+${m}` : m < 0 ? `−${-m}` : "±0";
+  return (
+    <section className="rounded-card border border-line bg-surface p-4" aria-labelledby="rating-title" data-testid="rating">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h2 id="rating-title" className="font-bold">
+          {t("stats.rating")}
+        </h2>
+        <span className="text-xs text-muted">{t("stats.ratingCount", { n })}</span>
+      </div>
+      <p className="mt-1 flex flex-wrap items-baseline gap-x-3">
+        <span className="text-4xl font-black tabular-nums" data-testid="rating-value">
+          {Math.round(r)}
+        </span>
+        {m !== null && (
+          <span className={`text-sm font-bold tabular-nums ${m > 0 ? "text-[color:var(--g-correct)]" : m < 0 ? "text-[color:var(--g-blunder)]" : "text-muted"}`} data-testid="rating-change">
+            {t("stats.ratingChange", { n: signed })}
+          </span>
+        )}
+      </p>
+      {n < RATING_SETTLE && <p className="text-xs text-muted">{t("stats.ratingSettling", { n: RATING_SETTLE - n })}</p>}
+      {have.length > 0 && (
+        <div className="mt-2">
+          <LineChart label={t("stats.ratingTrend")} values={shown} min={lo} max={hi} labels={labels} />
+        </div>
+      )}
+      <p className="mt-2 text-xs text-muted">{t("stats.ratingNote")}</p>
+    </section>
   );
 }

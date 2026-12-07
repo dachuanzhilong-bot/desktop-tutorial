@@ -30,6 +30,11 @@ export interface Attempt {
   rng: boolean;
   timeout: boolean;
   hint: boolean;
+  /**
+   * the bet sizes were answered together (REFACTOR_PLAN 5-2): `chosen` and `best` are the sizes the answers stood for.
+   * Absent (every record before it, and every answer by size): the action was chosen as it is.
+   */
+  grouped?: boolean;
   /** came from the server (cloud sync): never uploaded again */
   remote?: boolean;
 }
