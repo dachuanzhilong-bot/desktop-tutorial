@@ -3,6 +3,7 @@ import Link from "next/link";
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { GridSkeleton, Skeleton } from "@/components/Skeleton";
 import { SaveButton } from "@/components/SaveButton";
+import { ShareButton } from "@/components/ShareButton";
 import { StudyTabs } from "@/components/StudyTabs";
 import { PostflopViewer } from "@/components/postflop/PostflopViewer";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
@@ -261,6 +262,7 @@ function PostflopStudy() {
             {t("pf.practice")}
           </Link>
           {pos !== null && <SaveButton href={postflopLink(scenario, pos)} title={`${sc.title} · ${index.flops[flopIdx]}`} />}
+          {pos !== null && <ShareButton href={postflopLink(scenario, pos)} title={`${sc.title} · ${index.flops[flopIdx]}`} />}
           <span>
           {sc.oop} {t("pf.oop")} {sc.oopPct.toFixed(0)}% · {sc.ip} {t("pf.ip")} {sc.ipPct.toFixed(0)}% · {t("pf.pot", { pot: fmtBB(sc.pot), stack: fmtBB(sc.stack) })}
           </span>

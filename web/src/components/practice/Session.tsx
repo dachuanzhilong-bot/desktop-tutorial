@@ -9,6 +9,7 @@ import { PendingStep, shortcutFor } from "@/lib/practice/engine";
 import type { DrillState } from "@/lib/practice/drill";
 import { createPreflopDrill } from "@/lib/practice/preflopDrill";
 import type { PreflopOutcome, PreflopRound } from "@/lib/practice/preflopDrill";
+import { mergeAnswers } from "@/lib/practice/sizeGroups";
 import { useDrillSession } from "@/lib/practice/useDrillSession";
 import { useSettings } from "@/lib/settings";
 import type { SolutionStore } from "@/lib/solution/loader";
@@ -54,9 +55,9 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
   // a heads-up flop that exists in the postflop solutions can be played on
   const flopLink = ({ phase, round, answer }: Pick<DrillState<PreflopRound, PendingStep, PreflopOutcome>, "phase" | "round" | "answer">) => {
     if (config.mode !== "hand" || !onPostflop || !round) return null;
-    if (phase === "answered" && answer && answer.term === Terminal.Flop && round.q) return postflopLink(m, round.q.nodeId, answer.j.chosen, round.heroSeat, round.hand, scenarios, config.rng, config.timer);
+    if (phase === "answered" && answer && answer.term === Terminal.Flop && round.q) return postflopLink(m, round.q.nodeId, answer.action, round.heroSeat, round.hand, scenarios, config.rng, config.timer, config.grouped);
     const last = round.queue[round.queue.length - 1];
-    if (phase === "handEnd" && round.endedWith === Terminal.Flop && last) return postflopLink(m, last.node, last.actionIndex, round.heroSeat, round.hand, scenarios, config.rng, config.timer);
+    if (phase === "handEnd" && round.endedWith === Terminal.Flop && last) return postflopLink(m, last.node, last.actionIndex, round.heroSeat, round.hand, scenarios, config.rng, config.timer, config.grouped);
     return null;
   };
   const handOff = (st: Parameters<typeof flopLink>[0]) => {
@@ -83,18 +84,19 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
     }
     if (phase === "answered" && answer && round.q) {
       const meta = m.nodes[round.q.nodeId];
-      const a = meta.actions[answer.j.chosen];
+      const a = meta.actions[answer.action];
       out[meta.actor] = actionLabel(a, meta.actor, answer.before, t) + (a.kind >= ActionKind.Raise ? ` ${fmtBB(a.to)}` : "");
     }
     return out;
   }, [round, shown, phase, answer, m, t]);
 
   // ---------------------------------------------------------------- the hero's decision
+  // one entry per answer: per action, or with the sizes grouped (REFACTOR_PLAN 5-2) the raises as one "raise"
   const actions: GridAction[] = useMemo(() => {
     if (!round?.q) return [];
     const meta = m.nodes[round.q.nodeId];
     const st = stateAt(m, round.q.nodeId);
-    return preflopGridActions(meta, st, t);
+    return mergeAnswers(preflopGridActions(meta, st, t), round.q, (ms) => ({ ...ms[0], label: t("act.raise") }));
   }, [round, m, t]);
 
   const barActions: BarAction[] = useMemo(() => {
@@ -102,12 +104,17 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
     const meta = m.nodes[round.q.nodeId];
     const st = stateAt(m, round.q.nodeId);
     let raiseIdx = 0;
-    return meta.actions.map((a, i) => ({
-      ...actions[i],
+    const perAction = meta.actions.map((a, i) => ({
+      kind: a.kind,
       // the bar writes the amount under the label
       label: actionLabel(a, meta.actor, st, t),
       to: a.to,
       key: shortcutFor(a, a.kind === ActionKind.Raise ? raiseIdx++ : 0, i),
+    }));
+    // a grouped answer has no amount; R (and A) choose it
+    return mergeAnswers(perAction, round.q, (ms) => ({ ...ms[0], label: t("act.raise"), to: 0, key: "R" })).map((b, i) => ({
+      ...b,
+      tone: actions[i].tone,
       hint: hintIdx === i ? `${Math.round(round.q!.stats[i].freq * 100)}%` : null,
     }));
   }, [round, actions, m, hintIdx, t]);
@@ -179,7 +186,7 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
                 {potLabel} {fmtBB(tableState.pot)}bb{toCall > 0 ? ` · ${fmtBB(toCall)}bb` : ""}
               </span>
             </div>
-            {round.q.roll !== null && <RngPanel q={round.q} metaActions={m.nodes[round.q.nodeId].actions} actions={actions} />}
+            {round.q.roll !== null && <RngPanel q={round.q} metaActions={actions} actions={actions} />}
             <ActionBar
               actions={barActions}
               onChoose={(i) => {

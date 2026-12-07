@@ -1,7 +1,7 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { DepthPicker } from "@/components/DepthPicker";
-import { IconDice, IconTimer } from "@/components/icons";
+import { IconDice, IconMerge, IconTimer } from "@/components/icons";
 import { DEFAULT_FILTER, PracticeFilter } from "@/lib/practice/sampler";
 import { HAND_FILTERS, HandFilterId } from "@/lib/poker/hands";
 import { ReviewCard } from "@/components/practice/ReviewCard";
@@ -13,9 +13,16 @@ import { useSolutionStore } from "@/lib/solution/context";
 import { seatNames } from "@/lib/solution/seats";
 import { SEATS } from "@/lib/solution/tree";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
+import { GROUPS } from "@/lib/postflop/report";
 import type { Key } from "@/lib/i18n/ja";
 import type { PfScenario } from "@/lib/postflop/loader";
 import { loadIndex } from "@/lib/postflop/loader";
+import { boardChoices } from "@/lib/postflop/boardFilter";
+import type { BoardFilter } from "@/lib/postflop/boardFilter";
+import { postConfigOf, PRESET_NAME_MAX } from "@/lib/storage/presets";
+import type { PracticePreset, PresetPre, PresetStart } from "@/lib/storage/presets";
+import { usePresets } from "@/lib/storage/usePresets";
+import { newId } from "@/lib/util/id";
 import type { PracticeSet, StartConfig } from "./types";
 
 const TIMERS = [0, 5, 10, 20];
@@ -59,6 +66,7 @@ function Toggle({ label, desc, on, onChange, icon, testid }: { label: string; de
 export function Setup({
   onStart,
   onReview,
+  onPreset,
   initial,
   initialMode,
   initialScenario,
@@ -67,6 +75,8 @@ export function Setup({
   onStart: (c: StartConfig) => void;
   /** starts a prepared question list (a round of reviews) */
   onReview: (s: PracticeSet) => void;
+  /** starts a saved preflop setup with the solution it was saved with (null: the one chosen now) */
+  onPreset: (name: string, solution: string | null, config: PresetPre) => void;
   initial?: Partial<PracticeFilter>;
   initialMode?: "spot" | "hand" | "postSpot" | "post";
   initialScenario?: string;
@@ -74,6 +84,11 @@ export function Setup({
 }) {
   const { t } = useSettings();
   const { depth, rake } = useSolutionStore();
+  const presets = usePresets();
+  const [naming, setNaming] = useState(false);
+  const [presetName, setPresetName] = useState("");
+  const [presetMsg, setPresetMsg] = useState("");
+  const nameInput = useRef<HTMLInputElement>(null);
   // the seats of the selected solution's table (its number of players is in the catalog, no manifest needed)
   const seats = useMemo(() => seatNames(solutionEntry(solutionIdWithRake(depth, rake))?.players ?? SEATS.length), [depth, rake]);
   const [mode, setMode] = useState<"spot" | "hand" | "postSpot" | "post">(initialMode ?? "spot");
@@ -83,9 +98,12 @@ export function Setup({
   const [scenario, setScenario] = useState("");
   const [hero, setHero] = useState<0 | 1 | null>(null);
   const [streets, setStreets] = useState<number[]>([0, 1, 2]);
+  const [board, setBoard] = useState<BoardFilter | null>(null);
+  const boards = useMemo(() => boardChoices(flopNames), [flopNames]);
   const isPost = mode === "postSpot" || mode === "post";
   const [filter, setFilter] = useState<PracticeFilter>({ ...DEFAULT_FILTER, ...initial });
   const [rng, setRng] = useState(false);
+  const [grouped, setGrouped] = useState(false);
   const [timer, setTimer] = useState(0);
 
   useEffect(() => {
@@ -99,6 +117,54 @@ export function Setup({
   }, [initialScenario]);
 
   const toggle = <T,>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+  /** the conditions on screen, as the practice starts with them */
+  const current = (): StartConfig =>
+    isPost
+      ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed, board: flopFixed === null ? board : null, ...(grouped ? { grouped } : {}) } }
+      : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) } };
+  /** … and as a setup saves them: one flop by its board, not by its number */
+  const toSave = (): PresetStart => {
+    const c = current();
+    if (c.type === "pre") return c;
+    return { type: "post", config: { ...c.config, flop: flopFixed === null ? null : (flopNames[flopFixed] ?? null), board: c.config.board ?? null } };
+  };
+  const scenarioIds = useMemo(() => scenarios.map((x) => x.id), [scenarios]);
+  /** a saved setup in today's data: a post-flop one whose scenario or flop is gone cannot start (null) */
+  const startOf = (p: PracticePreset): (() => void) | null => {
+    if (p.start.type === "pre") {
+      const c = p.start.config;
+      return () => onPreset(p.name, p.solution, c);
+    }
+    const post = postConfigOf(p.start.config, scenarioIds, flopNames);
+    return post ? () => onStart({ type: "post", config: post }) : null;
+  };
+  /** a name to start from: the mode and what is chosen */
+  const defaultName = (): string => {
+    const parts = [t(`practice.mode.${mode}` as Key)];
+    if (isPost) {
+      const sc = scenarios.find((x) => x.id === scenario);
+      if (sc) parts.push(sc.title);
+      if (flopFixed !== null && flopNames[flopFixed]) parts.push(flopNames[flopFixed]);
+      else if (board) parts.push(t(`rep.${board.by}.${board.key}` as Key));
+    } else {
+      parts.push(`${depth}bb`);
+      if (filter.seats.length) parts.push(filter.seats.map((i) => seats[i]).join("/"));
+      if (mode === "spot" && filter.spots.length === 1) parts.push(t(`spot.${filter.spots[0]}` as Key));
+    }
+    return parts.join(" · ").slice(0, PRESET_NAME_MAX);
+  };
+  const savePreset = async () => {
+    const name = presetName.trim();
+    if (!name) return;
+    const now = Date.now();
+    try {
+      await presets.save({ id: newId("preset-"), name, created: now, ts: now, solution: isPost ? null : solutionIdWithRake(depth, rake), start: toSave() });
+      setPresetMsg(t("practice.presetSaved", { name }));
+      setNaming(false);
+    } catch {
+      setPresetMsg(t("practice.presetFailed"));
+    }
+  };
   const spotsLabel = useMemo(() => (filter.spots.length ? "" : t("common.any")), [filter.spots, t]);
 
   return (
@@ -109,6 +175,42 @@ export function Setup({
       </header>
 
       <ReviewCard onStartSet={onReview} />
+
+      {presets.list && presets.list.length > 0 && (
+        <section aria-label={t("practice.presets")} data-testid="presets" className="space-y-2">
+          <h2 className="text-sm font-bold text-muted">{t("practice.presets")}</h2>
+          <ul className="space-y-1.5">
+            {presets.list.map((p) => {
+              const start = startOf(p);
+              // a post-flop setup waits for the index; once it is here, one whose data is gone says so
+              const gone = !start && scenarios.length > 0;
+              return (
+              <li key={p.id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="preset-start"
+                  disabled={!start}
+                  onClick={() => start?.()}
+                  className="min-h-tap min-w-0 flex-1 rounded-control border border-accent/60 bg-accent/10 px-3 py-2 text-left font-bold disabled:border-line disabled:bg-surface disabled:text-muted"
+                >
+                  <span className="block truncate">▶ {p.name}</span>
+                  {gone && <span className="block text-xs font-normal">{t("practice.presetGone")}</span>}
+                </button>
+                <button
+                  type="button"
+                  data-testid="preset-delete"
+                  aria-label={t("practice.presetDelete", { name: p.name })}
+                  onClick={() => void presets.remove(p.id).catch(() => setPresetMsg(t("practice.presetFailed")))}
+                  className="grid h-tap w-tap shrink-0 place-items-center rounded-full border border-line text-muted"
+                >
+                  ✕
+                </button>
+              </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
       <section aria-label={t("practice.mode")} className="grid grid-cols-2 gap-2.5">
         {/* all four are always laid out (no jump when the postflop index arrives); postflop modes wait for their data */}
@@ -144,6 +246,30 @@ export function Setup({
                 ✕
               </button>
             </div>
+          )}
+          {flopFixed === null && boards.length > 0 && (
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-semibold">{t("practice.boardKind")}</span>
+              <select
+                data-testid="practice-board"
+                value={board ? `${board.by}.${board.key}` : ""}
+                onChange={(e) => setBoard(boards.find((b) => `${b.filter.by}.${b.filter.key}` === e.target.value)?.filter ?? null)}
+                className="min-h-tap w-full rounded-control border border-line bg-surface px-3 text-sm"
+              >
+                <option value="">{t("practice.boardAll", { n: flopNames.length })}</option>
+                {GROUPS.map((by) => (
+                  <optgroup key={by} label={t(`rep.by.${by}` as Key)}>
+                    {boards
+                      .filter((b) => b.filter.by === by)
+                      .map((b) => (
+                        <option key={b.filter.key} value={`${by}.${b.filter.key}`}>
+                          {t("practice.boardCount", { label: t(`rep.${by}.${b.filter.key}` as Key), n: b.n })}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
           )}
           <div>
             <p className="mb-1.5 text-sm font-semibold">{t("practice.seatPost")}</p>
@@ -221,6 +347,7 @@ export function Setup({
 
       <section className="space-y-2.5">
         <Toggle label={t("practice.rng")} desc={t("practice.rngDesc")} on={rng} onChange={setRng} icon={<IconDice width={22} height={22} />} testid="toggle-rng" />
+        <Toggle label={t("practice.grouped")} desc={t("practice.groupedDesc")} on={grouped} onChange={setGrouped} icon={<IconMerge width={22} height={22} />} testid="toggle-grouped" />
         <div className="rounded-card border border-line bg-surface p-3.5">
           <p className="mb-2 flex items-center gap-2 font-bold">
             <IconTimer width={20} height={20} className="text-muted" />
@@ -236,6 +363,52 @@ export function Setup({
         </div>
       </section>
 
+      <section aria-label={t("practice.presetSave")} className="space-y-1.5">
+        {naming ? (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void savePreset();
+            }}
+          >
+            <input
+              ref={nameInput}
+              value={presetName}
+              maxLength={PRESET_NAME_MAX}
+              onChange={(e) => setPresetName(e.target.value)}
+              aria-label={t("practice.presetName")}
+              data-testid="preset-name"
+              className="min-h-tap min-w-0 flex-1 basis-48 rounded-control border border-line bg-surface px-3"
+            />
+            <button type="submit" disabled={!presetName.trim()} data-testid="preset-confirm" className="min-h-tap rounded-control bg-accent px-4 font-bold text-accent-ink disabled:opacity-50">
+              {t("practice.presetConfirm")}
+            </button>
+            <button type="button" onClick={() => setNaming(false)} className="min-h-tap px-2 text-sm text-muted">
+              {t("practice.presetCancel")}
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            data-testid="preset-save"
+            disabled={presets.list === null}
+            onClick={() => {
+              setPresetName(defaultName());
+              setPresetMsg("");
+              setNaming(true);
+              requestAnimationFrame(() => nameInput.current?.focus());
+            }}
+            className="min-h-tap w-full rounded-control border border-line bg-surface text-sm font-semibold text-muted"
+          >
+            {t("practice.presetSave")}
+          </button>
+        )}
+        <p role="status" data-testid="preset-status" className="text-xs text-muted">
+          {presetMsg}
+        </p>
+      </section>
+
       <ApproxNote>{isPost ? t("pf.approxAll") : t("approx.grading", { depth })}</ApproxNote>
 
       {/* always on screen above the tab bar: practice starts in two taps from anywhere (tab + this button) */}
@@ -243,11 +416,7 @@ export function Setup({
       <button
         type="button"
         data-testid="start-practice"
-        onClick={() =>
-          isPost
-            ? onStart({ type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario, hero, streets, rng, timer, flop: flopFixed } })
-            : onStart({ type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer } })
-        }
+        onClick={() => onStart(current())}
         className="min-h-cta w-full rounded-card bg-accent text-lg font-extrabold text-accent-ink shadow-lg active:scale-[0.98]"
       >
         {t("practice.begin")}
