@@ -29,6 +29,7 @@ import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib
 import type { PreflopTarget } from "@/lib/study/links";
 import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
 import { SaveButton } from "@/components/SaveButton";
+import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
@@ -175,16 +176,19 @@ function Study({ store }: { store: SolutionStore }) {
   const toCall = Math.max(0, state.cur - state.inv[node.actor]);
   const info = m.info as { iterations?: number; polish?: number };
 
+  // the position being looked at (its link and its name), saved or shared
+  const posHref = preflopLink(m.stack, pos, selected);
+  const posTitle = `${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted" data-testid="study-sub">
           {t("format.cash6")} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
         </p>
-        <SaveButton
-          href={preflopLink(m.stack, pos, selected)}
-          title={`${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`}
-        />
+        <span className="flex flex-wrap items-center gap-2">
+          <SaveButton href={posHref} title={posTitle} />
+          <ShareButton href={posHref} title={posTitle} />
+        </span>
       </div>
 
       <LineBar steps={steps} players={m.players} currentLabel={`${m.players[node.actor]} ?`} onJump={go} />

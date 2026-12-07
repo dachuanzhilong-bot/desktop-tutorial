@@ -90,6 +90,13 @@ export const IconDice = (p: SVGProps<SVGSVGElement>) => (
     <circle cx="8.5" cy="15.5" r="1.1" fill="currentColor" />
   </svg>
 );
+/** several lines joining into one: the bet sizes answered together (practice setup) */
+export const IconMerge = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base(p)}>
+    <path d="M4 5.5c4 0 5 6.5 9 6.5M4 18.5c4 0 5-6.5 9-6.5M4 12h16" />
+    <path d="m17 9 3 3-3 3" />
+  </svg>
+);
 export const IconInfo = (p: SVGProps<SVGSVGElement>) => (
   <svg {...base(p)}>
     <circle cx="12" cy="12" r="9" />
