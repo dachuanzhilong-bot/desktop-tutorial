@@ -125,8 +125,12 @@ test.describe("aggregate report", () => {
   test("narrows to a combination of textures and shows the frequency of each bet size (REFACTOR_PLAN 5-9)", async ({ page }) => {
     await page.goto("/study/report/");
     const rows = page.getByTestId("rep-table").locator("tbody tr");
-    const total = await rows.count();
-    await expect(page.getByTestId("rep-filter-count")).toHaveText(`${total} / ${total} 種のフロップ`);
+    // wait for the flops to load before counting the rows (the table can be empty for a moment)
+    const count = page.getByTestId("rep-filter-count");
+    await expect(count).toHaveText(/^[1-9]\d* \/ [1-9]\d* 種のフロップ$/);
+    const total = Number((await count.textContent())!.split(" ")[0]);
+    await expect(rows).toHaveCount(total);
+    await expect(count).toHaveText(`${total} / ${total} 種のフロップ`);
     // paired and rainbow
     await page.getByTestId("rep-filter-paired").selectOption("yes");
     await page.getByTestId("rep-filter-suit").selectOption("rainbow");
