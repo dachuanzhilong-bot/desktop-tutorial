@@ -9,7 +9,8 @@ import { ReviewTabs } from "@/components/analyze/ReviewTabs";
 import { GradeBadge } from "@/components/practice/ResultPanel";
 import { analyzeHand, effectiveStack, MAX_STACK, MIN_STACK } from "@/lib/analyze/match";
 import type { DecisionInfo } from "@/lib/analyze/match";
-import { filterHands, HandFilter, mistakeSolution, practiceItems, solutionOf, summarize, weakSpots } from "@/lib/analyze/aggregate";
+import { filterHands, HAND_MIN_LOSSES, HAND_PERIODS, HAND_STREETS, lossOfPot, mistakeSolution, practiceItems, solutionOf, spotsIn, summarize, weakSpots } from "@/lib/analyze/aggregate";
+import type { HandFilter, HandPeriod, HandStreet } from "@/lib/analyze/aggregate";
 import { normalizeHand, SEAT_NAMES } from "@/lib/analyze/normalize";
 import { parseHandBlock, splitHandBlocks } from "@/lib/analyze/parse";
 import type { ParsedHand } from "@/lib/analyze/parse";
@@ -26,7 +27,7 @@ import { rakeOf } from "@/lib/solution/catalog";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useSolutionStore } from "@/lib/solution/context";
 import { actionLabel, fmtBB, stateAt } from "@/lib/solution/tree";
-import { ActionKind } from "@/lib/solution/types";
+import { ActionKind, SPOT_TYPES } from "@/lib/solution/types";
 import type { Manifest, SpotType } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
@@ -73,7 +74,7 @@ function Analyze({ store }: { store: SolutionStore }) {
   const cancelled = useRef(false);
   const [report, setReport] = useState<Report | null>(null);
   const [paste, setPaste] = useState("");
-  const [filter, setFilter] = useState<HandFilter>({ seat: null, mistakesOnly: true, spot: null, sort: "loss" });
+  const [filter, setFilter] = useState<HandFilter>({ seat: null, mistakesOnly: true, spot: null, sort: "loss", period: "all", minLoss: 0, street: "any" });
   const [shown, setShown] = useState(PAGE);
   const [note, setNote] = useState("");
 
@@ -179,6 +180,7 @@ function Analyze({ store }: { store: SolutionStore }) {
   const summary = useMemo(() => summarize(list), [list]);
   const weak = useMemo(() => weakSpots(list), [list]);
   const view = useMemo(() => filterHands(list, filter), [list, filter]);
+  const spots = useMemo(() => spotsIn(list, SPOT_TYPES), [list]);
 
   const makeSet = async (seat?: number, spot?: SpotType) => {
     // one solution (stack depth) per set: the one with the most mistakes
@@ -338,11 +340,45 @@ function Analyze({ store }: { store: SolutionStore }) {
                   </option>
                 ))}
               </select>
+              <select aria-label={t("analyze.f.spot")} data-testid="hh-f-spot" value={filter.spot ?? ""} onChange={(e) => setFilter({ ...filter, spot: e.target.value === "" ? null : (e.target.value as SpotType) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                <option value="">
+                  {t("analyze.f.spot")}: {t("analyze.f.all")}
+                </option>
+                {spots.map((s) => (
+                  <option key={s} value={s}>
+                    {t(`spot.${s}` as Key)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.street")} data-testid="hh-f-street" value={filter.street ?? "any"} onChange={(e) => setFilter({ ...filter, street: e.target.value as HandStreet })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_STREETS.map((s) => (
+                  <option key={s} value={s}>
+                    {s === "any" ? `${t("analyze.f.street")}: ${t("analyze.f.all")}` : t(`analyze.f.street.${s}` as Key)}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.minLoss")} data-testid="hh-f-loss" value={filter.minLoss ?? 0} onChange={(e) => setFilter({ ...filter, minLoss: Number(e.target.value) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_MIN_LOSSES.map((x) => (
+                  <option key={x} value={x}>
+                    {t("analyze.f.minLoss")}: {x === 0 ? t("analyze.f.all") : t("analyze.f.minLossAt", { n: x })}
+                  </option>
+                ))}
+              </select>
+              <select aria-label={t("analyze.f.period")} data-testid="hh-f-period" value={filter.period ?? "all"} onChange={(e) => setFilter({ ...filter, period: e.target.value as HandPeriod })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+                {HAND_PERIODS.map((p) => (
+                  <option key={p} value={p}>
+                    {t("analyze.f.period")}: {p === "all" ? t("analyze.f.all") : t(`analyze.f.period.${p}` as Key)}
+                  </option>
+                ))}
+              </select>
               <select aria-label="sort" value={filter.sort} onChange={(e) => setFilter({ ...filter, sort: e.target.value as HandFilter["sort"] })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
                 <option value="loss">{t("analyze.sort.loss")}</option>
                 <option value="recent">{t("analyze.sort.recent")}</option>
               </select>
             </div>
+            <p className="text-sm text-muted" data-testid="hh-count" aria-live="polite">
+              {view.length === 0 ? t("analyze.f.none") : t("analyze.f.count", { n: view.length })}
+            </p>
             <ul className="space-y-3" data-testid="hh-list">
               {view.slice(0, shown).map((h) => (
                 <HandCard key={h.id} h={h} onChange={refresh} />
@@ -495,7 +531,7 @@ function DecisionRow({ d, m }: { d: DecisionInfo; m: Manifest | null }) {
             </>
           )}
         </span>
-        {d.evLoss > 0.005 && <span className="ml-auto font-bold tabular-nums">{t("analyze.loss", { n: d.evLoss.toFixed(2) })}</span>}
+        {d.evLoss > 0.005 && <LossOfPot evLoss={d.evLoss} pot={stateAt(m, nodeId).pot} />}
       </div>
       {d.sizeNote && <p className="mt-1 text-xs text-muted">{t("analyze.sizeNote", { real: fmtBB(d.sizeNote.real), tree: fmtBB(d.sizeNote.tree) })}</p>}
       <details className="mt-1">
@@ -529,5 +565,17 @@ function DecisionRow({ d, m }: { d: DecisionInfo; m: Manifest | null }) {
         </table>
       </details>
     </li>
+  );
+}
+
+/** the EV loss in bb and as a part of the pot before the decision (REFACTOR_PLAN 5-6) */
+function LossOfPot({ evLoss, pot }: { evLoss: number; pot: number }) {
+  const { t } = useSettings();
+  const share = lossOfPot(evLoss, pot);
+  return (
+    <span className="ml-auto text-right tabular-nums" data-testid="hh-loss" data-pot={pot}>
+      <b>{t("analyze.loss", { n: evLoss.toFixed(2) })}</b>
+      {share !== null && <span className="ml-1 text-xs text-muted">{t("analyze.lossPot", { n: Math.round(share * 100) })}</span>}
+    </span>
   );
 }
