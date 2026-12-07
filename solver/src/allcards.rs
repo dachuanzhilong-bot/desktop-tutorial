@@ -693,7 +693,9 @@ pub struct UntilInfo {
 /// before each evaluation, and resuming from its newest checkpoint, as `run_iterations`; the arithmetic is the same
 /// as an uninterrupted run (`measure` must not change the solver's training state: `finalize_avg` and the
 /// exploitability do not), so the strategy at iteration `n` does not depend on when it was looked at or interrupted.
-/// A checkpoint's tag must not name the iteration count (the count is open-ended here).
+/// A checkpoint's tag must not name the iteration count (the count is open-ended here).  A value that is not finite
+/// (NaN or infinite: the numbers are broken) stops the run with an `InvalidData` error, after removing the checkpoint
+/// saved just before that look.
 pub fn run_until(s: &mut Solver, looks: &Looks, ck: Option<&Checkpoints>, every: u32, measure: &mut dyn FnMut(&mut Solver) -> f32, log: &mut dyn FnMut(&str)) -> std::io::Result<UntilInfo> {
     let Looks { reset_at, check_every, max_iters, target } = *looks;
     assert!(check_every > 0 && max_iters > 0);
@@ -713,6 +715,20 @@ pub fn run_until(s: &mut Solver, looks: &Looks, ck: Option<&Checkpoints>, every:
             t_other += t.elapsed().as_secs_f32();
             info.history.push((s.iters, v));
             log(&format!("iteration {}: value {:.4} (target {:.4})", s.iters, v, target));
+            if !v.is_finite() {
+                // broken numbers (2026-12-06 on the PC: a memory error, G1 read as 0 and the process then crashed): the
+                // checkpoint saved just before this look holds them, so it goes, and a run started again continues from
+                // the one before it
+                if let Some(ck) = ck {
+                    for (it, p) in ck.generations() {
+                        if it == s.iters {
+                            std::fs::remove_file(&p)?;
+                            log(&format!("removed {} (it holds the broken numbers)", p.display()));
+                        }
+                    }
+                }
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("iteration {}: the value is {} (the solver's numbers are broken)", s.iters, v)));
+            }
             if v <= target {
                 info.reached = true;
                 break;
@@ -768,6 +784,19 @@ pub struct AllCardsValues {
     pub full_river_current: Option<f32>,
     /// the flop and turn locked to their average strategy, only the river best-responding
     pub river_only: f32,
+}
+
+/// `Solver::exploitability`, except that broken numbers show: `best_response_gain` clamps each player's gain at 0
+/// with `f32::max`, which turns NaN into 0, so a solve whose numbers broke (2026-12-06 on the PC, a memory error) read
+/// as G1 0% and was written as reached.  NaN when a value is not finite, else the same bits as `exploitability`.
+pub fn checked_exploitability(s: &mut Solver) -> f32 {
+    let base = s.root_values();
+    let d = [s.best_response_delta(0, base), s.best_response_delta(1, base)];
+    if base.iter().chain(d.iter()).all(|x| x.is_finite()) {
+        d[0].max(0.0) + d[1].max(0.0)
+    } else {
+        f32::NAN
+    }
 }
 
 /// Is the river's average kept by this solver (`ssum` on the river nodes)?
@@ -2427,6 +2456,68 @@ mod tests {
         assert_eq!(second.resumed_from, 40);
         assert_eq!(b.iters, 60);
         assert_eq!(strategy(&mut b), want, "a run continued from a checkpoint ends where an uninterrupted one does");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `checked_exploitability` is `exploitability` bit for bit, but broken numbers (infinite strategy sums, whose
+    /// average is NaN, as a memory error can leave them) show as NaN, where `exploitability` reads 0 (2026-12-06 on the
+    /// PC: G1 0.0000)
+    #[test]
+    fn checked_exploitability_is_the_exploitability_and_shows_broken_numbers() {
+        let tree = small_flop();
+        let ranges = mixed_ranges(3);
+        let mut s = solve(&tree, &ranges, on_demand(1), 40);
+        s.finalize_avg();
+        let (want, got) = (s.exploitability(), checked_exploitability(&mut s));
+        assert!(want > 0.0);
+        assert_eq!(got.to_bits(), want.to_bits());
+        match &mut s.ssum[0] {
+            Row::F32(v) => v.iter_mut().for_each(|x| *x = f32::INFINITY),
+            Row::Q16 { .. } => panic!("the flop keeps its strategy sums in f32"),
+        }
+        s.finalize_avg();
+        assert_eq!(s.exploitability(), 0.0, "the clamp at 0 hides the NaN");
+        assert!(checked_exploitability(&mut s).is_nan());
+    }
+
+    /// a look that measures broken numbers stops `run_until` with `InvalidData` and removes the checkpoint saved for
+    /// that look; the run started again continues from the checkpoint before it and ends bit for bit where an
+    /// uninterrupted run does
+    #[test]
+    fn run_until_stops_at_broken_numbers_and_continues_from_the_checkpoint_before() {
+        let tree = small_flop();
+        let ranges = mixed_ranges(3);
+        let strategy = |s: &mut Solver| -> Vec<u32> {
+            s.finalize_avg();
+            bits(&upstream_of(s).into_iter().map(|x| x.1).collect::<Vec<_>>())
+        };
+        let mut reference = Solver::with_options(&tree, &ranges, on_demand(1));
+        run_iterations(&mut reference, &Plan { iters: 60, reset_at: Some(20), every: 0 }, None, None, &mut |_| {}).unwrap();
+        let want = strategy(&mut reference);
+        let dir = tmp_dir("run-until-broken");
+        let ck = Checkpoints::new(&dir, "run-until-broken reset_at=20").unwrap();
+        let looks = Looks { reset_at: 20, check_every: 20, max_iters: 60, target: 0.0 };
+        let mut a = Solver::with_options(&tree, &ranges, on_demand(1));
+        let mut broken_at_40 = |s: &mut Solver| -> f32 {
+            if s.iters == 40 {
+                f32::NAN
+            } else {
+                s.finalize_avg();
+                checked_exploitability(s)
+            }
+        };
+        let err = run_until(&mut a, &looks, Some(&ck), 10, &mut broken_at_40, &mut |_| {}).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(a.iters, 40);
+        assert_eq!(ck.generations().iter().map(|g| g.0).collect::<Vec<_>>(), vec![30], "the checkpoint of iteration 40 is gone");
+        let mut b = Solver::with_options(&tree, &ranges, on_demand(1));
+        let mut value = |s: &mut Solver| -> f32 {
+            s.finalize_avg();
+            checked_exploitability(s)
+        };
+        let info = run_until(&mut b, &looks, Some(&ck), 10, &mut value, &mut |_| {}).unwrap();
+        assert_eq!((info.resumed_from, b.iters), (30, 60));
+        assert_eq!(strategy(&mut b), want, "continued from iteration 30, it ends where an uninterrupted run does");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
