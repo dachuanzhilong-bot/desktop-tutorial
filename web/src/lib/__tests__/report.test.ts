@@ -35,17 +35,18 @@ describe("the metrics of a scenario", () => {
     const s: FlopStats = { eqOop: 0.4, eqIp: 0.6, exploit: 0, oopActs: acts, oop: [1, 0, 0, 0], ipActs: acts, ipVsCheck: [0.1, 0.2, 0.3, 0.4] };
     expect(metricsFor([s], 5.5)).toContain("ipBigBet");
     expect(metricOf("ipBigBet", s, 5.5)).toBeCloseTo(0.7, 9);
-    // the shipped sizes: one of them is large, its own metric says the same
+    // the shipped sizes (REFACTOR_PLAN 3-4 plan sizes): two of them are large, the large-bet frequency adds them up
     const shipped = statsOf("srp-btn-bb");
-    expect(metricsFor(shipped, 5.5)).not.toContain("ipBigBet");
-    for (const x of shipped) if (x) expect(metricOf("ipBigBet", x, 5.5)).toBe(metricOf("ip@4.25", x, 5.5));
+    expect(metricsFor(shipped, 5.5)).toContain("ipBigBet");
+    for (const x of shipped) if (x) expect(metricOf("ipBigBet", x, 5.5)).toBeCloseTo(metricOf("ip@4.25", x, 5.5)! + metricOf("ip@7", x, 5.5)!, 9);
   });
 
-  it("the sizes of the shipped data: a third and three quarters of the pot", () => {
-    expect(metricsFor(statsOf("srp-btn-bb"), 5.5).filter(isSizeMetric)).toEqual(["oop@1.75", "oop@4.25", "ip@1.75", "ip@4.25"]);
+  it("the sizes of the shipped data: a third, three quarters and one and a quarter of the pot", () => {
+    expect(metricsFor(statsOf("srp-btn-bb"), 5.5).filter(isSizeMetric)).toEqual(["oop@1.75", "oop@4.25", "oop@7", "ip@1.75", "ip@4.25", "ip@7"]);
     const sc = PF_INDEX.scenarios.find((s) => s.id === "srp-btn-bb")!;
     expect(potPct(1.75, sc.pot)).toBe(32);
     expect(potPct(4.25, sc.pot)).toBe(77);
+    expect(potPct(7, sc.pot)).toBe(127);
     expect(sizeOf("ip@4.25")).toEqual({ side: "ip", amount: 4.25 });
     expect(potPct(7.5, 22.5)).toBe(33);
   });
