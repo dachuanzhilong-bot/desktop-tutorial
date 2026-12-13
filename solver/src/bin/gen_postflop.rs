@@ -42,8 +42,8 @@
 //! of an all-card tree); after every update regrets are rounded to nearest, strategy sums stochastically (`half::Round`,
 //! `docs/14` §20).  Its checkpoints are not continued by a run without it, nor the other way round.
 //!
-//! Bet sizes (REFACTOR_PLAN 3-4): `--sizes current|plan|two` (`postflop::size_set`; default `current`, what the shipped
-//! data is solved with).  Every scenario of `index.json` names them as `"bets"` (flop, turn, river; fractions of the
+//! Bet sizes (REFACTOR_PLAN 3-4): `--sizes current|plan|two` (`postflop::size_set`; default `plan`, what the shipped
+//! data is solved with since 2026-12-13; `current` is the data before).  Every scenario of `index.json` names them as `"bets"` (flop, turn, river; fractions of the
 //! pot), which the app's river solve uses (web/src/lib/postflop/river.ts; data without it is `current`).  The
 //! checkpoints of other sizes are not continued (their fingerprint holds the configuration).
 //!
@@ -322,7 +322,7 @@ fn main() {
     // bet sizes (REFACTOR_PLAN 3-4, see the top of the file): `postflop::size_set`; written to every scenario of
     // index.json as "bets", which the app's river solve uses
     let (sizes_name, bets, raise_sizes) = sizes_from_args(&args);
-    if sizes_name != "current" {
+    if sizes_name != "plan" {
         eprintln!("--sizes {}: {:?}", sizes_name, bets);
     }
     let rake_field = tessera_solver::rake::json(rake_pct, rake_cap).map(|r| format!(",\"rake\":{}", r)).unwrap_or_default();

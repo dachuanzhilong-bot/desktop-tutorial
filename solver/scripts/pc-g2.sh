@@ -7,7 +7,8 @@
 #
 # 1 フロップ 約 1〜2 時間（3 つで 4〜6 時間の見込み）。止まったら同じコマンドで続きから。メモリは 1 フロップ 約 8 GB。
 # 環境変数（どれも省略できる）: SOLVE_THREADS（既定 nproc）、OUT_DIR（既定 out）、NO_PUSH=1（結果を送らない）、
-#   SPECS（"フロップ番号 反復数 G1" の並び。既定は下）、AVG_RESTART（既定 500）、N（既定 1000）、EXTRA_ARGS（動作確認用）、
+#   SPECS（"フロップ番号 反復数 G1" の並び。既定は下）、AVG_RESTART（既定 500）、N（既定 1000）、
+#   EXTRA_ARGS（measure_exploit に渡す引数。既定 "--half --resolve-half"。サイズは --postflop の index.json の bets で、既定は出荷データの plan）、
 #   SCENARIO（測るシナリオ。既定 srp-btn-bb。3-5 の候補も名前で。40bb のシナリオは 40bb のプリフロップ解を使う）
 # 終わると $OUT_DIR/pc-g2-report.txt を書き、結果（g2.jsonl）をブランチ data/3-3-7-g2 に送る（gh auth login が済んでいること）。
 set -u
@@ -20,7 +21,7 @@ jsonl="$out_dir/g2.jsonl"
 report="$out_dir/pc-g2-report.txt"
 avg_restart=${AVG_RESTART:-500}
 n=${N:-1000}
-extra=${EXTRA_ARGS:-}
+extra=${EXTRA_ARGS-"--half --resolve-half"}
 specs=${SPECS:-"0 1500 0.4544 8 2500 0.4013 12 3000 0.4777"}
 scenario=${SCENARIO:-srp-btn-bb}
 
