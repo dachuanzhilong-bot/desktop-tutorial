@@ -1,0 +1,547 @@
+3-4-regen が済んでいません（8.g1.json が無い）
+SPECS= 0 750 0.2626 8 875 0.2912 12 1000 0.2548
+ビルド中...
+    Finished `release` profile [optimized] target(s) in 0.07s
+=== srp-btn-bb flop #0: 750 反復で解き、リバーを 1000 反復で解き直して測る
+srp-btn-bb flop 0 As 7d 2c: 6283002 nodes (2299596 decisions), 49 x 48 cards, 1176 flop run-outs, built in 0.6s
+solver: 15.75 GB regrets + strategy sums (a checkpoint is about as big; at most 2 are kept), peak RSS 17.55 GB
+[    76s] iteration 14 / 750: 4.50 s/iteration, peak RSS 17.58 GB
+[   137s] iteration 28 / 750: 4.41 s/iteration, peak RSS 17.58 GB
+[   198s] iteration 42 / 750: 4.40 s/iteration, peak RSS 17.58 GB
+[   262s] iteration 56 / 750: 4.44 s/iteration, peak RSS 17.58 GB
+[   325s] iteration 71 / 750: 4.40 s/iteration, peak RSS 17.58 GB
+[   389s] iteration 86 / 750: 4.37 s/iteration, peak RSS 17.58 GB
+[   472s] iteration 100: checkpoint 15.75 GB in 24.1 s
+[   472s] iteration 100 / 750: 4.35 s/iteration, peak RSS 17.58 GB
+[   535s] iteration 115 / 750: 4.33 s/iteration, peak RSS 17.58 GB
+[   598s] iteration 130 / 750: 4.31 s/iteration, peak RSS 17.58 GB
+[   661s] iteration 145 / 750: 4.30 s/iteration, peak RSS 17.58 GB
+[   724s] iteration 160 / 750: 4.29 s/iteration, peak RSS 17.58 GB
+[   787s] iteration 175 / 750: 4.28 s/iteration, peak RSS 17.58 GB
+[   850s] iteration 190 / 750: 4.28 s/iteration, peak RSS 17.58 GB
+[   914s] iteration 200: checkpoint 15.75 GB in 22.0 s
+[   914s] iteration 200 / 750: 4.27 s/iteration, peak RSS 17.59 GB
+[   977s] iteration 215 / 750: 4.27 s/iteration, peak RSS 17.59 GB
+[  1040s] iteration 230 / 750: 4.26 s/iteration, peak RSS 17.59 GB
+[  1103s] iteration 245 / 750: 4.26 s/iteration, peak RSS 17.59 GB
+[  1166s] iteration 260 / 750: 4.26 s/iteration, peak RSS 17.59 GB
+[  1229s] iteration 275 / 750: 4.25 s/iteration, peak RSS 17.59 GB
+[  1292s] iteration 290 / 750: 4.25 s/iteration, peak RSS 17.59 GB
+[  1351s] iteration 300: checkpoint 15.75 GB in 17.0 s
+[  1355s] iteration 301 / 750: 4.25 s/iteration, peak RSS 17.59 GB
+[  1418s] iteration 316 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1480s] iteration 331 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1543s] iteration 346 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1607s] iteration 361 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1670s] iteration 376 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1733s] iteration 391 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1787s] iteration 400: checkpoint 15.75 GB in 16.2 s
+[  1795s] iteration 402 / 750: 4.24 s/iteration, peak RSS 17.59 GB
+[  1858s] iteration 417 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  1920s] iteration 432 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  1983s] iteration 447 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2046s] iteration 462 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2109s] iteration 477 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2172s] iteration 492 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2222s] iteration 500: checkpoint 15.75 GB in 15.9 s
+[  2234s] iteration 503 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2297s] iteration 518 / 750: 4.23 s/iteration, peak RSS 17.59 GB
+[  2360s] iteration 533 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2423s] iteration 548 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2486s] iteration 563 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2549s] iteration 578 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2612s] iteration 593 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2656s] iteration 600: checkpoint 15.75 GB in 15.5 s
+[  2673s] iteration 604 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2736s] iteration 619 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2799s] iteration 634 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2862s] iteration 649 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2924s] iteration 664 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  2987s] iteration 679 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  3050s] iteration 694 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  3093s] iteration 700: checkpoint 15.75 GB in 17.2 s
+[  3113s] iteration 705 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  3176s] iteration 720 / 750: 4.22 s/iteration, peak RSS 17.59 GB
+[  3239s] iteration 735 / 750: 4.21 s/iteration, peak RSS 17.59 GB
+[  3302s] iteration 750 / 750: 4.21 s/iteration, peak RSS 17.59 GB
+[  3318s] iteration 750: final checkpoint 15.75 GB in 16.1 s
+{"mode":"all-cards","scenario":"srp-btn-bb","flopIndex":0,"flop":"As 7d 2c","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":750,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","tremble":0e0,"riverAverage":1,"riverStrategy":"average","fullPct":0.2626,"fullPctRiverCurrent":2.2928,"riverOnlyPct":0.1291,"fullChips":0.01445,"strategyGB":15.752,"secsPerIter":4.214,"resumedFrom":0,"secsEval":45.9,"checkpointGB":15.752,"checkpointSaveSecs":18.0,"upstreamMB":125.7,"peakRssGB":18.12}
+river re-solve N = 1000 (eps 0e0, alt-dcfr) from out/g2-plan/g2/srp-btn-bb-0/upstream-half.tsup (srp-btn-bb As 7d 2c flop 0 49x48 runouts 1176 iters=750 reset_at=Some(0) update=alt-dcfr half)
+[  3427s] iteration 14 / 1000: 4.29 s/iteration, peak RSS 18.12 GB
+[  3491s] iteration 29 / 1000: 4.29 s/iteration, peak RSS 18.12 GB
+[  3552s] iteration 43 / 1000: 4.30 s/iteration, peak RSS 18.12 GB
+[  3612s] iteration 57 / 1000: 4.29 s/iteration, peak RSS 18.12 GB
+[  3672s] iteration 71 / 1000: 4.29 s/iteration, peak RSS 18.12 GB
+[  3735s] iteration 85 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  3796s] iteration 99 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  3815s] iteration 100: checkpoint 15.75 GB in 14.2 s
+[  3858s] iteration 110 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  3919s] iteration 124 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  3980s] iteration 138 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  4040s] iteration 152 / 1000: 4.34 s/iteration, peak RSS 18.12 GB
+[  4104s] iteration 166 / 1000: 4.35 s/iteration, peak RSS 18.12 GB
+[  4165s] iteration 176 / 1000: 4.45 s/iteration, peak RSS 18.12 GB
+[  4225s] iteration 185 / 1000: 4.56 s/iteration, peak RSS 18.12 GB
+[  4288s] iteration 194 / 1000: 4.68 s/iteration, peak RSS 18.12 GB
+[  4398s] iteration 200: checkpoint 15.75 GB in 75.4 s
+[  4398s] iteration 200 / 1000: 4.71 s/iteration, peak RSS 18.12 GB
+[  4462s] iteration 211 / 1000: 4.76 s/iteration, peak RSS 18.12 GB
+flop #0 が終了コード 143 で止まりました。同じコマンドをもう一度実行すると、続きから回します。
+
+=> out/g2-plan/pc-g2-report.txt を貼ってください（送れていれば、送ったと表示されます）。
+SPECS= 0 750 0.2626 8 875 0.2912 12 1000 0.2548
+ビルド中...
+    Finished `release` profile [optimized] target(s) in 0.02s
+=== srp-btn-bb flop #0: 750 反復で解き、リバーを 1000 反復で解き直して測る
+srp-btn-bb flop 0 As 7d 2c: 6283002 nodes (2299596 decisions), 49 x 48 cards, 1176 flop run-outs, built in 1.4s
+all-card solve: already in out/g2-plan/g2.jsonl (skipped)
+river re-solve N = 1000 (eps 0e0, alt-dcfr) from out/g2-plan/g2/srp-btn-bb-0/upstream-half.tsup (srp-btn-bb As 7d 2c flop 0 49x48 runouts 1176 iters=750 reset_at=Some(0) update=alt-dcfr half)
+[    71s] resumed from out/g2-plan/g2/srp-btn-bb-0/resolve-1000-alt-dcfr-half/ckpt-00000200.tsck (iteration 200, 42.9 s to load)
+[   135s] iteration 214 / 1000: 4.53 s/iteration, peak RSS 17.83 GB
+[   198s] iteration 228 / 1000: 4.54 s/iteration, peak RSS 17.83 GB
+[   262s] iteration 242 / 1000: 4.54 s/iteration, peak RSS 17.83 GB
+[   326s] iteration 256 / 1000: 4.54 s/iteration, peak RSS 17.83 GB
+[   390s] iteration 270 / 1000: 4.55 s/iteration, peak RSS 17.83 GB
+[   454s] iteration 284 / 1000: 4.56 s/iteration, peak RSS 17.83 GB
+[   519s] iteration 298 / 1000: 4.56 s/iteration, peak RSS 17.83 GB
+[   544s] iteration 300: checkpoint 15.75 GB in 16.6 s
+[   581s] iteration 308 / 1000: 4.56 s/iteration, peak RSS 17.84 GB
+[   645s] iteration 322 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[   709s] iteration 336 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[   773s] iteration 350 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[   837s] iteration 364 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[   901s] iteration 378 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[   965s] iteration 392 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1015s] iteration 400: checkpoint 15.75 GB in 12.9 s
+[  1028s] iteration 403 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1092s] iteration 417 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1156s] iteration 431 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1220s] iteration 445 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1284s] iteration 459 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1349s] iteration 473 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1413s] iteration 487 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1486s] iteration 500: checkpoint 15.75 GB in 12.7 s
+[  1486s] iteration 500 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1550s] iteration 514 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1614s] iteration 528 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1678s] iteration 542 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1742s] iteration 556 / 1000: 4.57 s/iteration, peak RSS 17.84 GB
+[  1806s] iteration 570 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  1871s] iteration 584 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  1935s] iteration 598 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  1957s] iteration 600: checkpoint 15.75 GB in 12.7 s
+[  1998s] iteration 609 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  2062s] iteration 623 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  2126s] iteration 637 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  2190s] iteration 651 / 1000: 4.58 s/iteration, peak RSS 17.84 GB
+[  2255s] iteration 663 / 1000: 4.60 s/iteration, peak RSS 17.84 GB
+[  2326s] iteration 674 / 1000: 4.64 s/iteration, peak RSS 17.84 GB
+[  2405s] iteration 677 / 1000: 4.78 s/iteration, peak RSS 17.84 GB
+[  2472s] iteration 680 / 1000: 4.89 s/iteration, peak RSS 17.84 GB
+[  2533s] iteration 685 / 1000: 4.96 s/iteration, peak RSS 17.84 GB
+[  2599s] iteration 690 / 1000: 5.05 s/iteration, peak RSS 17.84 GB
+[  2680s] iteration 693 / 1000: 5.18 s/iteration, peak RSS 17.84 GB
+[  2756s] iteration 696 / 1000: 5.30 s/iteration, peak RSS 17.84 GB
+[  3130s] iteration 700: checkpoint 15.75 GB in 304.9 s
+[  3130s] iteration 700 / 1000: 5.40 s/iteration, peak RSS 17.84 GB
+[  3200s] iteration 703 / 1000: 5.50 s/iteration, peak RSS 17.84 GB
+[  3265s] iteration 706 / 1000: 5.60 s/iteration, peak RSS 17.84 GB
+[  3353s] iteration 710 / 1000: 5.73 s/iteration, peak RSS 17.84 GB
+[  3416s] iteration 720 / 1000: 5.74 s/iteration, peak RSS 17.84 GB
+[  3478s] iteration 733 / 1000: 5.72 s/iteration, peak RSS 17.84 GB
+[  3540s] iteration 746 / 1000: 5.69 s/iteration, peak RSS 17.84 GB
+[  3602s] iteration 759 / 1000: 5.67 s/iteration, peak RSS 17.84 GB
+[  3664s] iteration 772 / 1000: 5.65 s/iteration, peak RSS 17.84 GB
+[  3725s] iteration 785 / 1000: 5.63 s/iteration, peak RSS 17.84 GB
+[  3788s] iteration 798 / 1000: 5.61 s/iteration, peak RSS 17.84 GB
+[  4021s] iteration 800: checkpoint 15.75 GB in 224.2 s
+[  4021s] iteration 800 / 1000: 5.61 s/iteration, peak RSS 17.84 GB
+[  4090s] iteration 802 / 1000: 5.70 s/iteration, peak RSS 17.84 GB
+[  4161s] iteration 805 / 1000: 5.79 s/iteration, peak RSS 17.84 GB
+[  4232s] iteration 808 / 1000: 5.88 s/iteration, peak RSS 17.84 GB
+[  4299s] iteration 811 / 1000: 5.96 s/iteration, peak RSS 17.84 GB
+[  4369s] iteration 815 / 1000: 6.04 s/iteration, peak RSS 17.84 GB
+[  4447s] iteration 818 / 1000: 6.13 s/iteration, peak RSS 17.84 GB
+[  4516s] iteration 821 / 1000: 6.22 s/iteration, peak RSS 17.84 GB
+[  4579s] iteration 832 / 1000: 6.21 s/iteration, peak RSS 17.84 GB
+[  4640s] iteration 837 / 1000: 6.25 s/iteration, peak RSS 17.84 GB
+[  4719s] iteration 842 / 1000: 6.33 s/iteration, peak RSS 17.84 GB
+[  4788s] iteration 845 / 1000: 6.41 s/iteration, peak RSS 17.84 GB
+[  4856s] iteration 848 / 1000: 6.48 s/iteration, peak RSS 17.84 GB
+[  4936s] iteration 853 / 1000: 6.56 s/iteration, peak RSS 17.84 GB
+[  5010s] iteration 856 / 1000: 6.64 s/iteration, peak RSS 17.84 GB
+[  5084s] iteration 859 / 1000: 6.72 s/iteration, peak RSS 17.84 GB
+[  5149s] iteration 862 / 1000: 6.79 s/iteration, peak RSS 17.84 GB
+[  5223s] iteration 867 / 1000: 6.85 s/iteration, peak RSS 17.84 GB
+[  5307s] iteration 871 / 1000: 6.93 s/iteration, peak RSS 17.84 GB
+[  5387s] iteration 875 / 1000: 7.01 s/iteration, peak RSS 17.84 GB
+[  5448s] iteration 883 / 1000: 7.02 s/iteration, peak RSS 17.84 GB
+[  5510s] iteration 896 / 1000: 6.98 s/iteration, peak RSS 17.84 GB
+[  5774s] iteration 900: checkpoint 15.75 GB in 245.3 s
+[  5774s] iteration 900 / 1000: 6.96 s/iteration, peak RSS 17.84 GB
+[  5837s] iteration 912 / 1000: 6.93 s/iteration, peak RSS 17.84 GB
+[  5898s] iteration 926 / 1000: 6.88 s/iteration, peak RSS 17.84 GB
+[  5959s] iteration 940 / 1000: 6.84 s/iteration, peak RSS 17.84 GB
+[  6020s] iteration 954 / 1000: 6.79 s/iteration, peak RSS 17.84 GB
+[  6081s] iteration 968 / 1000: 6.75 s/iteration, peak RSS 17.84 GB
+[  6142s] iteration 982 / 1000: 6.70 s/iteration, peak RSS 17.84 GB
+[  6203s] iteration 996 / 1000: 6.66 s/iteration, peak RSS 17.84 GB
+[  6234s] iteration 1000: final checkpoint 15.75 GB in 13.3 s
+{"mode":"resolve-river","scenario":"srp-btn-bb","flopIndex":0,"flop":"As 7d 2c","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":750,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"riverStrategy":"average of the re-solve","fullPct":3.6449,"riverOnlyPct":0.0202,"fullPctOop":3.4354,"fullPctIp":0.2095,"fullChips":0.20047,"secsPerIter":6.649,"resumedFrom":200,"secs":6264,"peakRssGB":18.12}
+[  6272s] [7s] dealt lines: 517 of 8748 flop / turn nodes; 0.01857 of the hands leave them
+[  6283s] [17s] dealt: player 0 river: 0.00063 chips
+[  6288s] [22s] dealt: player 0 river + dealt turn: 0.00306 chips
+[  6293s] [27s] dealt: player 0 everywhere dealt: 0.00487 chips
+[  6298s] [33s] dealt: player 1 river: 0.00048 chips
+[  6303s] [38s] dealt: player 1 river + dealt turn: 0.00366 chips
+[  6309s] [43s] dealt: player 1 everywhere dealt: 0.00473 chips
+{"mode":"resolve-dealt","scenario":"srp-btn-bb","flopIndex":0,"flop":"As 7d 2c","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":750,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"minReach":0.004,"dealtDecisions":517,"upstreamDecisions":8748,"undealtReach":0.018569,"riverPct":[0.0114,0.0088],"turnPct":[0.0556,0.0665],"fullPct":[0.0886,0.0860],"fullRawPct":[0.0886,0.0860],"fullPctSum":0.1746}
+=== srp-btn-bb flop #8: 875 反復で解き、リバーを 1000 反復で解き直して測る
+srp-btn-bb flop 8 Td 9d 8d: 6283002 nodes (2299596 decisions), 49 x 48 cards, 1176 flop run-outs, built in 2.4s
+solver: 15.70 GB regrets + strategy sums (a checkpoint is about as big; at most 2 are kept), peak RSS 17.50 GB
+[    78s] iteration 14 / 875: 4.40 s/iteration, peak RSS 17.53 GB
+[   139s] iteration 28 / 875: 4.36 s/iteration, peak RSS 17.53 GB
+[   200s] iteration 42 / 875: 4.35 s/iteration, peak RSS 17.53 GB
+[   260s] iteration 56 / 875: 4.34 s/iteration, peak RSS 17.53 GB
+[   320s] iteration 70 / 875: 4.33 s/iteration, peak RSS 17.53 GB
+[   381s] iteration 84 / 875: 4.33 s/iteration, peak RSS 17.53 GB
+[   441s] iteration 98 / 875: 4.33 s/iteration, peak RSS 17.53 GB
+[   463s] iteration 100: checkpoint 15.70 GB in 13.9 s
+[   502s] iteration 109 / 875: 4.32 s/iteration, peak RSS 17.53 GB
+[   562s] iteration 123 / 875: 4.32 s/iteration, peak RSS 17.53 GB
+[   626s] iteration 138 / 875: 4.31 s/iteration, peak RSS 17.53 GB
+[   686s] iteration 152 / 875: 4.31 s/iteration, peak RSS 17.53 GB
+[   750s] iteration 167 / 875: 4.31 s/iteration, peak RSS 17.53 GB
+[   815s] iteration 182 / 875: 4.31 s/iteration, peak RSS 17.53 GB
+[   875s] iteration 196 / 875: 4.31 s/iteration, peak RSS 17.53 GB
+[   905s] iteration 200: checkpoint 15.70 GB in 12.9 s
+[   939s] iteration 208 / 875: 4.31 s/iteration, peak RSS 17.54 GB
+[  1003s] iteration 223 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1068s] iteration 238 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1128s] iteration 252 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1188s] iteration 266 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1248s] iteration 280 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1308s] iteration 294 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1347s] iteration 300: checkpoint 15.70 GB in 12.7 s
+[  1372s] iteration 306 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1437s] iteration 321 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1497s] iteration 335 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1561s] iteration 350 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1621s] iteration 364 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1685s] iteration 379 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1745s] iteration 393 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1787s] iteration 400: checkpoint 15.70 GB in 12.0 s
+[  1809s] iteration 405 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1873s] iteration 420 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1937s] iteration 435 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  1997s] iteration 449 / 875: 4.30 s/iteration, peak RSS 17.54 GB
+[  2061s] iteration 464 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2125s] iteration 479 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2189s] iteration 494 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2227s] iteration 500: checkpoint 15.70 GB in 12.0 s
+[  2253s] iteration 506 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2317s] iteration 521 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2381s] iteration 536 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2445s] iteration 551 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2505s] iteration 565 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2570s] iteration 580 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2630s] iteration 594 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2667s] iteration 600: checkpoint 15.70 GB in 12.1 s
+[  2693s] iteration 606 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2757s] iteration 621 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2822s] iteration 636 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2882s] iteration 650 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  2946s] iteration 665 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3006s] iteration 679 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3066s] iteration 693 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3109s] iteration 700: checkpoint 15.70 GB in 12.2 s
+[  3130s] iteration 705 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3194s] iteration 720 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3258s] iteration 735 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3323s] iteration 750 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3383s] iteration 764 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3447s] iteration 779 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3508s] iteration 793 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3550s] iteration 800: checkpoint 15.70 GB in 12.4 s
+[  3572s] iteration 805 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3632s] iteration 819 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3692s] iteration 833 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3752s] iteration 847 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3816s] iteration 862 / 875: 4.29 s/iteration, peak RSS 17.54 GB
+[  3884s] iteration 875: final checkpoint 15.70 GB in 12.3 s
+{"mode":"all-cards","scenario":"srp-btn-bb","flopIndex":8,"flop":"Td 9d 8d","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":875,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","tremble":0e0,"riverAverage":1,"riverStrategy":"average","fullPct":0.2912,"fullPctRiverCurrent":2.6827,"riverOnlyPct":0.1562,"fullChips":0.01602,"strategyGB":15.699,"secsPerIter":4.291,"resumedFrom":0,"secsEval":47.3,"checkpointGB":15.699,"checkpointSaveSecs":12.5,"upstreamMB":125.7,"peakRssGB":18.07}
+river re-solve N = 1000 (eps 0e0, alt-dcfr) from out/g2-plan/g2/srp-btn-bb-8/upstream-half.tsup (srp-btn-bb Td 9d 8d flop 8 49x48 runouts 1176 iters=875 reset_at=Some(0) update=alt-dcfr half)
+[  3999s] iteration 14 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4060s] iteration 28 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  4122s] iteration 42 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4184s] iteration 56 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4245s] iteration 70 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4307s] iteration 84 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4368s] iteration 98 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4391s] iteration 100: checkpoint 15.70 GB in 13.7 s
+[  4430s] iteration 109 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4492s] iteration 123 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4553s] iteration 137 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4615s] iteration 151 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4676s] iteration 165 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4738s] iteration 179 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4799s] iteration 193 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4844s] iteration 200: checkpoint 15.70 GB in 13.8 s
+[  4861s] iteration 204 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4923s] iteration 218 / 1000: 4.40 s/iteration, peak RSS 18.07 GB
+[  4984s] iteration 232 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5046s] iteration 246 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5107s] iteration 260 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5169s] iteration 274 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5230s] iteration 288 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5295s] iteration 300: checkpoint 15.70 GB in 12.3 s
+[  5295s] iteration 300 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5356s] iteration 314 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5417s] iteration 328 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5478s] iteration 342 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5540s] iteration 356 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5601s] iteration 370 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5663s] iteration 384 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5724s] iteration 398 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5746s] iteration 400: checkpoint 15.70 GB in 13.7 s
+[  5786s] iteration 409 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5847s] iteration 423 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5908s] iteration 437 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  5970s] iteration 451 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6031s] iteration 465 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6093s] iteration 479 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6154s] iteration 493 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6197s] iteration 500: checkpoint 15.70 GB in 12.1 s
+[  6215s] iteration 504 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6276s] iteration 518 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6337s] iteration 532 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6399s] iteration 546 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6460s] iteration 560 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6521s] iteration 574 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6583s] iteration 588 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6648s] iteration 600: checkpoint 15.70 GB in 12.1 s
+[  6648s] iteration 600 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6709s] iteration 614 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6770s] iteration 628 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6831s] iteration 642 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6892s] iteration 656 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  6954s] iteration 670 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7015s] iteration 684 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7077s] iteration 698 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7098s] iteration 700: checkpoint 15.70 GB in 12.2 s
+[  7137s] iteration 709 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7198s] iteration 723 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7259s] iteration 737 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7321s] iteration 751 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7382s] iteration 765 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7444s] iteration 779 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7505s] iteration 793 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7548s] iteration 800: checkpoint 15.70 GB in 12.1 s
+[  7565s] iteration 804 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7626s] iteration 818 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7688s] iteration 832 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7749s] iteration 846 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7810s] iteration 860 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7872s] iteration 874 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7933s] iteration 888 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  7998s] iteration 900: checkpoint 15.70 GB in 12.0 s
+[  7998s] iteration 900 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8059s] iteration 914 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8121s] iteration 928 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8182s] iteration 942 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8244s] iteration 956 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8305s] iteration 970 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8367s] iteration 984 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8428s] iteration 998 / 1000: 4.39 s/iteration, peak RSS 18.07 GB
+[  8449s] iteration 1000: final checkpoint 15.70 GB in 12.1 s
+{"mode":"resolve-river","scenario":"srp-btn-bb","flopIndex":8,"flop":"Td 9d 8d","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":875,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"riverStrategy":"average of the re-solve","fullPct":2.7917,"riverOnlyPct":0.0328,"fullPctOop":2.0021,"fullPctIp":0.7895,"fullChips":0.15354,"secsPerIter":4.386,"resumedFrom":0,"secs":4546,"peakRssGB":18.08}
+[  8487s] [6s] dealt lines: 830 of 8748 flop / turn nodes; 0.03480 of the hands leave them
+[  8499s] [18s] dealt: player 0 river: 0.00097 chips
+[  8504s] [23s] dealt: player 0 river + dealt turn: 0.00522 chips
+[  8509s] [28s] dealt: player 0 everywhere dealt: 0.00921 chips
+[  8514s] [33s] dealt: player 1 river: 0.00083 chips
+[  8519s] [38s] dealt: player 1 river + dealt turn: 0.00707 chips
+[  8524s] [43s] dealt: player 1 everywhere dealt: 0.01676 chips
+{"mode":"resolve-dealt","scenario":"srp-btn-bb","flopIndex":8,"flop":"Td 9d 8d","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":875,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"minReach":0.004,"dealtDecisions":830,"upstreamDecisions":8748,"undealtReach":0.034800,"riverPct":[0.0176,0.0151],"turnPct":[0.0949,0.1286],"fullPct":[0.1675,0.3047],"fullRawPct":[0.1675,0.3047],"fullPctSum":0.4723}
+=== srp-btn-bb flop #12: 1000 反復で解き、リバーを 1000 反復で解き直して測る
+srp-btn-bb flop 12 8c 8d 3s: 6283002 nodes (2299596 decisions), 49 x 48 cards, 1176 flop run-outs, built in 0.7s
+solver: 15.98 GB regrets + strategy sums (a checkpoint is about as big; at most 2 are kept), peak RSS 17.77 GB
+[    72s] iteration 14 / 1000: 4.38 s/iteration, peak RSS 17.81 GB
+[   132s] iteration 28 / 1000: 4.35 s/iteration, peak RSS 17.81 GB
+[   193s] iteration 42 / 1000: 4.34 s/iteration, peak RSS 17.81 GB
+[   254s] iteration 56 / 1000: 4.34 s/iteration, peak RSS 17.81 GB
+[   314s] iteration 70 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   374s] iteration 84 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   435s] iteration 98 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   458s] iteration 100: checkpoint 15.98 GB in 14.1 s
+[   497s] iteration 109 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   557s] iteration 123 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   618s] iteration 137 / 1000: 4.33 s/iteration, peak RSS 17.81 GB
+[   678s] iteration 151 / 1000: 4.32 s/iteration, peak RSS 17.81 GB
+[   738s] iteration 165 / 1000: 4.32 s/iteration, peak RSS 17.81 GB
+[   798s] iteration 179 / 1000: 4.32 s/iteration, peak RSS 17.81 GB
+[   858s] iteration 193 / 1000: 4.32 s/iteration, peak RSS 17.81 GB
+[   902s] iteration 200: checkpoint 15.98 GB in 13.9 s
+[   919s] iteration 204 / 1000: 4.32 s/iteration, peak RSS 17.82 GB
+[   979s] iteration 218 / 1000: 4.32 s/iteration, peak RSS 17.82 GB
+[  1040s] iteration 232 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1100s] iteration 246 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1160s] iteration 260 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1220s] iteration 274 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1281s] iteration 288 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1346s] iteration 300: checkpoint 15.98 GB in 13.8 s
+[  1346s] iteration 300 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1410s] iteration 315 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1470s] iteration 329 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1531s] iteration 343 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1591s] iteration 357 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1651s] iteration 371 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1712s] iteration 385 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1772s] iteration 399 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1789s] iteration 400: checkpoint 15.98 GB in 12.2 s
+[  1836s] iteration 411 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1900s] iteration 426 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  1960s] iteration 440 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2021s] iteration 454 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2081s] iteration 468 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2141s] iteration 482 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2201s] iteration 496 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2233s] iteration 500: checkpoint 15.98 GB in 13.9 s
+[  2262s] iteration 507 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2323s] iteration 521 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2383s] iteration 535 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2443s] iteration 549 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2504s] iteration 563 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2564s] iteration 577 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2624s] iteration 591 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2677s] iteration 600: checkpoint 15.98 GB in 14.0 s
+[  2685s] iteration 602 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2745s] iteration 616 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2805s] iteration 630 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2866s] iteration 644 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2926s] iteration 658 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  2986s] iteration 672 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3046s] iteration 686 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3120s] iteration 700: checkpoint 15.98 GB in 13.9 s
+[  3120s] iteration 700 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3185s] iteration 715 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3245s] iteration 729 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3305s] iteration 743 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3366s] iteration 757 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3426s] iteration 771 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3486s] iteration 785 / 1000: 4.31 s/iteration, peak RSS 17.82 GB
+[  3546s] iteration 799 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3563s] iteration 800: checkpoint 15.98 GB in 12.2 s
+[  3610s] iteration 811 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3670s] iteration 825 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3730s] iteration 839 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3790s] iteration 853 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3850s] iteration 867 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3910s] iteration 881 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  3970s] iteration 895 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4004s] iteration 900: checkpoint 15.98 GB in 12.3 s
+[  4034s] iteration 907 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4095s] iteration 921 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4155s] iteration 935 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4219s] iteration 950 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4279s] iteration 964 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4339s] iteration 978 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4399s] iteration 992 / 1000: 4.30 s/iteration, peak RSS 17.82 GB
+[  4446s] iteration 1000: final checkpoint 15.98 GB in 12.4 s
+{"mode":"all-cards","scenario":"srp-btn-bb","flopIndex":12,"flop":"8c 8d 3s","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":1000,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","tremble":0e0,"riverAverage":1,"riverStrategy":"average","fullPct":0.2548,"fullPctRiverCurrent":2.0696,"riverOnlyPct":0.0914,"fullChips":0.01402,"strategyGB":15.979,"secsPerIter":4.303,"resumedFrom":0,"secsEval":46.7,"checkpointGB":15.979,"checkpointSaveSecs":13.3,"upstreamMB":125.7,"peakRssGB":18.35}
+river re-solve N = 1000 (eps 0e0, alt-dcfr) from out/g2-plan/g2/srp-btn-bb-12/upstream-half.tsup (srp-btn-bb 8c 8d 3s flop 12 49x48 runouts 1176 iters=1000 reset_at=Some(0) update=alt-dcfr half)
+[  4559s] iteration 14 / 1000: 4.38 s/iteration, peak RSS 18.35 GB
+[  4621s] iteration 28 / 1000: 4.39 s/iteration, peak RSS 18.35 GB
+[  4683s] iteration 42 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  4745s] iteration 56 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  4806s] iteration 70 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  4868s] iteration 84 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  4930s] iteration 98 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  4952s] iteration 100: checkpoint 15.98 GB in 13.9 s
+[  4992s] iteration 109 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5054s] iteration 123 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5115s] iteration 137 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5177s] iteration 151 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5239s] iteration 165 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5300s] iteration 179 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5362s] iteration 193 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5405s] iteration 200: checkpoint 15.98 GB in 12.1 s
+[  5423s] iteration 204 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5484s] iteration 218 / 1000: 4.40 s/iteration, peak RSS 18.35 GB
+[  5546s] iteration 232 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5608s] iteration 246 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5670s] iteration 260 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5732s] iteration 274 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5795s] iteration 288 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5864s] iteration 300: checkpoint 15.98 GB in 16.3 s
+[  5864s] iteration 300 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5925s] iteration 314 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  5987s] iteration 328 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6049s] iteration 342 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6110s] iteration 356 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6172s] iteration 370 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6234s] iteration 384 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6296s] iteration 398 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6317s] iteration 400: checkpoint 15.98 GB in 12.4 s
+[  6356s] iteration 409 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6418s] iteration 423 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6480s] iteration 437 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6541s] iteration 451 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6603s] iteration 465 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6665s] iteration 479 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6727s] iteration 493 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6770s] iteration 500: checkpoint 15.98 GB in 12.4 s
+[  6788s] iteration 504 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6849s] iteration 518 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6912s] iteration 532 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  6974s] iteration 546 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7035s] iteration 560 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7097s] iteration 574 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7159s] iteration 588 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7224s] iteration 600: checkpoint 15.98 GB in 12.3 s
+[  7224s] iteration 600 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7286s] iteration 614 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7347s] iteration 628 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7409s] iteration 642 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7471s] iteration 656 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7533s] iteration 670 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7594s] iteration 684 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7656s] iteration 698 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7680s] iteration 700: checkpoint 15.98 GB in 14.6 s
+[  7719s] iteration 709 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7781s] iteration 723 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7843s] iteration 737 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7904s] iteration 751 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  7966s] iteration 765 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8028s] iteration 779 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8089s] iteration 793 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8133s] iteration 800: checkpoint 15.98 GB in 12.3 s
+[  8150s] iteration 804 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8212s] iteration 818 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8273s] iteration 832 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8335s] iteration 846 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8397s] iteration 860 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8458s] iteration 874 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8520s] iteration 888 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8585s] iteration 900: checkpoint 15.98 GB in 12.2 s
+[  8585s] iteration 900 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8647s] iteration 914 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8708s] iteration 928 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8770s] iteration 942 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8831s] iteration 956 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8893s] iteration 970 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  8955s] iteration 984 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  9017s] iteration 998 / 1000: 4.41 s/iteration, peak RSS 18.35 GB
+[  9038s] iteration 1000: final checkpoint 15.98 GB in 12.2 s
+{"mode":"resolve-river","scenario":"srp-btn-bb","flopIndex":12,"flop":"8c 8d 3s","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":1000,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"riverStrategy":"average of the re-solve","fullPct":4.5003,"riverOnlyPct":0.0266,"fullPctOop":2.0213,"fullPctIp":2.4790,"fullChips":0.24752,"secsPerIter":4.409,"resumedFrom":0,"secs":4574,"peakRssGB":18.36}
+[  9076s] [6s] dealt lines: 757 of 8748 flop / turn nodes; 0.01567 of the hands leave them
+[  9086s] [17s] dealt: player 0 river: 0.00075 chips
+[  9092s] [22s] dealt: player 0 river + dealt turn: 0.00434 chips
+[  9097s] [27s] dealt: player 0 everywhere dealt: 0.00633 chips
+[  9102s] [32s] dealt: player 1 river: 0.00072 chips
+[  9107s] [37s] dealt: player 1 river + dealt turn: 0.00424 chips
+[  9112s] [43s] dealt: player 1 everywhere dealt: 0.00602 chips
+{"mode":"resolve-dealt","scenario":"srp-btn-bb","flopIndex":12,"flop":"8c 8d 3s","pot":5.5,"turnCards":49,"riverCards":48,"flopRunouts":1176,"iters":1000,"avgFrom":0.5,"nodes":6283002,"decisions":2299596,"solveThreads":24,"half":1,"update":"alt-dcfr","resolveUpdate":"alt-dcfr","resolveHalf":1,"n":1000,"resolveAvgFrom":0,"eps":0e0,"tremble":0e0,"minReach":0.004,"dealtDecisions":757,"upstreamDecisions":8748,"undealtReach":0.015673,"riverPct":[0.0136,0.0130],"turnPct":[0.0789,0.0771],"fullPct":[0.1150,0.1095],"fullRawPct":[0.1150,0.1095],"fullPctSum":0.2245}
+3 フロップとも済みました。
+
+=> out/g2-plan/pc-g2-report.txt を貼ってください（送れていれば、送ったと表示されます）。

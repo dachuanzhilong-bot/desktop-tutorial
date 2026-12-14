@@ -1,0 +1,37 @@
+   Compiling tessera-solver v0.1.0 (/home/os060/desktop-tutorial/solver)
+    Finished `release` profile [optimized] target(s) in 3.64s
+srp-btn-bb As 7d 2c current: [[0.33, 0.75], [0.66], [0.5, 1.0]], 1664826 nodes (618888 decisions), 49 x 48 cards, 4.53 GB regrets + strategy sums, built in 1.9 s
+  current iteration 250: OOP 24.4724% IP 75.5276% of the pot, exploitability 0.5491% (OOP 0.3179 IP 0.2312), 1.22 s/iteration, look 5.7 s, peak RSS 5.14 GB
+  current iteration 500: OOP 24.4685% IP 75.5314% of the pot, exploitability 0.1320% (OOP 0.0743 IP 0.0577), 1.21 s/iteration, look 5.6 s, peak RSS 5.15 GB
+  current iteration 750: OOP 24.4660% IP 75.5340% of the pot, exploitability 0.0626% (OOP 0.0349 IP 0.0277), 1.21 s/iteration, look 5.7 s, peak RSS 5.15 GB
+  OOP root [["check",0.9999],["bet 32%",0.0000],["bet 77%",0.0001]]  IP vs check [["check",0.0001],["bet 32%",0.9993],["bet 77%",0.0006]]
+srp-btn-bb As 7d 2c plan: [[0.33, 0.75, 1.25], [0.5, 1.0, 1.5], [0.33, 0.75, 1.5]], 6283002 nodes (2299596 decisions), 49 x 48 cards, 17.14 GB regrets + strategy sums, built in 13.4 s
+  plan iteration 250: OOP 24.4404% IP 75.5596% of the pot, exploitability 2.0925% (OOP 1.3149 IP 0.7777), 4.56 s/iteration, look 22.2 s, peak RSS 19.48 GB
+  plan iteration 500: OOP 24.6267% IP 75.3733% of the pot, exploitability 0.5553% (OOP 0.3317 IP 0.2236), 4.58 s/iteration, look 21.9 s, peak RSS 19.48 GB
+  plan iteration 750: OOP 24.6430% IP 75.3570% of the pot, exploitability 0.2384% (OOP 0.1424 IP 0.0959), 4.58 s/iteration, look 21.9 s, peak RSS 19.48 GB
+  plan iteration 1000: OOP 24.6462% IP 75.3538% of the pot, exploitability 0.1235% (OOP 0.0732 IP 0.0504), 4.59 s/iteration, look 22.0 s, peak RSS 19.48 GB
+  plan iteration 1250: OOP 24.6467% IP 75.3533% of the pot, exploitability 0.0727% (OOP 0.0429 IP 0.0299), 4.59 s/iteration, look 21.9 s, peak RSS 19.48 GB
+  OOP root [["check",0.9996],["bet 32%",0.0002],["bet 77%",0.0002],["bet 127%",0.0000]]  IP vs check [["check",0.0001],["bet 32%",0.9947],["bet 77%",0.0031],["bet 127%",0.0020]]
+srp-btn-bb As 7d 2c 49x48 cards, run-outs 1176, seed 11, alt-dcfr
+sizes       OOP % pot   IP % pot    exploit %     IP - first
+current       24.4660    75.5340       0.0626        +0.0000
+plan          24.6467    75.3533       0.0727        -0.1807
+srp-btn-bb 8c 7d 5s current: [[0.33, 0.75], [0.66], [0.5, 1.0]], 1664826 nodes (618888 decisions), 49 x 48 cards, 4.57 GB regrets + strategy sums, built in 1.8 s
+  current iteration 250: OOP 47.3247% IP 52.6753% of the pot, exploitability 0.7957% (OOP 0.4312 IP 0.3644), 1.29 s/iteration, look 5.9 s, peak RSS 5.18 GB
+  current iteration 500: OOP 47.3506% IP 52.6494% of the pot, exploitability 0.2354% (OOP 0.1261 IP 0.1093), 1.28 s/iteration, look 5.9 s, peak RSS 5.19 GB
+  current iteration 750: OOP 47.3556% IP 52.6444% of the pot, exploitability 0.1196% (OOP 0.0638 IP 0.0559), 1.28 s/iteration, look 6.0 s, peak RSS 5.19 GB
+  current iteration 1000: OOP 47.3574% IP 52.6426% of the pot, exploitability 0.0763% (OOP 0.0396 IP 0.0366), 1.28 s/iteration, look 5.9 s, peak RSS 5.19 GB
+  OOP root [["check",0.7226],["bet 32%",0.2573],["bet 77%",0.0201]]  IP vs check [["check",0.5365],["bet 32%",0.2477],["bet 77%",0.2158]]
+srp-btn-bb 8c 7d 5s plan: [[0.33, 0.75, 1.25], [0.5, 1.0, 1.5], [0.33, 0.75, 1.5]], 6283002 nodes (2299596 decisions), 49 x 48 cards, 17.28 GB regrets + strategy sums, built in 10.8 s
+  plan iteration 250: OOP 47.6972% IP 52.3028% of the pot, exploitability 1.9434% (OOP 1.3539 IP 0.5895), 4.64 s/iteration, look 22.1 s, peak RSS 19.62 GB
+  plan iteration 500: OOP 47.8246% IP 52.1754% of the pot, exploitability 0.7497% (OOP 0.4937 IP 0.2560), 4.64 s/iteration, look 22.0 s, peak RSS 19.62 GB
+  plan iteration 750: OOP 47.8423% IP 52.1577% of the pot, exploitability 0.3140% (OOP 0.2040 IP 0.1100), 4.65 s/iteration, look 22.2 s, peak RSS 19.62 GB
+  plan iteration 1000: OOP 47.8473% IP 52.1527% of the pot, exploitability 0.1647% (OOP 0.1060 IP 0.0587), 4.65 s/iteration, look 22.1 s, peak RSS 19.62 GB
+  plan iteration 1250: OOP 47.8504% IP 52.1496% of the pot, exploitability 0.1559% (OOP 0.1021 IP 0.0538), 4.65 s/iteration, look 22.0 s, peak RSS 19.62 GB
+  plan iteration 1500: OOP 47.8510% IP 52.1490% of the pot, exploitability 0.1008% (OOP 0.0654 IP 0.0354), 4.64 s/iteration, look 22.1 s, peak RSS 19.62 GB
+  plan iteration 1750: OOP 47.8514% IP 52.1486% of the pot, exploitability 0.0705% (OOP 0.0453 IP 0.0252), 4.64 s/iteration, look 22.3 s, peak RSS 19.62 GB
+  OOP root [["check",0.7234],["bet 32%",0.2762],["bet 77%",0.0002],["bet 127%",0.0001]]  IP vs check [["check",0.5969],["bet 32%",0.0034],["bet 77%",0.3907],["bet 127%",0.0090]]
+srp-btn-bb 8c 7d 5s 49x48 cards, run-outs 1176, seed 11, alt-dcfr
+sizes       OOP % pot   IP % pot    exploit %     IP - first
+current       47.3574    52.6426       0.0763        +0.0000
+plan          47.8514    52.1486       0.0705        -0.4940
