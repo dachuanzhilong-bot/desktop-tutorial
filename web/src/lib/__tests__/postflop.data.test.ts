@@ -56,7 +56,8 @@ describe("postflop solution files", () => {
         }
       }
     }
-  });
+    // 252 files since REFACTOR_PLAN 3-5 (12 scenarios): the same checks on each, over the default 30s
+  }, 240_000);
 
   it("strategies are proper distributions and ranges only shrink along a line", () => {
     const bad: string[] = [];

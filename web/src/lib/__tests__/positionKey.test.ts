@@ -183,9 +183,9 @@ describe("postflop position keys", () => {
   files.sort((a, b) => a.scenario.localeCompare(b.scenario) || a.flop - b.flop);
   let totalNodes = 0;
 
-  it("covers every shipped flop (3 scenarios x 21 flops)", () => {
+  it("covers every shipped flop (12 scenarios x 21 flops, REFACTOR_PLAN 3-5)", () => {
     expect(files.length).toBe(index.scenarios.length * index.flops.length);
-    expect(files.length).toBe(63);
+    expect(files.length).toBe(252);
   });
 
   it("flopKey: board string without spaces, the same for any order of the cards, distinct per flop", () => {

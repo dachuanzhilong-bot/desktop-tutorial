@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 test.beforeEach(async ({ context }) => {
@@ -111,6 +113,21 @@ test.describe("postflop study", () => {
     await open("#s=srp-btn-bb&p=AsAhAd@root");
     await expect(page.getByTestId("flop-0")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
+  });
+
+  test("every shipped scenario opens on its flop with its own player to act (REFACTOR_PLAN 3-5)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const index = JSON.parse(readFileSync(path.resolve(__dirname, "../public/postflop/index.json"), "utf8")) as { flops: string[]; scenarios: { id: string; oop: string }[] };
+    expect(index.scenarios).toHaveLength(12);
+    const board = index.flops[0].replace(/ /g, "");
+    for (const sc of index.scenarios) {
+      await page.goto("/study/saved/");
+      await page.goto(`/study/postflop/#s=${sc.id}&p=${board}@root`);
+      await expect(page.getByTestId(`scenario-${sc.id}`), sc.id).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("flop-0"), sc.id).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("pf-actor"), sc.id).toContainText(sc.oop, { timeout: 20_000 });
+      await expect(page.locator(".cell"), sc.id).toHaveCount(169);
+    }
   });
 
   test("scenarios are chosen in two steps, and the chosen one is always on screen", async ({ page }) => {

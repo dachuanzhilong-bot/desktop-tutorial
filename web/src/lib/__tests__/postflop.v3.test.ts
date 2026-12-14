@@ -121,6 +121,7 @@ describe("TSP1 v3", () => {
         expect(f.nodes.some((n) => n.riverStart), `${sc.id}/${i}`).toBe(true);
         files++;
       }
-    expect(files).toBe(63);
-  });
+    // 12 scenarios x 21 flops since REFACTOR_PLAN 3-5; decoding four times the files takes longer than the default 30s
+    expect(files).toBe(252);
+  }, 240_000);
 });
