@@ -34,14 +34,9 @@ pub const SCENARIOS: &[Scenario] = &[
         depth: 100,
     },
     Scenario { id: "srp-co-bb", title: "CO open / BB call", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 97.5, oop_seat: "BB", ip_seat: "CO", depth: 100 },
-];
-
-/// The scenarios REFACTOR_PLAN 3-5 adds (docs/14 §23-5, the owner's choice of 2026-12-05): seven at 100bb and the two
-/// single raised pots at 40bb.  `by_id` finds them, so `tree_size`, `size_ev` and `measure_exploit` take them, and
-/// `gen_postflop` solves and indexes one when `--scenario` names it; a run without `--scenario` (and the shipped
-/// index.json) keeps `SCENARIOS`, until the 3-5 data moves them there.  Pots: the two players' bets and the blinds of
-/// the players who folded.
-pub const CANDIDATES: &[Scenario] = &[
+    // REFACTOR_PLAN 3-5 (docs/14 §23-5, the owner's choice of 2026-12-05): seven at 100bb and the two single raised
+    // pots at 40bb, moved here from `CANDIDATES` with the 3-5 data (2026-12-14), in the order the shipped index.json
+    // has them.  Pots: the two players' bets and the blinds of the players who folded.
     // SB opens to 3, BB calls: SB is out of position
     Scenario { id: "srp-sb-bb", title: "SB open / BB call", oop: "F-F-F-F-R3", ip: "F-F-F-F-R3-C", pot: 6.0, stack: 97.0, oop_seat: "SB", ip_seat: "BB", depth: 100 },
     // BTN opens, SB calls, BB folds
@@ -74,13 +69,17 @@ pub const CANDIDATES: &[Scenario] = &[
     },
     // SB opens to 3, BB 3-bets to 9, SB calls
     Scenario { id: "3bp-sb-bb", title: "SB open / BB 3-bet / SB call", oop: "F-F-F-F-R3-R9-C", ip: "F-F-F-F-R3-R9", pot: 18.0, stack: 91.0, oop_seat: "SB", ip_seat: "BB", depth: 100 },
-    // the shipped single raised pots at 40bb (the 40bb solution has no 3-bet that is called: docs/14 §23-3). The title
-    // is the app's name of the scenario; how it marks the depth is the owner's to decide with the 3-5 data
+    // the shipped single raised pots at 40bb (the 40bb solution has no 3-bet that is called: docs/14 §23-3). The app
+    // names a scenario from its `pre` (web/src/lib/postflop/scenarioGroups.ts), not from this title
     Scenario { id: "srp-btn-bb-40bb", title: "BTN open / BB call (40bb)", oop: "F-F-F-R2.5-F-C", ip: "F-F-F-R2.5", pot: 5.5, stack: 37.5, oop_seat: "BB", ip_seat: "BTN", depth: 40 },
     Scenario { id: "srp-co-bb-40bb", title: "CO open / BB call (40bb)", oop: "F-F-R2.5-F-F-C", ip: "F-F-R2.5", pot: 5.5, stack: 37.5, oop_seat: "BB", ip_seat: "CO", depth: 40 },
 ];
 
-/// the scenario (or 3-5 candidate) with this id
+/// Scenarios that tools can solve and measure (`by_id`, and `gen_postflop` when `--scenario` names one) but the shipped
+/// index.json does not have.  Empty since the 3-5 data (REFACTOR_PLAN 3-5) moved its nine candidates into `SCENARIOS`.
+pub const CANDIDATES: &[Scenario] = &[];
+
+/// the scenario (or candidate) with this id
 pub fn by_id(id: &str) -> Option<&'static Scenario> {
     SCENARIOS.iter().chain(CANDIDATES).find(|s| s.id == id)
 }
@@ -195,27 +194,28 @@ mod tests {
     }
 
     #[test]
-    fn candidates_are_found_but_are_not_shipped_scenarios() {
-        for sc in CANDIDATES {
-            assert_eq!(by_id(sc.id).map(|s| s.title), Some(sc.title));
-            assert!(SCENARIOS.iter().all(|s| s.id != sc.id), "{} is both", sc.id);
-            assert!(sc.oop.starts_with(sc.ip) || sc.ip.starts_with(sc.oop), "{}", sc.id);
+    fn the_3_5_scenarios_are_shipped_scenarios() {
+        for sc in SCENARIOS {
             assert!(sc.pot > 0.0 && sc.stack > 0.0 && sc.oop_seat != sc.ip_seat, "{}", sc.id);
             // each player has put in (pot - dead blinds) / 2 of the depth: the stack behind is depth less that
             let dead = sc.pot - 2.0 * (sc.depth as f32 - sc.stack);
             assert!((0.0..=1.5).contains(&dead), "{}: pot {} and stack {} at {}bb", sc.id, sc.pot, sc.stack, sc.depth);
         }
-        // the 3-5 choice (docs/14 §23-5): seven at 100bb and two at 40bb
-        assert_eq!(CANDIDATES.iter().filter(|s| s.depth == 100).count(), 7);
-        assert_eq!(CANDIDATES.iter().filter(|s| s.depth == 40).map(|s| s.id).collect::<Vec<_>>(), ["srp-btn-bb-40bb", "srp-co-bb-40bb"]);
-        let mut ids: Vec<&str> = SCENARIOS.iter().chain(CANDIDATES).map(|s| s.id).collect();
+        // the 3-5 choice (docs/14 §23-5): the three of before, seven more at 100bb and two at 40bb, all shipped
+        assert!(CANDIDATES.is_empty());
+        assert_eq!(SCENARIOS.len(), 12);
+        assert_eq!(SCENARIOS.iter().filter(|s| s.depth == 100).count(), 10);
+        assert_eq!(SCENARIOS.iter().filter(|s| s.depth == 40).map(|s| s.id).collect::<Vec<_>>(), ["srp-btn-bb-40bb", "srp-co-bb-40bb"]);
+        // the order of the shipped index.json (gen_postflop writes SCENARIOS in order)
+        assert_eq!(
+            SCENARIOS.iter().map(|s| s.id).collect::<Vec<_>>(),
+            ["srp-btn-bb", "3bp-btn-bb", "srp-co-bb", "srp-sb-bb", "srp-btn-sb", "srp-hj-bb", "srp-utg-bb", "3bp-co-btn", "3bp-btn-sb", "3bp-sb-bb", "srp-btn-bb-40bb", "srp-co-bb-40bb"]
+        );
+        let mut ids: Vec<&str> = SCENARIOS.iter().map(|s| s.id).collect();
         let n = ids.len();
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), n, "ids are unique");
-        // gen_postflop solves and indexes SCENARIOS only: the shipped data keeps its three scenarios until 3-5
-        assert_eq!(SCENARIOS.len(), 3);
-        assert!(SCENARIOS.iter().all(|s| s.depth == 100));
     }
 
     #[test]
