@@ -241,7 +241,10 @@ describe("postflop solutions", () => {
     for (const sc of index.scenarios as { id: string }[]) expect(files.filter((f) => f.scenario === sc.id).length, sc.id).toBe(index.flops.length);
   });
 
-  it.each(files)("$scenario flop $flop: raw frequencies sum to 100%, no combo uses a board card, values in range", ({ scenario, flop }) => {
+  it.each(files)("$scenario flop $flop: raw frequencies sum to 100%, no combo uses a board card, values in range", async ({ scenario, flop }) => {
+    // sync tests run back to back without giving the runner a turn: 252 of them (REFACTOR_PLAN 3-5) outlast its 60 s
+    // report timeout on CI, so each one lets it answer first
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const bytes = new Uint8Array(gunzipSync(readFileSync(path.join(dir, scenario, `${flop}.bin.gz`))));
     const f = decodeFlop(bytes);
     const { check, done } = checker();
