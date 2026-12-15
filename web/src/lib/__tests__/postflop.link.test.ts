@@ -41,6 +41,22 @@ function endOf(m: Manifest, line: string): { nodeId: number; actionIndex: number
 /** the full preflop line of a scenario: the longer of the two players' lines (the other one is a part of it) */
 const fullLine = (sc: PfScenario) => (sc.pre!.oopPath.length > sc.pre!.ipPath.length ? sc.pre!.oopPath : sc.pre!.ipPath);
 
+/**
+ * the line on to the flop: the full line, then the folds of the seats that are not the scenario's two players (BTN
+ * open / SB call: the BB still folds, "F-F-F-R2.5-C-F"; REFACTOR_PLAN 3-5, docs/14 §23-7)
+ */
+function flopLine(m: Manifest, sc: PfScenario): string {
+  const seats = [sc.pre!.oopSeat, sc.pre!.ipSeat];
+  let line = fullLine(sc);
+  for (;;) {
+    const e = endOf(m, line);
+    if (!e) return line;
+    const child = m.nodes[e.nodeId].actions[e.actionIndex].child;
+    if (child < 0 || seats.includes(m.players[m.nodes[child].actor])) return line;
+    line += "-F";
+  }
+}
+
 const m100 = manifestAt(100);
 
 describe("the scenarios' connection to the preflop solution (pre)", () => {
@@ -61,8 +77,8 @@ describe("the scenarios' connection to the preflop solution (pre)", () => {
   it.each(PF_INDEX.scenarios.map((sc) => [sc.id, sc] as const))("%s: following its line in the preflop solution leads to it, for either player", (_, sc) => {
     const pre = sc.pre!;
     const m = manifestAt(pre.stack);
-    const end = endOf(m, fullLine(sc));
-    expect(end, `${fullLine(sc)} is a line of the ${pre.stack}bb solution`).not.toBeNull();
+    const end = endOf(m, flopLine(m, sc));
+    expect(end, `${flopLine(m, sc)} is a line of the ${pre.stack}bb solution`).not.toBeNull();
     const { nodeId, actionIndex } = end!;
     expect(m.nodes[nodeId].actions[actionIndex].term, "the line ends with a heads-up flop").toBe(Terminal.Flop);
     expect(linkedScenario(m, nodeId, actionIndex, PF_INDEX.scenarios)?.id).toBe(sc.id);
@@ -101,8 +117,9 @@ describe("continuing a preflop hand on the flop", () => {
     expect(link("F-F-F-R2.5-F-C", m100.players.indexOf("SB"))).toBeNull();
     // a three-way pot (the small blind calls too) is not covered
     expect(link("F-F-F-R2.5-C-C", BB)).toBeNull();
-    // a heads-up pot no scenario covers (HJ open, BB call)
-    expect(link("F-R2.5-F-F-F-C", BB)).toBeNull();
+    // a heads-up pot no scenario covers (CO open, BTN call: since REFACTOR_PLAN 3-5 HJ open / BB call is srp-hj-bb)
+    expect(link("F-F-R2.5-C-F-F", BB)).toBeNull();
+    expect(link("F-F-R2.5-C-F-F", BTN)).toBeNull();
   });
 
   it("the open size comes from the scenario: another size is not linked, a scenario written for it is", () => {
@@ -123,16 +140,38 @@ describe("continuing a preflop hand on the flop", () => {
     const { nodeId, actionIndex } = at("F-F-F-R2.5-F-C");
     expect(linkedScenario({ ...m100, stack: 60 }, nodeId, actionIndex, ALL)).toBeNull();
     expect(linkedScenario(m100, nodeId, actionIndex, [{ ...srp, pre: undefined }])).toBeNull();
+    // the other depths' solutions: a flop joins only a scenario of that depth, and each of them exactly once (REFACTOR_PLAN
+    // 3-5 ships two at 40bb; the other depths have none)
     for (const s of SOLUTIONS.filter((x) => x.stack !== 100)) {
       const m = manifestAt(s.stack);
+      const joined: string[] = [];
       for (const node of m.nodes)
         node.actions.forEach((a, i) => {
-          if (a.child < 0 && a.term === Terminal.Flop) expect(linkedScenario(m, node.id, i, ALL)).toBeNull();
+          if (a.child >= 0 || a.term !== Terminal.Flop) return;
+          const sc = linkedScenario(m, node.id, i, ALL);
+          if (!sc) return;
+          expect(sc.pre!.stack, `${s.stack}bb: ${sc.id}`).toBe(s.stack);
+          joined.push(sc.id);
         });
+      expect(joined.sort(), `${s.stack}bb`).toEqual(ALL.filter((x) => x.pre!.stack === s.stack).map((x) => x.id).sort());
     }
+    expect(ALL.filter((x) => x.pre!.stack === 40).map((x) => x.id)).toEqual(["srp-btn-bb-40bb", "srp-co-bb-40bb"]);
   });
 
-  it("on the shipped 100bb tree, links exactly the flops the old size-based check (2.5 / 11) linked", () => {
+  it("on the shipped 100bb tree, links exactly the flops of the scenarios' lines, and those the old size-based check (2.5 / 11) linked", () => {
+    // the lines on to the flop of the 100bb scenarios, written out (REFACTOR_PLAN 3-5, docs/14 §23-7)
+    const LINES: Record<string, string> = {
+      "F-F-F-R2.5-F-C": "srp-btn-bb",
+      "F-F-F-R2.5-F-R11-C": "3bp-btn-bb",
+      "F-F-R2.5-F-F-C": "srp-co-bb",
+      "F-F-F-F-R3-C": "srp-sb-bb",
+      "F-F-F-R2.5-C-F": "srp-btn-sb",
+      "F-R2.5-F-F-F-C": "srp-hj-bb",
+      "R2.5-F-F-F-F-C": "srp-utg-bb",
+      "F-F-R2.5-R7.5-F-F-C": "3bp-co-btn",
+      "F-F-F-R2.5-R11-F-C": "3bp-btn-sb",
+      "F-F-F-F-R3-R9-C": "3bp-sb-bb",
+    };
     // the check lib/postflop/link.ts made before step 2-4, kept here as the reference
     const old = (line: ReturnType<typeof preflopLine>): string | null => {
       const s = line[line.length - 1].after;
@@ -152,11 +191,17 @@ describe("continuing a preflop hand on the flop", () => {
       node.actions.forEach((a, i) => {
         if (a.child >= 0 || a.term !== Terminal.Flop) return;
         flops++;
-        const want = old(preflopLine(m100, node.id, i));
-        expect(linkedScenario(m100, node.id, i, ALL)?.id ?? null, preflopLine(m100, node.id, i).map((x) => x.token).join("-")).toBe(want);
+        const tokens = preflopLine(m100, node.id, i).map((x) => x.token).join("-");
+        const want = LINES[tokens] ?? null;
+        const got = linkedScenario(m100, node.id, i, ALL)?.id ?? null;
+        expect(got, tokens).toBe(want);
+        // the old check's three scenarios are linked where it linked them
+        const before = old(preflopLine(m100, node.id, i));
+        if (before) expect(got, tokens).toBe(before);
         if (want) linked++;
       });
-    expect(linked).toBe(ALL.length);
+    expect(linked).toBe(Object.keys(LINES).length);
+    expect(linked).toBe(ALL.filter((x) => x.pre!.stack === 100).length);
     expect(flops).toBeGreaterThan(linked);
   });
 });

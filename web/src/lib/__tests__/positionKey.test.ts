@@ -22,6 +22,10 @@ import { loadV2Flop } from "./helpers";
 
 const PUBLIC = path.resolve(__dirname, "../../../public");
 const TIMEOUT = 60_000;
+/** the tests that read every shipped flop file once yield between files, so the runner's timeout holds them */
+const ALL_FILES_TIMEOUT = 240_000;
+/** lets the test runner answer between files: a loop over every file that never yields blocks it longer than its 60 s report timeout on CI (252 files since REFACTOR_PLAN 3-5) */
+const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
 const summary: string[] = [];
 
 const PRE_KEY = /^(root|(F|X|C|[RA]\d+(\.\d{1,2})?)(-(F|X|C|[RA]\d+(\.\d{1,2})?))*)$/;
@@ -183,12 +187,12 @@ describe("postflop position keys", () => {
   files.sort((a, b) => a.scenario.localeCompare(b.scenario) || a.flop - b.flop);
   let totalNodes = 0;
 
-  it("covers every shipped flop (3 scenarios x 21 flops)", () => {
+  it("covers every shipped flop (12 scenarios x 21 flops, REFACTOR_PLAN 3-5)", () => {
     expect(files.length).toBe(index.scenarios.length * index.flops.length);
-    expect(files.length).toBe(63);
+    expect(files.length).toBe(252);
   });
 
-  it("flopKey: board string without spaces, the same for any order of the cards, distinct per flop", () => {
+  it("flopKey: board string without spaces, the same for any order of the cards, distinct per flop", async () => {
     expect(flopKey(parseBoard("As 7d 2c"))).toBe("As7d2c");
     expect(flopKey(parseBoard("2c As 7d"))).toBe("As7d2c");
     expect(flopKey(parseBoard("8c 8d 3s"))).toBe("8d8c3s");
@@ -205,10 +209,13 @@ describe("postflop position keys", () => {
       expect(k.match(/../g)!.sort()).toEqual(s.split(" ").sort());
     }
     // the board stored in each file is the flop of the index at that position
-    for (const { scenario, flop } of files) expect(flopKey(loadFlop(scenario, flop).board), `${scenario}/${flop}`).toBe(keys[flop]);
-  }, TIMEOUT);
+    for (const { scenario, flop } of files) {
+      expect(flopKey(loadFlop(scenario, flop).board), `${scenario}/${flop}`).toBe(keys[flop]);
+      await yieldNow();
+    }
+  }, ALL_FILES_TIMEOUT);
 
-  it("every node of every flop: key -> id -> key, well-formed, unique in the flop, independent of node ids", () => {
+  it("every node of every flop: key -> id -> key, well-formed, unique in the flop, independent of node ids", async () => {
     for (const { scenario, flop } of files) {
       const f = loadFlop(scenario, flop);
       const where = `${scenario}/${flop}`;
@@ -250,11 +257,12 @@ describe("postflop position keys", () => {
       }
       expect(seen.size).toBe(f.nodes.length);
       totalNodes += f.nodes.length;
+      await yieldNow();
     }
     summary.push(`postflop: ${files.length} flops, ${totalNodes} nodes, all keys distinct inside their flop`);
-  }, TIMEOUT);
+  }, ALL_FILES_TIMEOUT);
 
-  it("returns null (and never throws) for keys that are not in the tree", () => {
+  it("returns null (and never throws) for keys that are not in the tree", async () => {
     for (const { scenario, flop } of files) {
       const f = loadFlop(scenario, flop);
       for (const k of [...BROKEN, "X-Td", "X-X-Td", "X/B1.75", "X-X/Td/", "/X", "X-X/td", "X-X/Tx", "X-X/1d"]) expect(resolvePostflopKey(f, k), `${scenario}/${flop} ${JSON.stringify(k)}`).toBeNull();
@@ -284,8 +292,9 @@ describe("postflop position keys", () => {
         }
         if (n.id && resolvePostflopKey(f, key.toLowerCase()) !== null) expect.fail(`${scenario}/${flop}: lower-case ${key} accepted`);
       }
+      await yieldNow();
     }
-  }, TIMEOUT);
+  }, ALL_FILES_TIMEOUT);
 
   it("a key of another flop or scenario resolves only to the same line, or to null", () => {
     const a = loadFlop("srp-btn-bb", 0);

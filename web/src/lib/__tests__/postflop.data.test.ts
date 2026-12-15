@@ -24,6 +24,9 @@ const load = (scenario: string, flop: number) => {
 };
 const scenarioOf = (id: string) => index.scenarios.find((s: { id: string }) => s.id === id);
 
+/** lets the test runner answer between files: a loop over every file that never yields blocks it longer than its 60 s report timeout on CI (252 files since REFACTOR_PLAN 3-5) */
+const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 describe("postflop solution files", () => {
   it("has the expected scenarios and a sensible number of flops", () => {
     expect(files.length).toBeGreaterThanOrEqual(8);
@@ -31,7 +34,7 @@ describe("postflop solution files", () => {
     for (const sc of index.scenarios) expect(files.some((f) => f.scenario === sc.id)).toBe(true);
   });
 
-  it("decodes into a consistent tree", () => {
+  it("decodes into a consistent tree", async () => {
     for (const { scenario, flop } of files) {
       const f = load(scenario, flop);
       const sc = scenarioOf(scenario);
@@ -55,8 +58,10 @@ describe("postflop solution files", () => {
           for (const c of cards) expect(contextAt(f, n.id).board.includes(c)).toBe(false);
         }
       }
+      await yieldNow();
     }
-  });
+    // 252 files since REFACTOR_PLAN 3-5 (12 scenarios): the same checks on each, over the default 30s
+  }, 240_000);
 
   it("strategies are proper distributions and ranges only shrink along a line", () => {
     const bad: string[] = [];

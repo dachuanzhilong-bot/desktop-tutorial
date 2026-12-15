@@ -6,6 +6,9 @@ import { boardAt, decodeFlop, dense, denseRange, RANGE_Q, riverStartRanges } fro
 import { COMBOS, NC } from "../postflop/combos";
 import { loadV2Flop } from "./helpers";
 
+/** lets the test runner answer between files: a loop over every file that never yields blocks it longer than its 60 s report timeout on CI (252 files since REFACTOR_PLAN 3-5) */
+const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /**
  * `TSP1` v3 (REFACTOR_PLAN 3-3-5): a small file written by the solver (test `v3_fixture_for_the_web_tests` in
  * solver/src/measure.rs) and what the solver's reader found in it (`tsp1-v3.json`).
@@ -109,7 +112,7 @@ describe("TSP1 v3", () => {
     expect(v2.nodes.every((n) => n.riverStart === undefined)).toBe(true);
   });
 
-  it("the shipped files are all v3 (REFACTOR_PLAN 3-3-7): river starts with reach ranges, no river node", () => {
+  it("the shipped files are all v3 (REFACTOR_PLAN 3-3-7): river starts with reach ranges, no river node", async () => {
     const dir = path.resolve(__dirname, "../../../public/postflop");
     const index = JSON.parse(readFileSync(path.join(dir, "index.json"), "utf8")) as { flops: string[]; scenarios: { id: string }[] };
     let files = 0;
@@ -120,7 +123,9 @@ describe("TSP1 v3", () => {
         expect(f.nodes.some((n) => n.street === 2), `${sc.id}/${i}`).toBe(false);
         expect(f.nodes.some((n) => n.riverStart), `${sc.id}/${i}`).toBe(true);
         files++;
+        await yieldNow();
       }
-    expect(files).toBe(63);
-  });
+    // 12 scenarios x 21 flops since REFACTOR_PLAN 3-5; decoding four times the files takes longer than the default 30s
+    expect(files).toBe(252);
+  }, 240_000);
 });

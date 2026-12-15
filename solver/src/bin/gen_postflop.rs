@@ -542,24 +542,42 @@ mod tests {
 
     /// a 6-max tree with only the lines the tests follow: UTG/HJ/CO fold, BTN opens 2.5 (or goes all-in),
     /// SB folds, BB calls or 3-bets to 11 and BTN calls; and folds to the SB, who limps, and the BB checks; and a CO
-    /// open that BTN and SB fold and BB calls
+    /// open that BTN and SB fold and BB calls; and the lines of the 3-5 scenarios (REFACTOR_PLAN 3-5): the SB's open to
+    /// 3 (BB calls, or 3-bets to 9 and SB calls), the SB's call or 3-bet to 11 of a BTN open (BB folds, BTN calls), HJ
+    /// and UTG opens that BB calls, and BTN's 3-bet to 7.5 of a CO open (the blinds fold, CO calls)
     fn tiny() -> PfSolution {
         let a = |kind: u8, to: f32, child: i32| PfAction { kind, to, child };
         let n = |actor: u8, actions: Vec<PfAction>| PfNode { actor, reach: 1.0, chunk: 0, actions };
         PfSolution {
             nodes: vec![
-                n(0, vec![a(0, 0.0, 1)]),                                 // 0 UTG
-                n(1, vec![a(0, 0.0, 2)]),                                 // 1 HJ
+                n(0, vec![a(0, 0.0, 1), a(2, 2.5, 20)]),                   // 0 UTG
+                n(1, vec![a(0, 0.0, 2), a(2, 2.5, 16)]),                   // 1 HJ
                 n(2, vec![a(0, 0.0, 3), a(2, 2.5, 9)]),                   // 2 CO
                 n(3, vec![a(0, 0.0, 7), a(2, 2.5, 4), a(3, 100.0, -1)]), // 3 BTN
-                n(4, vec![a(0, 0.0, 5)]),                                 // 4 SB vs open
+                n(4, vec![a(0, 0.0, 5), a(1, 2.5, -1), a(2, 11.0, 14)]), // 4 SB vs open
                 n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1), a(2, 11.0, 6)]), // 5 BB vs open
                 n(3, vec![a(0, 0.0, -1), a(1, 11.0, -1)]),               // 6 BTN vs 3-bet
-                n(4, vec![a(1, 1.0, 8)]),                                 // 7 SB unopened
+                n(4, vec![a(1, 1.0, 8), a(2, 3.0, 12)]),                   // 7 SB unopened
                 n(5, vec![a(1, 1.0, -1)]),                                // 8 BB after the limp
-                n(3, vec![a(0, 0.0, 10)]),                                // 9 BTN vs a CO open
+                n(3, vec![a(0, 0.0, 10), a(2, 7.5, 25)]),                 // 9 BTN vs a CO open
                 n(4, vec![a(0, 0.0, 11)]),                                // 10 SB vs a CO open
                 n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1)]),                // 11 BB vs a CO open
+                n(5, vec![a(0, 0.0, -1), a(1, 3.0, -1), a(2, 9.0, 13)]), // 12 BB vs the SB's open
+                n(4, vec![a(0, 0.0, -1), a(1, 9.0, -1)]),                // 13 SB vs the BB's 3-bet
+                n(5, vec![a(0, 0.0, 15)]),                                // 14 BB vs the SB's 3-bet of a BTN open
+                n(3, vec![a(0, 0.0, -1), a(1, 11.0, -1)]),               // 15 BTN vs the SB's 3-bet
+                n(2, vec![a(0, 0.0, 17)]),                                // 16 CO vs a HJ open
+                n(3, vec![a(0, 0.0, 18)]),                                // 17 BTN vs a HJ open
+                n(4, vec![a(0, 0.0, 19)]),                                // 18 SB vs a HJ open
+                n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1)]),                // 19 BB vs a HJ open
+                n(1, vec![a(0, 0.0, 21)]),                                // 20 HJ vs a UTG open
+                n(2, vec![a(0, 0.0, 22)]),                                // 21 CO vs a UTG open
+                n(3, vec![a(0, 0.0, 23)]),                                // 22 BTN vs a UTG open
+                n(4, vec![a(0, 0.0, 24)]),                                // 23 SB vs a UTG open
+                n(5, vec![a(0, 0.0, -1), a(1, 2.5, -1)]),                // 24 BB vs a UTG open
+                n(4, vec![a(0, 0.0, 26)]),                                // 25 SB vs BTN's 3-bet of a CO open
+                n(5, vec![a(0, 0.0, 27)]),                                // 26 BB vs BTN's 3-bet of a CO open
+                n(2, vec![a(0, 0.0, -1), a(1, 7.5, -1)]),                // 27 CO vs BTN's 3-bet
             ],
             data: vec![],
         }
