@@ -8,10 +8,11 @@
 #   SOLVE_THREADS  1 フロップを解くスレッド数（既定: nproc）。12 コア 24 スレッドの CPU なら 12 と 24 を比べるとよい
 #   FLOPS_AT_ONCE  同時に解くフロップ数（既定: 1。メモリは 1 フロップ約 8 GB）
 #   OUT_DIR        出力先（既定: out）
-#   POSTFLOP_DIR   結果を書くディレクトリの名前（OUT_DIR の下。既定: postflop-v3）
-#   G1_TARGET      G1 の目標（% of pot、既定: 0.5）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
-#   EXTRA_ARGS     gen_postflop にそのまま渡す引数（計画のサイズなら "--sizes plan --half"。REFACTOR_PLAN 3-4）
-#   CHECKPOINT_EVERY  途中保存の間隔（反復、既定 100）。計画のサイズの途中保存は 1 つ約 17 GB なので、250 くらいに
+#   POSTFLOP_DIR   結果を書くディレクトリの名前（OUT_DIR の下。既定: postflop-plan）
+#   G1_TARGET      G1 の目標（% of pot、既定: 0.3）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
+#   EXTRA_ARGS     gen_postflop にそのまま渡す引数（既定: "--half"。サイズは gen_postflop の既定の plan。前のサイズなら
+#                  "--sizes current"。REFACTOR_PLAN 3-4 (4)、2026-12-13 に既定を出荷データに合わせた）
+#   CHECKPOINT_EVERY  途中保存の間隔（反復、既定 250）。計画のサイズの途中保存は 1 つ約 17 GB
 #   SCENARIOS      all で解くシナリオ（空白区切り。既定: 出荷中の 3 つ）。3-5 の候補（scenarios::CANDIDATES）も名前で解ける
 #   INDEX_SCENARIOS  最後に書く index.json に載せるシナリオ（カンマ区切り。既定: 出荷中の 3 つ）。候補を足した量産では、
 #                  出荷中の分と合わせて全部を書く（書いていないシナリオは載らない）
@@ -25,11 +26,11 @@ threads=${SOLVE_THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null ||
 at_once=${FLOPS_AT_ONCE:-1}
 out_dir=${OUT_DIR:-out}
 pre="$out_dir/pre/cash6max-100bb"
-out="$out_dir/${POSTFLOP_DIR:-postflop-v3}"
-g1_target=${G1_TARGET:-0.5}
+out="$out_dir/${POSTFLOP_DIR:-postflop-plan}"
+g1_target=${G1_TARGET:-0.3}
 report="$out_dir/pc-report.txt"
-extra=${EXTRA_ARGS:-}
-ck_every=${CHECKPOINT_EVERY:-100}
+extra=${EXTRA_ARGS-"--half"}
+ck_every=${CHECKPOINT_EVERY:-250}
 
 command -v cargo >/dev/null || { echo "Rust が見つかりません。次を実行してから、ターミナルを開き直してください:"; echo "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; exit 1; }
 case "$mode" in measure | all) ;; *) echo "使い方: bash solver/scripts/pc-run.sh measure|all"; exit 1 ;; esac

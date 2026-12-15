@@ -247,7 +247,7 @@ impl Default for Config {
 }
 
 /// Named sets of bet sizes (`Config::bets`, `Config::raise_sizes`), REFACTOR_PLAN 3-4: `current` (= `Config::default()`,
-/// what the shipped data is solved with), `plan` (flop 33/75/125%, turn 50/100/150%, river 33/75/150%) and `two` (flop
+/// what the data shipped before 2026-12-13 was solved with), `plan` (what the shipped data is solved with since then) (flop 33/75/125%, turn 50/100/150%, river 33/75/150%) and `two` (flop
 /// 33/75%, turn and river 50/100%).  The all-in and the raise rules are those of `Config::default()` in all of them.
 pub fn size_set(name: &str) -> Option<([Vec<f32>; 3], [bool; 3])> {
     let raises = [true, false, false];
@@ -260,10 +260,10 @@ pub fn size_set(name: &str) -> Option<([Vec<f32>; 3], [bool; 3])> {
 }
 
 /// `--sizes <name>` of the command-line tools that build a scenario's tree (`gen_postflop`, `measure_exploit`): the name
-/// and the bets and raise rules of `size_set(name)`; `current` (= `Config::default()`, what the shipped data is solved
-/// with) when not given.  Panics on a name `size_set` does not know.
+/// and the bets and raise rules of `size_set(name)`; `plan` (what the shipped data is solved with, REFACTOR_PLAN 3-4 (4))
+/// when not given.  Panics on a name `size_set` does not know.
 pub fn sizes_from_args(args: &[String]) -> (String, [Vec<f32>; 3], [bool; 3]) {
-    let name = args.iter().position(|a| a == "--sizes").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "current".to_string());
+    let name = args.iter().position(|a| a == "--sizes").and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| "plan".to_string());
     let (bets, raises) = size_set(&name).unwrap_or_else(|| panic!("--sizes {}: current, plan or two", name));
     (name, bets, raises)
 }
@@ -2218,7 +2218,9 @@ mod tests {
     fn sizes_come_from_the_command_line_and_go_to_index_json_as_the_app_reads_them() {
         let args = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let d = Config::default();
-        assert_eq!(sizes_from_args(&args(&["--iters", "5"])), ("current".to_string(), d.bets.clone(), d.raise_sizes));
+        // the default is the shipped data's sizes: `plan` since REFACTOR_PLAN 3-4 (4)
+        assert_eq!(sizes_from_args(&args(&["--iters", "5"])), ("plan".to_string(), size_set("plan").unwrap().0, d.raise_sizes));
+        assert_eq!(sizes_from_args(&args(&["--sizes", "current"])), ("current".to_string(), d.bets.clone(), d.raise_sizes));
         let (name, plan, raises) = sizes_from_args(&args(&["--sizes", "plan", "--half"]));
         assert_eq!((name.as_str(), &plan, raises), ("plan", &size_set("plan").unwrap().0, d.raise_sizes));
         // the JSON the web reads (web/src/lib/postflop/river.ts: `bets` of a scenario in index.json)
