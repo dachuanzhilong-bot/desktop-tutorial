@@ -121,6 +121,7 @@ export const ja = {
   "approx.badge": "近似",
   "approx.more": "どういうこと？",
   "approx.preflop": "自作ソルバーで計算した近似解です（{depth}bb・反復 {iters}回）。",
+  "approx.preflopTable": "自作ソルバーで計算した近似解です（{n}人・{depth}bb・反復 {iters}回）。モデルは6人のテーブルで調整したものをそのまま使っています。",
   "approx.preflopRough": "自作ソルバーで計算した近似解です（{depth}bb・反復 {iters}回）。100bb以外はモデルを調整していないため、より粗い近似です。",
   "approx.grading": "採点の基準は自作ソルバーの近似解です（{depth}bb）。",
   "approx.analyze": "採点の基準は自作ソルバーの近似解です。実際のベット額が解のサイズと違うときは、いちばん近いサイズで採点します。",

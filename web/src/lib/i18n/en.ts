@@ -123,6 +123,7 @@ export const en: Record<Key, string> = {
   "approx.badge": "Approx.",
   "approx.more": "What does this mean?",
   "approx.preflop": "Approximate solution from Tessera's own solver ({depth}bb, {iters} iterations).",
+  "approx.preflopTable": "Approximate solution from Tessera's own solver ({n}-max, {depth}bb, {iters} iterations). It uses the model tuned for 6-max as it is.",
   "approx.preflopRough": "Approximate solution from Tessera's own solver ({depth}bb, {iters} iterations). Depths other than 100bb use an untuned model and are rougher.",
   "approx.grading": "Graded against an approximate solution from Tessera's own solver ({depth}bb).",
   "approx.analyze": "Graded against an approximate solution from Tessera's own solver. When the real bet size differs from the solution's, the nearest size is used.",

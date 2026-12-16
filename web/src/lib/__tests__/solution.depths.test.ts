@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { classByName } from "../poker/hands";
 import { ActionKind } from "../solution/types";
 import { DEPTHS, depthOf, nearestDepth, solutionId } from "../solution/loader";
-import { DEFAULT_DEPTH, DEFAULT_SOLUTION, isPreflopSolution, solutionBuild, solutionEntry, SOLUTIONS } from "../solution/catalog";
-import { loadManifestFor, loadNodeFor } from "./helpers";
+import { DEFAULT_DEPTH, DEFAULT_SOLUTION, isPreflopSolution, playersOf, solutionBuild, solutionEntry, solutionIdWithRake, SOLUTIONS } from "../solution/catalog";
+import { rakeKey } from "../solution/rake";
+import { loadManifestById, loadManifestFor, loadNodeFor } from "./helpers";
 
 const have = (d: number) => existsSync(path.resolve(__dirname, `../../../public/solutions/cash6max-${d}bb/manifest.json.gz`));
 
@@ -37,15 +38,19 @@ describe("the solution catalog (public/solutions/index.json, REFACTOR_PLAN 2-4)"
     expect(DEPTHS).toEqual([20, 40, 60, 100, 200]);
     expect(SOLUTIONS.map((s) => s.id).sort()).toEqual(index.solutions.map((s) => s.id).sort());
     expect(new Set(DEPTHS).size, "one solution per depth").toBe(DEPTHS.length);
+    // the depths of the 6-seat table; another table (REFACTOR_PLAN 3-6) has its own (solution.tables.test.ts)
+    expect(DEPTHS.map(solutionId).every((id) => playersOf(id) === 6)).toBe(true);
   });
 
   it.each(index.solutions.map((s) => [s.id, s] as const))("%s: the catalog fields are those of its manifest", (id, s) => {
-    const m = loadManifestFor(s.stack!);
+    const m = loadManifestById(id);
     expect(m.id).toBe(id);
     expect(s).toMatchObject({ game: "cash", players: m.players.length, stack: m.stack });
     expect(solutionEntry(id)).toMatchObject({ id, game: "cash", players: m.players.length, stack: m.stack, build: s.build });
-    expect(solutionId(m.stack)).toBe(id);
+    expect(solutionIdWithRake(m.stack, rakeKey(m.rake), m.players.length)).toBe(id);
+    if (m.players.length === 6) expect(solutionId(m.stack)).toBe(id);
     expect(depthOf(id)).toBe(m.stack);
+    expect(playersOf(id)).toBe(m.players.length);
     expect(solutionBuild(id)).toBe(s.build);
     expect(isPreflopSolution(id)).toBe(true);
   });

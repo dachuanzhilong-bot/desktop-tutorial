@@ -408,7 +408,9 @@ function Study({ store }: { store: SolutionStore }) {
 
       </div>
       </div>
-      <ApproxNote>{t(m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}</ApproxNote>
+      <ApproxNote>
+        {t(table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+      </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">
           {t("common.loading")}
