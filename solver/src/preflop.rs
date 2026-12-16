@@ -596,6 +596,21 @@ pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
     if n == 6 {
         lines.extend(six.iter().map(|(a, b)| (a.to_string(), b.to_string())));
     }
+    // heads-up (REFACTOR_PLAN 3-6): the small blind (the button) opens or limps; the big blind 3-bets out of position.
+    // The keys follow the configured sizes (`f32` prints 3.0 as "3", like the position keys).
+    if n == 2 {
+        let open = format!("R{}", pf.cfg.sb_open);
+        lines.push(("BB vs SB limp".to_string(), "C".to_string()));
+        lines.push(("BB vs SB open".to_string(), open.clone()));
+        lines.push(("SB limp vs BB raise".to_string(), format!("C-R{}", pf.cfg.bb_iso)));
+        if let Some(node) = find_key(pf, &open) {
+            for &(kind, to) in &pf.meta[node].actions {
+                if kind == 2 {
+                    lines.push((format!("SB open vs BB 3bet {}", to), format!("{}-R{}", open, to)));
+                }
+            }
+        }
+    }
     let mut s = String::new();
     for (name, key) in lines {
         if let Some(n) = find_key(pf, &key) {
@@ -1075,6 +1090,35 @@ mod tests {
         assert_eq!(actor(&nine, "F-F-F-F-F-F-R2.5-F"), 8);
         // the 3-bet in position (HJ over a UTG open): 7.5, and 6
         assert_eq!(acts(&nine, "R2.5-F-F-F"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
+    }
+
+    /// REFACTOR_PLAN 3-6: the heads-up report shows the spots after the first action, at the configured small blind open
+    /// (2.5bb: BB 3-bets to 3 x 2.5 + 3.5 = 11, and the smaller 0.8 x 11 = 8.8, rounded to the half bb: 9); six seats keep
+    /// their lines
+    #[test]
+    fn the_heads_up_report_follows_the_small_blind_open() {
+        let t = toy_tables();
+        let lines = |cfg: &Config| -> Vec<String> {
+            let pf = build_preflop(cfg, &t);
+            let mut sv = Solver::new(&pf.game);
+            for _ in 0..5 {
+                sv.iterate();
+            }
+            sv.finalize_avg();
+            let ev = sv.evaluate();
+            report(&pf, &ev).lines().map(|l| l.split(" reach ").next().unwrap().trim().to_string()).collect()
+        };
+        let three = Config { seats: 2, ..Config::default() };
+        let names = ["SB RFI", "BB vs SB limp", "BB vs SB open", "SB limp vs BB raise", "SB open vs BB 3bet 10", "SB open vs BB 3bet 12.5"];
+        assert_eq!(lines(&three), names);
+        let small = Config { seats: 2, sb_open: 2.5, ..Config::default() };
+        let pf = build_preflop(&small, &t);
+        assert_eq!(pf.meta[find_key(&pf, "root").unwrap()].actions, vec![(0, 0.0), (1, 1.0), (2, 2.5)]);
+        let names = ["SB RFI", "BB vs SB limp", "BB vs SB open", "SB limp vs BB raise", "SB open vs BB 3bet 9", "SB open vs BB 3bet 11"];
+        assert_eq!(lines(&small), names);
+        let six = lines(&Config::default());
+        assert_eq!(six.len(), 15, "{:?}", six);
+        assert!(six.iter().all(|l| !l.starts_with("SB open vs")), "{:?}", six);
     }
 
     /// REFACTOR_PLAN 3-2: at every terminal of the preflop tree the players' payouts (net result + what they put in,
