@@ -60,6 +60,11 @@ const BET = { cx: 50, cy: 42, pull: 0.55 } as const;
 /** the hero's chips go beside the hole cards instead */
 const HERO_BET = { x: 72, y: 62 } as const;
 /**
+ * eight or more seats (the 9-seat table): a seat sits beside the hole cards, so the hero's chips go between the hole
+ * cards and the pot
+ */
+const HERO_BET_CROWDED = { x: 50, y: 55 } as const;
+/**
  * the seat straight across from the hero (an even number of seats): its chips go to the right of its box, because
  * between it and the pot they covered the seat's last action ("Raise 2.5")
  */
@@ -78,7 +83,9 @@ export function tableLayout(n: number): SeatSpot[] {
     const across = n % 2 === 0 && k === n / 2;
     const bet =
       k === 0
-        ? { betX: HERO_BET.x, betY: HERO_BET.y }
+        ? n >= 8
+          ? { betX: HERO_BET_CROWDED.x, betY: HERO_BET_CROWDED.y }
+          : { betX: HERO_BET.x, betY: HERO_BET.y }
         : across
           ? { betX: x + ACROSS_BET.dx, betY: y + ACROSS_BET.dy }
           : { betX: BET.cx + (x - BET.cx) * BET.pull, betY: BET.cy + (y - BET.cy) * BET.pull };
