@@ -14,17 +14,22 @@ import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
 import { solveSource } from "@/lib/postflop/solveSource";
 import type { PresetPre } from "@/lib/storage/presets";
-import { solutionEntry } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, solutionEntry, TABLES } from "@/lib/solution/catalog";
 import type { PracticeConfig } from "@/components/practice/types";
 import { useSolutionStore } from "@/lib/solution/context";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
 
-/** `/practice/#seat=3&spot=vs3bet` pre-fills the conditions (used by the weak-spot shortcuts) */
+/**
+ * `/practice/#seat=3&spot=vs3bet` pre-fills the conditions (used by the weak-spot shortcuts). A seat is a seat number of
+ * the 6-seat table unless `t=` names another shipped table (REFACTOR_PLAN 3-6): such a link switches to that table.
+ */
 interface Preset {
   /** `#set=<id>`: a question list prepared by Analyze */
   set?: string;
   filter: Partial<PracticeFilter>;
+  /** the table the seat is of */
+  table?: number;
   mode?: "spot" | "hand" | "postSpot" | "post";
   scenario?: string;
   flop?: number;
@@ -38,8 +43,10 @@ const presetKey = (p: Preset) => `${p.mode ?? ""}|${p.scenario ?? ""}|${p.flop ?
 function parseHash(): Preset {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
   const out: Partial<PracticeFilter> = {};
+  const t = Number(p.get("t"));
+  const table = TABLES.includes(t) ? t : DEFAULT_PLAYERS;
   const seat = p.get("seat");
-  if (seat !== null && /^[0-5]$/.test(seat)) out.seats = [Number(seat)];
+  if (seat !== null && /^\d$/.test(seat) && Number(seat) < table) out.seats = [Number(seat)];
   const spot = p.get("spot");
   if (spot && (SPOT_TYPES as string[]).includes(spot)) out.spots = [spot as SpotType];
   const mode = p.get("mode");
@@ -47,6 +54,7 @@ function parseHash(): Preset {
   return {
     set: p.get("set") ?? undefined,
     filter: out,
+    table: out.seats ? table : undefined,
     mode: mode && ["spot", "hand", "postSpot", "post"].includes(mode) ? (mode as Preset["mode"]) : undefined,
     scenario: p.get("scenario") ?? undefined,
     flop: flop !== null && /^\d+$/.test(flop) ? Number(flop) : undefined,
@@ -72,7 +80,7 @@ export default function PracticePage() {
   const source = useMemo(() => (solve ? solveSource(solve) : undefined), [solve]);
   /** a saved preflop setup waiting for the solution it was saved with */
   const [pendingPreset, setPendingPreset] = useState<{ solution: string; config: PracticeConfig } | null>(null);
-  const { setSolution } = useSolutionStore();
+  const { setSolution, setPlayers } = useSolutionStore();
   useImmersive(config !== null);
   useEffect(() => {
     // the URL hash (presets, question lists from Analyze) is only known in the browser, after hydration
@@ -88,8 +96,12 @@ export default function PracticePage() {
         .catch(() => setInitial({ ...preset, solve: undefined }));
       return;
     }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
-    if (!preset.set) return setInitial(preset);
+    if (!preset.set) {
+      // a seat of another table than the one selected: that table first (its seats are the ones shown)
+      if (preset.table !== undefined) setPlayers(preset.table);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
+      return setInitial(preset);
+    }
     // a question list from Analyze: start right away
     getRepo()
       .getMeta<PracticeSet>(`practiceSet:${preset.set}`)
@@ -100,7 +112,7 @@ export default function PracticePage() {
         } else setInitial({ ...preset, set: undefined });
       })
       .catch(() => setInitial({ ...preset, set: undefined }));
-  }, [setSolution]);
+  }, [setSolution, setPlayers]);
 
   // the setup screen needs no solution data: it is part of the static HTML and painted at once.
   // A preset from the URL (read after hydration) remounts it with those values.

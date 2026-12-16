@@ -11,7 +11,8 @@ import { SEATS } from "@/lib/solution/tree";
 import { ALL_SPOT_COLUMNS } from "@/lib/solution/types";
 import { getRepo } from "@/lib/storage/idb";
 import { readIcmLog, summarizeIcm } from "@/lib/storage/icmLog";
-import { handLabel, resolveStudyHref } from "@/lib/storage/mistakes";
+import { handLabel, resolveStudyHref, seatLabel } from "@/lib/storage/mistakes";
+import { DEFAULT_PLAYERS, playersOf } from "@/lib/solution/catalog";
 import type { StudySources } from "@/lib/storage/mistakes";
 import { decodeFlop } from "@/lib/postflop/decode";
 import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
@@ -301,7 +302,8 @@ export default function StatsPage() {
                   const body = (
                     <>
                       <span>
-                        <b>{SEATS[a.seat] ?? ""}</b> · {t(`spot.${a.spot}` as Key)} · <b>{handLabel(a)}</b>
+                        {playersOf(a.solution) === DEFAULT_PLAYERS ? null : `${t("format.table", { n: playersOf(a.solution) })} `}
+                        <b>{seatLabel(a)}</b> · {t(`spot.${a.spot}` as Key)} · <b>{handLabel(a)}</b>
                         <span className="block text-xs text-muted">
                           {t("stats.notebookRow", { grade: `${GRADE_GLYPH[a.grade]} ${t(`grade.${a.grade}` as Key)}`, loss: `${a.evLoss.toFixed(2)}bb` })}
                         </span>

@@ -11,7 +11,7 @@ import { RANGE_PRESETS, availablePresets, presetRange } from "@/lib/ranges/prese
 import { editorReducer, initEditor } from "@/lib/ranges/editor";
 import { compareRanges, emptyRange, formatRange, parseRange, rangeCombos, rangePercent } from "@/lib/ranges/range";
 import { saveDraft } from "@/lib/solve/draft";
-import { useSolutionStore } from "@/lib/solution/context";
+import { useSixSeatStore } from "@/lib/solution/context";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { SavedRange } from "@/lib/storage/types";
@@ -30,7 +30,8 @@ const SHORTCUTS: { id: string; key: "builder.sc.pairs" | "builder.sc.suited" | "
 
 export default function BuilderPage() {
   const { t } = useSettings();
-  const { store } = useSolutionStore();
+  // the presets are 6-seat lines: the 6-seat solution whichever table is selected
+  const store = useSixSeatStore();
   const router = useRouter();
   const [ed, dispatch] = useReducer(editorReducer, undefined, () => initEditor());
   const { present: range, text, textErr } = ed;

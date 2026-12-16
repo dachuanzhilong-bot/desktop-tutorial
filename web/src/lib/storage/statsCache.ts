@@ -21,7 +21,7 @@ import type { Grade } from "../practice/grading";
 import type { SpotType } from "../solution/types";
 import { addRating, emptyRating, isRating } from "./rating";
 import type { Rating } from "./rating";
-import { accAdd, dayKey, emptyAcc, heatCell, seriesOf, startOfDay, streakOf, summaryOf, weakestCells } from "./stats";
+import { accAdd, dayKey, emptyAcc, hasSeatCell, heatCell, seriesOf, startOfDay, streakOf, summaryOf, weakestCells } from "./stats";
 import type { Acc, DayPoint, HeatCell, Summary } from "./stats";
 import type { Attempt, Repo } from "./types";
 
@@ -45,7 +45,7 @@ export interface StatsCache {
   grades: Record<Grade, number>;
   /** per local day (`dayKey`) */
   days: Record<string, Acc>;
-  /** per seat and spot, in the order of their first record */
+  /** per seat and spot of the 6-seat table (`hasSeatCell`), in the order of their first record */
   cells: { seat: number; spot: SpotType; acc: Acc }[];
   /** the notebook: the latest mistakes and blunders, one per solution, position and hand, newest first */
   mistakes: Attempt[];
@@ -96,9 +96,11 @@ export function addToStats(c: StatsCache, a: Attempt): void {
   if (a.grade in c.grades) c.grades[a.grade]++;
   const day = dayKey(a.ts);
   accAdd((c.days[day] ??= emptyAcc()), a);
-  let cell = c.cells.find((x) => x.seat === a.seat && x.spot === a.spot);
-  if (!cell) c.cells.push((cell = { seat: a.seat, spot: a.spot, acc: emptyAcc() }));
-  accAdd(cell.acc, a);
+  if (hasSeatCell(a)) {
+    let cell = c.cells.find((x) => x.seat === a.seat && x.spot === a.spot);
+    if (!cell) c.cells.push((cell = { seat: a.seat, spot: a.spot, acc: emptyAcc() }));
+    accAdd(cell.acc, a);
+  }
   addMistake(c.mistakes, a);
   addRating(c.rating, a);
 }

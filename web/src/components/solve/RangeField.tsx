@@ -4,14 +4,15 @@ import { useMemo, useState } from "react";
 import { RangeCells } from "@/components/ranges/RangeCells";
 import { RANGE_PRESETS, availablePresets, presetRange } from "@/lib/ranges/presets";
 import { parseRange, rangeCombos, rangePercent, formatRange } from "@/lib/ranges/range";
-import { useSolutionStore } from "@/lib/solution/context";
+import { useSixSeatStore } from "@/lib/solution/context";
 import { useSettings } from "@/lib/settings";
 import type { SavedRange } from "@/lib/storage/types";
 
 /** a range input for the Solve screen: preset / saved range / text, with a live preview */
 export function RangeField({ label, text, onText, saved, testId }: { label: string; text: string; onText: (t: string) => void; saved: SavedRange[]; testId: string }) {
   const { t } = useSettings();
-  const { store } = useSolutionStore();
+  // the presets are 6-seat lines: the 6-seat solution whichever table is selected
+  const store = useSixSeatStore();
   const parsed = useMemo(() => parseRange(text), [text]);
   // not every line exists at every stack depth (e.g. nobody calls a 3-bet at 20bb)
   const presets = useMemo(() => (store ? availablePresets(store) : RANGE_PRESETS), [store]);

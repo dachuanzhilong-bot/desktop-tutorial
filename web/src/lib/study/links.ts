@@ -3,7 +3,9 @@
  *
  * A link names its position by a position key (docs/03 "局面キー"), never by a number that changes when the solution
  * data is generated again:
- *   pre-flop   /study/#d=<depth>&p=<line>[&h=<hand class>]        e.g. #d=100&p=F-F-R2.5-F-F&h=14
+ *   pre-flop   /study/#d=<depth>[&t=<seats>]&p=<line>[&h=<hand class>]   e.g. #d=100&p=F-F-R2.5-F-F&h=14
+ *              (`t=` only for a table other than 6 seats, REFACTOR_PLAN 3-6: an address with a depth and no `t=` is a
+ *              6-seat one, as every address written before other tables were shipped)
  *   post-flop  /study/postflop/#s=<scenario>&p=<flop>@<line>      e.g. #s=srp-btn-bb&p=QsJd6s@X-B1.75-C/Td
  *   saved solve /study/postflop/#solve=<id>[&p=<flop>@<line>]
  * The Study screens look the key up in the data they have loaded; a key that data does not have opens the root.
@@ -15,10 +17,12 @@
 import type { PfFlop } from "../postflop/decode";
 import { resolvePostflopKey } from "../postflop/positionKey";
 import { flopIndexOf, splitPostflopPos } from "../practice/position";
+import { DEFAULT_PLAYERS } from "../solution/catalog";
 import { resolvePreflopKey } from "../solution/positionKey";
 import type { Manifest } from "../solution/types";
 
-export const preflopLink = (depth: number, pos: string, hand: number | null = null): string => `/study/#d=${depth}&p=${pos}${hand === null ? "" : `&h=${hand}`}`;
+export const preflopLink = (depth: number, pos: string, hand: number | null = null, players = DEFAULT_PLAYERS): string =>
+  `/study/#d=${depth}${players === DEFAULT_PLAYERS ? "" : `&t=${players}`}&p=${pos}${hand === null ? "" : `&h=${hand}`}`;
 /** `pos` = `<flop>@<line>` (lib/practice/position.ts: postflopPos) */
 export const postflopLink = (scenario: string, pos: string): string => `/study/postflop/#s=${scenario}&p=${pos}`;
 
@@ -29,7 +33,7 @@ export const solveLink = (id: string, pos: string | null = null): string => `/st
 export const solvePracticeLink = (id: string): string => `/practice/#solve=${id}`;
 
 /** the "#…" part of a link: what the Study screens keep in the address bar */
-export const preflopHash = (depth: number, pos: string, hand: number | null): string => preflopLink(depth, pos, hand).slice("/study/".length);
+export const preflopHash = (depth: number, pos: string, hand: number | null, players = DEFAULT_PLAYERS): string => preflopLink(depth, pos, hand, players).slice("/study/".length);
 export const postflopHash = (scenario: string, pos: string): string => postflopLink(scenario, pos).slice("/study/postflop/".length);
 
 const params = (hash: string) => new URLSearchParams(hash.replace(/^#/, ""));
@@ -39,6 +43,8 @@ const count = (v: string | null): number | null => (v !== null && /^\d+$/.test(v
 /** what a pre-flop Study address asks for; `number` is the `n=` of an address written before position keys */
 export interface PreflopTarget {
   depth: number | null;
+  /** the table (seats): `t=`, or 6 for an address with a depth and no `t=`; null = the address names neither */
+  players: number | null;
   pos: string | null;
   number: number | null;
   /** the hand class to open on the chart (0..168) */
@@ -48,7 +54,9 @@ export interface PreflopTarget {
 export function parsePreflopHash(hash: string): PreflopTarget {
   const p = params(hash);
   const hand = count(p.get("h"));
-  return { depth: count(p.get("d")), pos: p.get("p") || null, number: count(p.get("n")), hand: hand !== null && hand < 169 ? hand : null };
+  const depth = count(p.get("d"));
+  const players = count(p.get("t")) ?? (depth !== null ? DEFAULT_PLAYERS : null);
+  return { depth, players, pos: p.get("p") || null, number: count(p.get("n")), hand: hand !== null && hand < 169 ? hand : null };
 }
 
 /**

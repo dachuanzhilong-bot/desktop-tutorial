@@ -2,7 +2,7 @@
 import { createContext, ReactNode, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings";
 import { NO_RAKE_KEY } from "./rake";
-import { depthOf, depthsFor, nearestDepth, playersOf, rakeOf, solutionIdWithRake, tableOf } from "./catalog";
+import { DEFAULT_PLAYERS, depthOf, depthsFor, nearestDepth, playersOf, rakeOf, solutionIdWithRake, tableOf } from "./catalog";
 import { DEFAULT_DEPTH, SolutionStore } from "./loader";
 import type { NodeSolution } from "./types";
 
@@ -34,7 +34,7 @@ const SolutionContext = createContext<Ctx>({
   retry: () => {},
   depth: DEFAULT_DEPTH,
   rake: NO_RAKE_KEY,
-  players: 6,
+  players: DEFAULT_PLAYERS,
   loading: false,
   setDepth: () => {},
   setRake: () => {},
@@ -112,6 +112,28 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
 }
 
 export const useSolutionStore = () => useContext(SolutionContext);
+
+/**
+ * The 6-seat table's solution at the selected depth (its nearest one) and rake, for what is written for 6 seats (the
+ * range presets "HJ open", "BB call vs BTN", ...): the selected solution when it is a 6-seat one, otherwise loaded.
+ * null until it is there.
+ */
+export function useSixSeatStore(): SolutionStore | null {
+  const { store, depth, rake, getStore } = useSolutionStore();
+  const six = store && store.manifest.players.length === DEFAULT_PLAYERS ? store : null;
+  const [other, setOther] = useState<SolutionStore | null>(null);
+  useEffect(() => {
+    if (six) return;
+    let alive = true;
+    getStore(nearestDepth(depth), rake, DEFAULT_PLAYERS)
+      .then((s) => alive && setOther(s))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [six, depth, rake, getStore]);
+  return six ?? other;
+}
 
 /** loads (and caches) the per-hand data of one decision node */
 export function useNodeSolution(nodeId: number | null) {

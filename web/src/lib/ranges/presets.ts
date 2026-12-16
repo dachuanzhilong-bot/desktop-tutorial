@@ -33,8 +33,13 @@ export const RANGE_PRESETS: RangePreset[] = [
   { id: "btn-4bet", title: "BTN 4-bet vs BB 3-bet", path: "F-F-F-R2.5-F-R11", kinds: RAISE },
 ];
 
-/** the node of a preset's position key, or null when that line is not in the solution (the trees differ by stack depth) */
+/** the table the presets are written for: their keys name these seats' lines */
+const PRESET_SEATS = 6;
+
+/** the node of a preset's position key, or null when that line is not in the solution (the trees differ by stack depth;
+ *  a solution of another table has other seats on the same keys, REFACTOR_PLAN 3-6) */
 export function findNode(store: Pick<SolutionStore, "manifest">, path: string): number | null {
+  if (store.manifest.players.length !== PRESET_SEATS) return null;
   return resolvePreflopKey(store.manifest, path);
 }
 

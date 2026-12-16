@@ -104,4 +104,14 @@ describe("range presets from the preflop solution", () => {
     }
     for (const id of ["btn-call-3bet", "btn-4bet"]) expect(findNode(store, preset(id).path), id).toBe(raises[1].child);
   });
+
+  it("are 6-seat lines: a solution of another table has none of them (REFACTOR_PLAN 3-6)", async () => {
+    // the same keys at 9 seats are other seats' lines ("F" is UTG+1, not HJ): the presets are not looked up there
+    const nine = { ...m, players: ["UTG", "UTG+1", "UTG+2", "LJ", "HJ", "CO", "BTN", "SB", "BB"] };
+    const store = { manifest: nine, node: async (id: number) => loadNode(m, id) } as unknown as SolutionStore;
+    const { availablePresets } = await import("../ranges/presets");
+    for (const p of RANGE_PRESETS) expect(findNode(store, p.path), p.id).toBeNull();
+    expect(availablePresets(store)).toEqual([]);
+    expect(availablePresets({ manifest: m })).toEqual(RANGE_PRESETS);
+  });
 });
