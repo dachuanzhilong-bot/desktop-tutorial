@@ -207,6 +207,85 @@ impl<'g> Solver<'g> {
         self.iters = 0;
     }
 
+    /// Write the training state (regrets, strategy sums, the action values the tremble remembers, the iteration count)
+    /// to `path`, with `note` (what was being solved) and two numbers of the caller's (its phase and step). The file is
+    /// written next to `path` and renamed over it, so a run stopped while saving keeps the previous one. A long solve
+    /// saves this now and then and resumes from it after a restart (REFACTOR_PLAN 3-6: 9 seats take about 6 hours).
+    pub fn save_state(&self, path: &str, note: &str, phase: u32, step: u32) -> std::io::Result<()> {
+        use std::io::Write;
+        let tmp = format!("{}.tmp", path);
+        {
+            let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            w.write_all(b"TSCK")?;
+            for x in [1u32, note.len() as u32] {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            w.write_all(note.as_bytes())?;
+            for x in [phase, step, self.iters, self.g.nodes.len() as u32] {
+                w.write_all(&x.to_le_bytes())?;
+            }
+            for table in [&self.regret, &self.ssum, &self.qlast] {
+                for v in table.iter() {
+                    w.write_all(&(v.len() as u32).to_le_bytes())?;
+                    for x in v {
+                        w.write_all(&x.to_bits().to_le_bytes())?;
+                    }
+                }
+            }
+            w.flush()?;
+        }
+        std::fs::rename(&tmp, path)
+    }
+
+    /// Read a state written by `save_state` for the same game and `note`; returns the caller's (phase, step). A file of
+    /// another game or note is refused (an error), and nothing is changed then.
+    pub fn load_state(&mut self, path: &str, note: &str) -> std::io::Result<(u32, u32)> {
+        let bad = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{}: {}", path, m));
+        let bytes = std::fs::read(path)?;
+        let mut o = 0usize;
+        let u32_at = |o: &mut usize| -> std::io::Result<u32> {
+            let b = bytes.get(*o..*o + 4).ok_or_else(|| bad("too short".into()))?;
+            *o += 4;
+            Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        if bytes.get(0..4) != Some(b"TSCK".as_slice()) {
+            return Err(bad("not a solver state".into()));
+        }
+        o += 4;
+        let version = u32_at(&mut o)?;
+        let len = u32_at(&mut o)? as usize;
+        if version != 1 {
+            return Err(bad(format!("version {}", version)));
+        }
+        let saved = bytes.get(o..o + len).ok_or_else(|| bad("too short".into()))?;
+        if saved != note.as_bytes() {
+            return Err(bad(format!("saved for \"{}\", not \"{}\"", String::from_utf8_lossy(saved), note)));
+        }
+        o += len;
+        let (phase, step, iters, nodes) = (u32_at(&mut o)?, u32_at(&mut o)?, u32_at(&mut o)?, u32_at(&mut o)?);
+        if nodes as usize != self.g.nodes.len() {
+            return Err(bad(format!("{} nodes, this game has {}", nodes, self.g.nodes.len())));
+        }
+        let mut tables = [self.regret.clone(), self.ssum.clone(), self.qlast.clone()];
+        for table in tables.iter_mut() {
+            for v in table.iter_mut() {
+                let n = u32_at(&mut o)? as usize;
+                if n != v.len() {
+                    return Err(bad(format!("a node has {} values, here {}", n, v.len())));
+                }
+                for x in v.iter_mut() {
+                    *x = f32::from_bits(u32_at(&mut o)?);
+                }
+            }
+        }
+        if o != bytes.len() {
+            return Err(bad(format!("{} bytes left over", bytes.len() - o)));
+        }
+        let [regret, ssum, qlast] = tables;
+        (self.regret, self.ssum, self.qlast, self.iters) = (regret, ssum, qlast, iters);
+        Ok((phase, step))
+    }
+
     fn fresh_state(&self) -> State {
         let (n, k) = (self.g.n_players, self.g.k);
         let r = vec![1f32; n * k];
