@@ -14,6 +14,12 @@ export interface GridAction {
   /** tone used for colouring (raise sizes get darker with the raise level) */
   tone: Tone;
   label: string;
+  /**
+   * the label on a button that prints the amount beside it (Study's action buttons): `label` without the amount where
+   * `label` names it (a decision with two raise sizes: "Raise 9", not "Raise 9 9"); otherwise unset and the button shows
+   * `label`. (The practice action bar labels its buttons itself, without the amount.)
+   */
+  buttonLabel?: string;
 }
 
 export function toneFor(kind: ActionKind, levelBefore: number): Tone {
@@ -26,7 +32,8 @@ export function toneFor(kind: ActionKind, levelBefore: number): Tone {
 /**
  * The actions of a preflop decision for the grid, the legend and the answer. A node with two raise sizes (REFACTOR_PLAN
  * 3-4: a 3-bet comes in two sizes) tells them apart: the larger takes the darker raise tone and every raise names its
- * size ("Raise 9", "Raise 11"); a node with one raise is shown as before.
+ * size ("Raise 9", "Raise 11"); a node with one raise is shown as before. Buttons that print the amount on their own show
+ * `buttonLabel` ("Raise").
  */
 export function preflopGridActions(node: Pick<NodeMeta, "actions" | "actor">, state: PublicState, t: (k: Key) => string): GridAction[] {
   const raises = node.actions.filter((a) => a.kind === ActionKind.Raise).length;
@@ -35,7 +42,8 @@ export function preflopGridActions(node: Pick<NodeMeta, "actions" | "actor">, st
     const nth = a.kind === ActionKind.Raise ? seen++ : 0;
     const tone = nth > 0 ? "raise2" : toneFor(a.kind, state.level);
     const label = actionLabel(a, node.actor, state, t);
-    return { kind: a.kind, tone, label: raises > 1 && a.kind === ActionKind.Raise ? `${label} ${fmtBB(a.to)}` : label };
+    if (raises > 1 && a.kind === ActionKind.Raise) return { kind: a.kind, tone, label: `${label} ${fmtBB(a.to)}`, buttonLabel: label };
+    return { kind: a.kind, tone, label };
   });
 }
 

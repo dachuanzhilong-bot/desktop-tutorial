@@ -84,6 +84,14 @@ test.describe("five options on a 390px screen", () => {
     const legend = page.locator("ul").filter({ has: page.locator('[data-k="raise2"]') }).first();
     await expect(legend).toContainText("9");
     await expect(legend).toContainText("11");
+    // the action buttons print each amount once: "レイズ 9", not "レイズ 9 9" (the button adds the amount to the label)
+    const raises = page.getByTestId("next-2");
+    await expect(raises).toHaveCount(2);
+    await expect(raises.nth(0).locator("span").first()).toHaveText("レイズ 9");
+    await expect(raises.nth(1).locator("span").first()).toHaveText("レイズ 11");
+    // a decision with one raise size keeps its label: the button's open to 2.5
+    await page.goto("/study/#d=100&p=F-F-F");
+    await expect(page.getByTestId("next-2").locator("span").first()).toHaveText("レイズ 2.5");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });

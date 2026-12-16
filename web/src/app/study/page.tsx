@@ -222,7 +222,7 @@ function Study({ store }: { store: SolutionStore }) {
                 data-k={actions[i].tone}
               >
                 <span className="text-sm font-extrabold">
-                  {actions[i].label}
+                  {actions[i].buttonLabel ?? actions[i].label}
                   {a.kind !== ActionKind.Fold && a.to > 0 ? ` ${fmtBB(a.to)}` : ""}
                 </span>
                 <span className="text-xs font-semibold opacity-95">{pct === null ? "…" : `${pct}%`}</span>
