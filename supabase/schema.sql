@@ -12,7 +12,7 @@ create table if not exists public.attempts (
   solution     text not null,
   node_id      int  not null,
   hand         smallint not null check (hand between 0 and 1325),   -- pre-flop: hand class 0..168; post-flop: combo 0..1325
-  seat         smallint not null check (seat between 0 and 5),
+  seat         smallint not null check (seat between 0 and 8),       -- the seat at the record's table (6 seats: 0..5, 9 seats: 0..8)
   spot         text not null,
   chosen       smallint not null,
   best         smallint not null,
@@ -31,6 +31,11 @@ create index if not exists attempts_user_ts on public.attempts (user_id, ts);
 -- post-flop answer (a combo number up to 1325). Widen it; safe to run again, and a no-op on a fresh database.
 alter table public.attempts drop constraint if exists attempts_hand_check;
 alter table public.attempts add constraint attempts_hand_check check (hand between 0 and 1325);
+
+-- Databases created from an older copy of this file limited `seat` to the 6-seat table, which rejects the answers of
+-- the 9-seat table (REFACTOR_PLAN 3-6, seats 6..8). Widen it; safe to run again, and a no-op on a fresh database.
+alter table public.attempts drop constraint if exists attempts_seat_check;
+alter table public.attempts add constraint attempts_seat_check check (seat between 0 and 8);
 
 -- Databases created before position keys: add the columns (a no-op on a fresh database).
 alter table public.attempts add column if not exists pos text;
