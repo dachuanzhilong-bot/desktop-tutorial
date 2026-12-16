@@ -17,7 +17,6 @@ import { decodeFlop } from "@/lib/postflop/decode";
 import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
 import { riverLayer } from "@/lib/postflop/riverSolver";
 import { useSolutionStore } from "@/lib/solution/context";
-import { depthOf, rakeOf } from "@/lib/solution/catalog";
 import type { IcmLogEntry } from "@/lib/storage/icmLog";
 import { RATING_SETTLE, ratingChange, ratingSeries } from "@/lib/storage/rating";
 import { emptyStats, loadStats, statsHeatmap, statsMistakes, statsRating, statsSeries, statsStreak, statsSummary, statsToday, statsWeakSpots } from "@/lib/storage/statsCache";
@@ -70,11 +69,11 @@ export default function StatsPage() {
   const ratingMove = ratingChange(rating, 7, now);
   // Study links of the notebook: each record's position key is looked up in today's data, which needs the manifest
   // or the flop file; until then, and when the position is not there any more, the row has no link
-  const { getStore } = useSolutionStore();
+  const { storeFor } = useSolutionStore();
   const sources = useMemo<StudySources>(
     () => ({
       manifest: async (id) => {
-        const m = (await getStore(depthOf(id), rakeOf(id))).manifest;
+        const m = (await storeFor(id)).manifest;
         if (m.id !== id) throw new Error(`no solution ${id}`);
         return m;
       },
@@ -87,7 +86,7 @@ export default function StatsPage() {
         return s ? decodeFlop(s.bytes) : undefined;
       },
     }),
-    [getStore],
+    [storeFor],
   );
   const [links, setLinks] = useState<{ of: Attempt[]; hrefs: (string | null)[] } | null>(null);
   useEffect(() => {

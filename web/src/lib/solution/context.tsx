@@ -2,8 +2,8 @@
 import { createContext, ReactNode, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSettings } from "../settings";
 import { NO_RAKE_KEY } from "./rake";
-import { depthOf, rakeOf, solutionIdWithRake } from "./catalog";
-import { DEFAULT_DEPTH, DEPTHS, SolutionStore } from "./loader";
+import { depthOf, depthsFor, nearestDepth, playersOf, rakeOf, solutionIdWithRake, tableOf } from "./catalog";
+import { DEFAULT_DEPTH, SolutionStore } from "./loader";
 import type { NodeSolution } from "./types";
 
 interface Ctx {
@@ -15,13 +15,18 @@ interface Ctx {
   depth: number;
   /** rake the user selected (`rakeKey`; it only counts where the depth has a solution with it, see `solutionId`) */
   rake: string;
+  /** table size (seats) the user selected, a shipped one (REFACTOR_PLAN 3-6) */
+  players: number;
   loading: boolean;
   setDepth: (d: number) => void;
   setRake: (rake: string) => void;
-  /** select a solution by its id (its depth and rake), e.g. the one a list of questions was made from */
+  setPlayers: (players: number) => void;
+  /** select a solution by its id (its table, depth and rake), e.g. the one a list of questions was made from */
   setSolution: (id: string) => void;
-  /** any depth's solution (cached); without `rake`, the solution without rake */
-  getStore: (depth: number, rake?: string) => Promise<SolutionStore>;
+  /** any depth's solution of a table (cached); without `rake`, the solution without rake; without `players`, 6 seats */
+  getStore: (depth: number, rake?: string, players?: number) => Promise<SolutionStore>;
+  /** the solution of an id (cached), e.g. the one a record was made with */
+  storeFor: (id: string) => Promise<SolutionStore>;
 }
 const SolutionContext = createContext<Ctx>({
   store: null,
@@ -29,28 +34,34 @@ const SolutionContext = createContext<Ctx>({
   retry: () => {},
   depth: DEFAULT_DEPTH,
   rake: NO_RAKE_KEY,
+  players: 6,
   loading: false,
   setDepth: () => {},
   setRake: () => {},
+  setPlayers: () => {},
   setSolution: () => {},
   getStore: () => Promise.reject(new Error("no provider")),
+  storeFor: () => Promise.reject(new Error("no provider")),
 });
 
 export function SolutionProvider({ children }: { children: ReactNode }) {
   const { settings, set, ready } = useSettings();
-  const depth = (DEPTHS as readonly number[]).includes(settings.depth) ? settings.depth : DEFAULT_DEPTH;
+  // settings hold a shipped table (sanitized on read, setPlayers); it is checked again so a stale value never asks
+  // for a solution that is not there
+  const players = useMemo(() => tableOf(settings.players), [settings.players]);
+  // a depth the table has (settings.depth is kept as it is: back at a table that has it, it is used again)
+  const depth = depthsFor(players).includes(settings.depth) ? settings.depth : nearestDepth(settings.depth || DEFAULT_DEPTH, players);
   /** last solution that finished loading (kept on screen while another depth loads) */
   const [store, setStore] = useState<SolutionStore | null>(null);
   /** outcome of the latest request, tagged with the request it answers */
   const [outcome, setOutcome] = useState<{ key: string; error: string | null } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const rake = settings.rake;
-  const key = `${solutionIdWithRake(depth, rake)}#${attempt}`;
+  const key = `${solutionIdWithRake(depth, rake, players)}#${attempt}`;
   /** by solution id */
   const cache = useRef(new Map<string, Promise<SolutionStore>>());
 
-  const getStore = useCallback((d: number, r?: string) => {
-    const id = solutionIdWithRake(d, r ?? NO_RAKE_KEY);
+  const storeFor = useCallback((id: string) => {
     let p = cache.current.get(id);
     if (!p) {
       // the first decision (where Study and most practice start) is decoded before the store is handed out,
@@ -64,11 +75,12 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
     }
     return p;
   }, []);
+  const getStore = useCallback((d: number, r?: string, p?: number) => storeFor(solutionIdWithRake(d, r ?? NO_RAKE_KEY, p)), [storeFor]);
 
   useEffect(() => {
     if (!ready) return;
     let alive = true;
-    getStore(depth, rake)
+    getStore(depth, rake, players)
       .then((s) => {
         if (!alive) return;
         // a non-urgent update: React renders the (large) screens in short slices, so input stays responsive
@@ -81,7 +93,7 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [ready, depth, rake, key, getStore]);
+  }, [ready, depth, rake, players, key, getStore]);
   // a new depth / rake / retry makes the previous outcome stale: loading again, no error shown
   const current = outcome?.key === key ? outcome : null;
   const loading = !current;
@@ -90,10 +102,11 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
   const setDepth = useCallback((d: number) => set({ depth: d }), [set]);
   const setRake = useCallback((r: string) => set({ rake: r }), [set]);
-  const setSolution = useCallback((id: string) => set({ depth: depthOf(id), rake: rakeOf(id) }), [set]);
+  const setPlayers = useCallback((p: number) => set({ players: tableOf(p) }), [set]);
+  const setSolution = useCallback((id: string) => set({ depth: depthOf(id), rake: rakeOf(id), players: playersOf(id) }), [set]);
   const value = useMemo(
-    () => ({ store, error, retry, depth, rake, loading, setDepth, setRake, setSolution, getStore }),
-    [store, error, retry, depth, rake, loading, setDepth, setRake, setSolution, getStore],
+    () => ({ store, error, retry, depth, rake, players, loading, setDepth, setRake, setPlayers, setSolution, getStore, storeFor }),
+    [store, error, retry, depth, rake, players, loading, setDepth, setRake, setPlayers, setSolution, getStore, storeFor],
   );
   return <SolutionContext.Provider value={value}>{children}</SolutionContext.Provider>;
 }

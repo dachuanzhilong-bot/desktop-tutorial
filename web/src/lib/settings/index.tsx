@@ -2,6 +2,7 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { en } from "../i18n/en";
 import { ja, Key } from "../i18n/ja";
+import { DEFAULT_PLAYERS, tableOf } from "../solution/catalog";
 import { DEPTHS, nearestDepth } from "../solution/loader";
 import { NO_RAKE_KEY } from "../solution/rake";
 import { bool, int, LocalSchema, num, pick, readLocal, str, upgrade, writeLocal } from "../storage/local";
@@ -27,6 +28,9 @@ export interface Settings {
   /** rake of the preflop solution (`rakeKey`, lib/solution/rake.ts; "0" = no rake). Only a depth with solutions of
    *  two or more rakes offers the choice; elsewhere the depth's solution without rake is used (REFACTOR_PLAN 3-2) */
   rake: string;
+  /** number of seats of the preflop solution's table (REFACTOR_PLAN 3-6): 6, or another shipped table size (9). Settings
+   *  stored before it existed have none, which reads as 6; a size that is not shipped reads as 6 too */
+  players: number;
   onboarded: boolean;
 }
 
@@ -42,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyGoal: 30,
   depth: 100,
   rake: NO_RAKE_KEY,
+  players: DEFAULT_PLAYERS,
   onboarded: false,
 };
 
@@ -77,6 +82,8 @@ export const SETTINGS_SCHEMA: LocalSchema<Settings> = {
       depth: (DEPTHS as readonly number[]).includes(depth) ? depth : nearestDepth(depth),
       // added with REFACTOR_PLAN 3-2 (no version bump: settings stored before have no `rake`, which reads as no rake)
       rake: str(d.rake, D.rake, 32),
+      // added with REFACTOR_PLAN 3-6, also without a version bump: settings stored before have no `players` (6 seats)
+      players: tableOf(int(d.players, D.players)),
       onboarded: bool(d.onboarded, D.onboarded),
     };
   },
