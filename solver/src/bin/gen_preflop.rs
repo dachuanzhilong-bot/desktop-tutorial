@@ -2,6 +2,7 @@
 //!
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
 //!   cargo run --release --bin gen_preflop -- --seats 2       (heads-up, 2 to 9 seats; REFACTOR_PLAN 3-6 -> out/cash2max-100bb)
+//!   cargo run --release --bin gen_preflop -- --seats 2 --sb-open 2.5   (the small blind's open, default 3bb)
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
@@ -49,6 +50,8 @@ fn main() {
     let mut cfg = Config::default();
     cfg.seats = seats;
     cfg.stack = arg(&args, "--stack", cfg.stack);
+    // the small blind's open (default 3bb, as the shipped 6-seat solutions); heads-up it is the button's open (REFACTOR_PLAN 3-6)
+    cfg.sb_open = arg(&args, "--sb-open", cfg.sb_open);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);
     // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
