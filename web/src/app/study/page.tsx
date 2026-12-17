@@ -17,7 +17,8 @@ import { preload } from "react-dom";
 import { ApproxNote } from "@/components/ApproxNote";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useNodeSolution, useSolutionStore } from "@/lib/solution/context";
-import { DEFAULT_SOLUTION, DEPTHS } from "@/lib/solution/loader";
+import { DEFAULT_SOLUTION } from "@/lib/solution/loader";
+import { DEFAULT_PLAYERS, depthsFor, nearestDepth, TABLES } from "@/lib/solution/catalog";
 import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
 import { ActionKind, Terminal } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
@@ -72,10 +73,12 @@ function Study({ store }: { store: SolutionStore }) {
   const [peek, setPeek] = useState<number | null>(null);
   const [tab, setTab] = useState<"range" | "compare">("range");
 
-  // deep link: #d=40&p=F-F-R2.5 (depth, position key; lib/study/links.ts). The key is looked up in the loaded solution —
-  // a position it does not have opens the root. Another depth starts at that position once its solution has loaded.
-  const { depth, setDepth } = useSolutionStore();
+  // deep link: #d=40&p=F-F-R2.5 (depth, position key; lib/study/links.ts; `t=9` for a table other than 6 seats). The key
+  // is looked up in the loaded solution — a position it does not have opens the root. Another table or depth starts at
+  // that position once its solution has loaded.
+  const { depth, players, setDepth, setPlayers } = useSolutionStore();
   const depthRef = useLatest(depth);
+  const playersRef = useLatest(players);
   const wanted = useRef<PreflopTarget | null>(null);
   /** the address this view last applied or wrote: when the address is something else, a change from outside is on its way */
   const known = useRef("");
@@ -84,9 +87,14 @@ function Study({ store }: { store: SolutionStore }) {
     const apply = () => {
       known.current = location.hash;
       const want = parsePreflopHash(location.hash);
-      if (want.depth !== null && (DEPTHS as readonly number[]).includes(want.depth) && want.depth !== depthRef.current) {
-        wanted.current = want; // applied when the other solution is here
-        setDepth(want.depth);
+      // the table and the depth the address asks for, where they are shipped; otherwise the ones in use
+      const toTable = want.players !== null && TABLES.includes(want.players) ? want.players : playersRef.current;
+      const asked = want.depth !== null && depthsFor(toTable).includes(want.depth) ? want.depth : null;
+      if (toTable !== playersRef.current || (asked !== null && asked !== depthRef.current)) {
+        const d = asked ?? nearestDepth(depthRef.current, toTable);
+        wanted.current = { ...want, depth: d, players: toTable }; // applied when the other solution is here
+        setPlayers(toTable);
+        setDepth(d);
       } else {
         const node = preflopTarget(manifest.current, want);
         if (node !== null) setNodeId(node);
@@ -105,7 +113,7 @@ function Study({ store }: { store: SolutionStore }) {
     const first = shownId.current === null;
     shownId.current = m.id;
     const w = wanted.current;
-    if (w && (w.depth === null || w.depth === m.stack)) {
+    if (w && (w.depth === null || w.depth === m.stack) && (w.players === null || w.players === m.players.length)) {
       wanted.current = null;
       setNodeId(preflopTarget(manifest.current, w) ?? 0);
       setSelected(w.hand);
@@ -114,7 +122,7 @@ function Study({ store }: { store: SolutionStore }) {
       setSelected(null);
       setBlocker(null);
     }
-  }, [m.id, m.stack, m.nodes.length, manifest]);
+  }, [m.id, m.stack, m.players.length, m.nodes.length, manifest]);
   // keep the deep link in the URL once the user moves (Next mirrors history.replaceState into its router state, so a
   // write right after load could cancel a navigation the user has already started: the default view writes nothing)
   const firstView = useRef(true);
@@ -123,14 +131,14 @@ function Study({ store }: { store: SolutionStore }) {
     firstView.current = false;
     // the first view never rewrites the address it was opened with: the link is applied by the effect above, and the
     // address follows once the view has moved
-    const want = preflopHash(m.stack, pos, selected);
+    const want = preflopHash(m.stack, pos, selected, m.players.length);
     if (first || location.hash === want) return;
     // the address was changed from outside (a link, the back button) and its hashchange has not been handled yet:
     // writing now would undo that change
     if (location.hash !== known.current) return;
     replaceHash(want);
     known.current = want;
-  }, [pos, m.stack, selected]);
+  }, [pos, m.stack, m.players.length, selected]);
 
   const node = m.nodes[nodeId];
   const state = useMemo(() => stateAt(m, nodeId), [m, nodeId]);
@@ -177,13 +185,14 @@ function Study({ store }: { store: SolutionStore }) {
   const info = m.info as { iterations?: number; polish?: number };
 
   // the position being looked at (its link and its name), saved or shared
-  const posHref = preflopLink(m.stack, pos, selected);
-  const posTitle = `${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
+  const table = m.players.length;
+  const posHref = preflopLink(m.stack, pos, selected, table);
+  const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${t("format.table", { n: table })} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted" data-testid="study-sub">
-          {t("format.cash6")} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
+          {t("format.cash", { n: table })} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
         </p>
         <span className="flex flex-wrap items-center gap-2">
           <SaveButton href={posHref} title={posTitle} />
@@ -399,7 +408,9 @@ function Study({ store }: { store: SolutionStore }) {
 
       </div>
       </div>
-      <ApproxNote>{t(m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}</ApproxNote>
+      <ApproxNote>
+        {t(table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+      </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">
           {t("common.loading")}

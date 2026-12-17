@@ -58,9 +58,29 @@ export function mix(sol: NodeSolution): number[] {
 }
 
 /** the solution of another stack depth (needs `npm run solutions:pack` to have packed it) */
+/** the manifest of a shipped solution by its id (any table) */
+export function loadManifestById(id: string): Manifest {
+  const dir = path.resolve(__dirname, `../../../public/solutions/${id}`);
+  return parseManifest(JSON.parse(gunzipSync(readFileSync(path.join(dir, "manifest.json.gz"))).toString("utf8")));
+}
+
 export function loadManifestFor(depth: number): Manifest {
   const dir = path.resolve(__dirname, `../../../public/solutions/cash6max-${depth}bb`);
   return parseManifest(JSON.parse(gunzipSync(readFileSync(path.join(dir, "manifest.json.gz"))).toString("utf8")));
+}
+
+const idCache = new Map<string, Map<number, NodeSolution>>();
+/** a node of a shipped solution by the solution's id (any table) */
+export function loadNodeById(solution: string, m: Manifest, id: number): NodeSolution {
+  const chunk = m.nodes[id].chunk;
+  const key = `${solution}:${chunk}`;
+  let map = idCache.get(key);
+  if (!map) {
+    const dir = path.resolve(__dirname, `../../../public/solutions/${solution}`);
+    map = decodeChunk(new Uint8Array(gunzipSync(readFileSync(path.join(dir, `chunk-${chunk}.bin.gz`)))));
+    idCache.set(key, map);
+  }
+  return map.get(id)!;
 }
 
 const depthCache = new Map<string, Map<number, NodeSolution>>();

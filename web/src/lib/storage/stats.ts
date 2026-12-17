@@ -1,4 +1,5 @@
 import { isGood } from "../practice/grading";
+import { DEFAULT_PLAYERS, playersOf } from "../solution/catalog";
 import type { SpotType } from "../solution/types";
 import type { Attempt } from "./types";
 
@@ -122,10 +123,17 @@ export function heatCell(seat: number, spot: SpotType, acc: Acc): HeatCell {
   return { seat, spot, n: s.n, avgLoss: s.avgLoss, accuracy: s.accuracy, totalLoss: s.totalLoss };
 }
 
-/** one cell per seat and spot, in the order of their first attempt */
+/**
+ * whether a record has a cell of the seat × spot heat map: the cells are the 6-seat table's seats (post-flop records
+ * have its seat numbers too). Records of another table (REFACTOR_PLAN 3-6: 9 seats) count everywhere else.
+ */
+export const hasSeatCell = (a: Attempt): boolean => playersOf(a.solution) === DEFAULT_PLAYERS;
+
+/** one cell per seat (of the 6-seat table, `hasSeatCell`) and spot, in the order of their first attempt */
 export function heatmap(list: Attempt[]): HeatCell[] {
   const m = new Map<string, { seat: number; spot: SpotType; acc: Acc }>();
   for (const a of list) {
+    if (!hasSeatCell(a)) continue;
     const k = `${a.seat}:${a.spot}`;
     let c = m.get(k);
     if (!c) m.set(k, (c = { seat: a.seat, spot: a.spot, acc: emptyAcc() }));

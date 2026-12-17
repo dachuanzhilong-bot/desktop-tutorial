@@ -34,10 +34,12 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
   // where each seat and its bet sit: from the number of seats, the hero at the bottom (lib/solution/seats.ts)
   const layout = tableLayout(n);
   const button = dealer ?? buttonSeat(n);
+  // eight or more seats (the 9-seat table, REFACTOR_PLAN 3-6) sit closer together: smaller boxes, card backs and labels
+  const compact = n >= 8;
   return (
     <div className="felt relative mx-auto aspect-[4/3.5] w-full max-w-md rounded-[2.8rem]" role="group" aria-label={`Table, ${potLabel} ${fmtBB(state.pot)}bb`}>
-      {/* pot */}
-      <div className="absolute left-1/2 top-[36%] -translate-x-1/2 -translate-y-1/2 text-center">
+      {/* pot; at eight or more seats a little lower, so the chips of the two top seats do not cover its label */}
+      <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-center ${compact ? "top-[40%]" : "top-[36%]"}`}>
         <div className="text-[0.7rem] font-semibold tracking-wide text-white/70">{potLabel}</div>
         <motion.div key={state.pot} initial={reduce ? false : { scale: 1.25 }} animate={{ scale: 1 }} className="text-xl font-extrabold text-white" aria-live="polite">
           {fmtBB(state.pot)}
@@ -60,7 +62,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
               {bet > 0 && !folded && (
                 <motion.div
                   key={`bet-${i}-${bet}`}
-                  className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs font-bold text-white"
+                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "z-30 px-1.5 text-[0.65rem]" : "z-10 px-2 text-xs"}`}
                   initial={reduce ? false : { left: `${p.x}%`, top: `${p.y}%`, opacity: 0, scale: 0.6 }}
                   animate={{ left: `${toCenter.x}%`, top: `${toCenter.y}%`, opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.6 }}
@@ -72,7 +74,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
               )}
             </AnimatePresence>
             {/* seat */}
-            <div className="absolute z-20 -translate-x-1/2 -translate-y-1/2 text-center" style={{ left: `${p.x}%`, top: `${p.y}%` }}>
+            <div className="absolute z-20 -translate-x-1/2 -translate-y-1/2 whitespace-nowrap text-center" style={{ left: `${p.x}%`, top: `${p.y}%` }}>
               {!isHero && shown?.[i] ? (
                 <div className="mb-0.5 flex justify-center gap-0.5">
                   <PlayingCard card={shown[i]![0]} size="sm" />
@@ -82,8 +84,8 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                 !isHero &&
                 !folded && (
                   <div className="mb-0.5 flex justify-center gap-0.5" aria-hidden>
-                    <CardBack />
-                    <CardBack />
+                    <CardBack size={compact ? "xs" : "sm"} />
+                    <CardBack size={compact ? "xs" : "sm"} />
                   </div>
                 )
               )}
@@ -94,12 +96,12 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                 </div>
               )}
               <div
-                className={`relative mx-auto inline-block min-w-[3.6rem] rounded-control border px-2 py-1 leading-tight shadow ${
+                className={`relative mx-auto inline-block rounded-control border leading-tight shadow ${compact ? "min-w-[3rem] px-1 py-0.5" : "min-w-[3.6rem] px-2 py-1"} ${
                   actor === i ? "border-accent bg-surface text-ink ring-2 ring-accent" : "border-white/20 bg-black/55 text-white"
                 } ${folded ? "opacity-40" : ""}`}
               >
-                <div className="text-xs font-extrabold">{seats[i]}</div>
-                <div className="text-[0.68rem] font-semibold opacity-85">{fmtBB(Math.max(0, stacks ? stacks[i] : stack - bet))}</div>
+                <div className={`font-extrabold ${compact ? "text-[0.68rem]" : "text-xs"}`}>{seats[i]}</div>
+                <div className={`font-semibold opacity-85 ${compact ? "text-[0.62rem]" : "text-[0.68rem]"}`}>{fmtBB(Math.max(0, stacks ? stacks[i] : stack - bet))}</div>
                 {i === button && (
                   <span aria-label="Dealer" className="absolute -right-2 -top-2 grid h-5 w-5 place-items-center rounded-full bg-white text-[0.65rem] font-extrabold text-black shadow">
                     D
@@ -107,13 +109,14 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                 )}
               </div>
               <AnimatePresence mode="wait">
-                {lastAction[i] && (
+                {/* at eight or more seats a fold is shown by the dimmed box alone: the labels would cover the next seats */}
+                {lastAction[i] && !(compact && folded) && (
                   <motion.div
                     key={lastAction[i]}
                     initial={reduce ? false : { opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
-                    className="mt-0.5 text-[0.68rem] font-bold text-white drop-shadow"
+                    className={`mt-0.5 font-bold text-white drop-shadow ${compact ? "text-[0.62rem]" : "text-[0.68rem]"}`}
                   >
                     {lastAction[i]}
                   </motion.div>

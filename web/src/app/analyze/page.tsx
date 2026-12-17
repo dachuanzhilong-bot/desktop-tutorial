@@ -24,7 +24,7 @@ import { saveDraft } from "@/lib/solve/draft";
 import { newId } from "@/lib/util/id";
 import { timeSlicer } from "@/lib/util/yield";
 import { depthOf, nearestDepth } from "@/lib/solution/loader";
-import { rakeOf } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, playersOf, rakeOf } from "@/lib/solution/catalog";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useSolutionStore } from "@/lib/solution/context";
 import { SPOT_TYPES } from "@/lib/solution/types";
@@ -123,7 +123,10 @@ function Analyze({ store }: { store: SolutionStore }) {
         await tick();
       }
 
-      // 2. grade against the solution nearest to each hand's effective stack, saving in batches
+      // 2. grade against the solution nearest to each hand's effective stack, saving in batches. Imported hands are
+      // 6-max (normalize.ts), so they are graded on the 6-seat table whichever table is selected (REFACTOR_PLAN 3-6)
+      const rake = rakeOf(store.manifest.id);
+      const home = playersOf(store.manifest.id) === DEFAULT_PLAYERS ? store : await getStore(nearestDepth(depthOf(store.manifest.id)), rake, DEFAULT_PLAYERS);
       let batch: StoredHand[] = [];
       const flush = async () => {
         if (!batch.length) return;
@@ -137,7 +140,7 @@ function Analyze({ store }: { store: SolutionStore }) {
           if ("reason" in n) skip(n.reason);
           else {
             const eff = effectiveStack(n);
-            const src = eff >= MIN_STACK && eff <= MAX_STACK ? await getStore(nearestDepth(eff), rakeOf(store.manifest.id)).catch(() => store) : store;
+            const src = eff >= MIN_STACK && eff <= MAX_STACK ? await getStore(nearestDepth(eff), rake, DEFAULT_PLAYERS).catch(() => home) : home;
             batch.push({ id: n.id, site: todo[i].site, ts: n.ts, importedAt: Date.now(), hand: n, analysis: await analyzeHand(src, n) });
           }
         } catch (e) {

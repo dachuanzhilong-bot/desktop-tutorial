@@ -8,10 +8,9 @@ import { ReviewCard } from "@/components/practice/ReviewCard";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { useSettings } from "@/lib/settings";
 import { ApproxNote } from "@/components/ApproxNote";
-import { solutionEntry, solutionIdWithRake } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, solutionIdWithRake } from "@/lib/solution/catalog";
 import { useSolutionStore } from "@/lib/solution/context";
 import { seatNames } from "@/lib/solution/seats";
-import { SEATS } from "@/lib/solution/tree";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
 import { GROUPS } from "@/lib/postflop/report";
 import type { Key } from "@/lib/i18n/ja";
@@ -89,14 +88,14 @@ export function Setup({
   solve?: Pick<SavedSolve, "id" | "title" | "board" | "exploit"> | null;
 }) {
   const { t } = useSettings();
-  const { depth, rake } = useSolutionStore();
+  const { depth, rake, players } = useSolutionStore();
   const presets = usePresets();
   const [naming, setNaming] = useState(false);
   const [presetName, setPresetName] = useState("");
   const [presetMsg, setPresetMsg] = useState("");
   const nameInput = useRef<HTMLInputElement>(null);
-  // the seats of the selected solution's table (its number of players is in the catalog, no manifest needed)
-  const seats = useMemo(() => seatNames(solutionEntry(solutionIdWithRake(depth, rake))?.players ?? SEATS.length), [depth, rake]);
+  // the seats of the selected solution's table (no manifest needed)
+  const seats = useMemo(() => seatNames(players), [players]);
   const [mode, setMode] = useState<"spot" | "hand" | "postSpot" | "post">(initialMode ?? "spot");
   const [flopFixed, setFlopFixed] = useState<number | null>(initialFlop ?? null);
   const [flopNames, setFlopNames] = useState<string[]>([]);
@@ -158,7 +157,7 @@ export function Setup({
       if (flopFixed !== null && flopNames[flopFixed]) parts.push(flopNames[flopFixed]);
       else if (board) parts.push(t(`rep.${board.by}.${board.key}` as Key));
     } else {
-      parts.push(`${depth}bb`);
+      parts.push(players === DEFAULT_PLAYERS ? `${depth}bb` : `${t("format.table", { n: players })} ${depth}bb`);
       if (filter.seats.length) parts.push(filter.seats.map((i) => seats[i]).join("/"));
       if (mode === "spot" && filter.spots.length === 1) parts.push(t(`spot.${filter.spots[0]}` as Key));
     }
@@ -168,7 +167,7 @@ export function Setup({
     const name = presetName.trim();
     if (!name) return;
     try {
-      await presets.save({ name, solution: isPost ? null : solutionIdWithRake(depth, rake), start: toSave() });
+      await presets.save({ name, solution: isPost ? null : solutionIdWithRake(depth, rake, players), start: toSave() });
       setPresetMsg(t("practice.presetSaved", { name }));
       setNaming(false);
     } catch {
@@ -330,7 +329,8 @@ export function Setup({
       {!isPost && (
       <section className="space-y-3" aria-label={t("practice.conditions")}>
         <h2 className="text-sm font-bold text-muted">{t("practice.conditions")}</h2>
-        <DepthPicker />
+        {/* seat numbers mean other seats at another table: the seats chosen are cleared */}
+        <DepthPicker onTable={() => setFilter((f) => ({ ...f, seats: [] }))} />
         <div>
           <p className="mb-1.5 text-sm font-semibold">{t("practice.seat")}</p>
           <div className="flex flex-wrap gap-1.5">

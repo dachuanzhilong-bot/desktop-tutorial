@@ -6,7 +6,8 @@ import { flopKey } from "../postflop/positionKey";
 import { lineAvailable } from "../postflop/river";
 import type { RiverLayer } from "../postflop/river";
 import { currentFlopIndex, currentPostflopNode, currentPreflopNode, parseSolveSolution, splitPostflopPos } from "../practice/position";
-import { solutionEntry } from "../solution/catalog";
+import { playersOf, solutionEntry } from "../solution/catalog";
+import { seatNames } from "../solution/seats";
 import type { Manifest } from "../solution/types";
 import type { Attempt } from "./types";
 
@@ -60,14 +61,17 @@ export async function resolveStudyHref(a: Attempt, src: StudySources): Promise<s
       const onRiver = flop.version === 3 && src.river && parts && parts.flop === flopKey(flop.board) && (await lineAvailable(src.river, flop, parts.line));
       return onRiver ? postflopLink(where.scenario, a.pos) : null;
     }
-    // a pre-flop record of a depth that is not shipped has no link
-    const depth = solutionEntry(a.solution)?.stack;
-    if (depth === undefined) return null;
-    return currentPreflopNode(await src.manifest(a.solution), a) === null ? null : preflopLink(depth, a.pos, a.hand);
+    // a pre-flop record of a depth that is not shipped has no link; the link opens the record's table (REFACTOR_PLAN 3-6)
+    const e = solutionEntry(a.solution);
+    if (e === undefined) return null;
+    return currentPreflopNode(await src.manifest(a.solution), a) === null ? null : preflopLink(e.stack, a.pos, a.hand, e.players);
   } catch {
     return null;
   }
 }
+
+/** the name of a record's seat at its table ("BTN"; records of the 6-seat table and post-flop ones: 6 seats) */
+export const seatLabel = (a: Attempt): string => seatNames(playersOf(a.solution))[a.seat] ?? "";
 
 /** "AKs" for a pre-flop hand class, "AhKh" for a post-flop combo */
 export function handLabel(a: Attempt): string {

@@ -34,8 +34,8 @@ export function PlayingCard({ card, size = "md" }: { card: Card; size?: keyof ty
   );
 }
 
-export function CardBack({ size = "sm" }: { size?: "sm" | "md" }) {
-  const dims = size === "md" ? "h-[4.6rem] w-[3.2rem]" : "h-10 w-7";
+export function CardBack({ size = "sm" }: { size?: "xs" | "sm" | "md" }) {
+  const dims = size === "md" ? "h-[4.6rem] w-[3.2rem]" : size === "xs" ? "h-7 w-5" : "h-10 w-7";
   return (
     <span
       aria-hidden
