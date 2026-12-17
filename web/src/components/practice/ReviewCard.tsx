@@ -5,7 +5,7 @@ import { dueReview, REVIEW_SET_ID } from "@/lib/practice/review";
 import type { PracticeSet } from "@/components/practice/types";
 import type { ReviewGroup } from "@/lib/practice/review";
 import { useSettings } from "@/lib/settings";
-import { depthOf } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, depthOf, playersOf } from "@/lib/solution/catalog";
 import { getRepo } from "@/lib/storage/idb";
 import type { SrsItem } from "@/lib/practice/srs";
 import { useNow } from "@/lib/util/hooks";
@@ -14,6 +14,12 @@ import { useNow } from "@/lib/util/hooks";
  * "Today's review": the spaced-repetition items that are due, with a one-tap start. A round is a question list stored
  * under `practiceSet:review`, the same kind of list Analyze prepares, which the Practice screen starts at once.
  */
+/** a review group's solution as its button names it: its depth, and its table when that is not 6 seats ("9-max 100") */
+function depthText(id: string, t: (k: "format.table", v: { n: number }) => string): string {
+  const n = playersOf(id);
+  return n === DEFAULT_PLAYERS ? String(depthOf(id)) : `${t("format.table", { n })} ${depthOf(id)}`;
+}
+
 export function ReviewCard({ className = "", onStartSet }: { className?: string; onStartSet?: (s: PracticeSet) => void }) {
   const { t } = useSettings();
   const router = useRouter();
@@ -29,7 +35,7 @@ export function ReviewCard({ className = "", onStartSet }: { className?: string;
   const queue = useMemo(() => (all ? dueReview(all, now) : null), [all, now]);
 
   const start = async (g: ReviewGroup) => {
-    const set: PracticeSet = { title: t("review.setTitle", { depth: depthOf(g.solution) }), solution: g.solution, items: g.items };
+    const set: PracticeSet = { title: t("review.setTitle", { depth: depthText(g.solution, t) }), solution: g.solution, items: g.items };
     try {
       // on the Practice screen itself the round starts right here (a change of the address hash alone is not read again there)
       if (onStartSet) return onStartSet(set);
@@ -52,11 +58,11 @@ export function ReviewCard({ className = "", onStartSet }: { className?: string;
           <button
             key={g.solution}
             type="button"
-            data-testid={`review-go-${depthOf(g.solution)}`}
+            data-testid={`review-go-${playersOf(g.solution) === DEFAULT_PLAYERS ? "" : `${playersOf(g.solution)}max-`}${depthOf(g.solution)}`}
             onClick={() => void start(g)}
             className={`min-h-tap-lg w-full rounded-control px-4 font-bold ${i === 0 ? "bg-accent text-accent-ink" : "border border-line bg-surface-2"}`}
           >
-            {queue.groups.length === 1 ? t("review.go", { n: g.due }) : t("review.goDepth", { depth: depthOf(g.solution), n: g.due })}
+            {queue.groups.length === 1 ? t("review.go", { n: g.due }) : t("review.goDepth", { depth: depthText(g.solution, t), n: g.due })}
           </button>
         ))}
       </div>

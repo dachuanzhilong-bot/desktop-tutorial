@@ -3,6 +3,8 @@
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
 //!   cargo run --release --bin gen_preflop -- --seats 2       (heads-up, 2 to 9 seats; REFACTOR_PLAN 3-6 -> out/cash2max-100bb)
 //!   cargo run --release --bin gen_preflop -- --seats 2 --sb-open 2.5   (the small blind's open, default 3bb)
+//!   cargo run --release --bin gen_preflop -- --seats 9 --checkpoint out/nine.ck   (saves the state every 500 iterations
+//!                                          and resumes from it: run the same line again after a restart)
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
@@ -98,23 +100,49 @@ fn main() {
     let mut solver = tessera_solver::engine::Solver::new(&pf.game);
     solver.explore = explore;
     solver.lambda = lambda;
+    // REFACTOR_PLAN 3-6: `--checkpoint FILE` saves the training state every `--checkpoint-every` iterations (and at the
+    // switch to the polish) and resumes from FILE when it is there, so a long solve (9 seats: about 6 hours) survives a
+    // restart. The solve is deterministic: a resumed run ends bit for bit where an uninterrupted one does (test in
+    // engine.rs). The state is only taken for the same tree and settings (`note`).
+    let checkpoint: String = arg(&args, "--checkpoint", String::new());
+    let checkpoint_every: u32 = arg(&args, "--checkpoint-every", 500).max(1);
+    let note = format!("{} iters {} polish {} samples {} seed {} explore {} lambda {} {:?}", id, iters, polish, samples, seed, explore, lambda, cfg);
+    let (mut phase, mut done) = (0u32, 0u32);
+    if !checkpoint.is_empty() && std::path::Path::new(&checkpoint).exists() {
+        (phase, done) = solver.load_state(&checkpoint, &note).unwrap_or_else(|e| panic!("{}", e));
+        eprintln!("resumed from {}: {} {}", checkpoint, if phase == 0 { "iteration" } else { "polish" }, done);
+    }
+    let save = |solver: &tessera_solver::engine::Solver, phase: u32, step: u32| {
+        if !checkpoint.is_empty() {
+            solver.save_state(&checkpoint, &note, phase, step).unwrap_or_else(|e| panic!("{}: {}", checkpoint, e));
+        }
+    };
     let t1 = Instant::now();
     let mut last_gap = (f32::NAN, f32::NAN);
-    for i in 1..=iters {
-        solver.iterate();
-        if i % log_every == 0 || i == iters {
-            solver.finalize_avg();
-            let gaps = solver.br_gaps();
-            let max = gaps.iter().cloned().fold(0.0, f32::max);
-            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-            last_gap = (max, mean);
-            eprintln!("iter {:5}  {:6.1}s  best-response gain  max {:.4} bb  mean {:.4} bb", i, t1.elapsed().as_secs_f32(), max, mean);
+    if phase == 0 {
+        for i in done + 1..=iters {
+            solver.iterate();
+            if i % log_every == 0 || i == iters {
+                solver.finalize_avg();
+                let gaps = solver.br_gaps();
+                let max = gaps.iter().cloned().fold(0.0, f32::max);
+                let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
+                last_gap = (max, mean);
+                eprintln!("iter {:5}  {:6.1}s  best-response gain  max {:.4} bb  mean {:.4} bb", i, t1.elapsed().as_secs_f32(), max, mean);
+            }
+            if i % checkpoint_every == 0 && i < iters {
+                save(&solver, 0, i);
+            }
         }
+        // final phase: no trembles, fresh averaging from the trained regrets
+        solver.explore = 0.0;
+        solver.reset_average();
+        done = 0;
+        save(&solver, 1, 0);
+    } else {
+        solver.explore = 0.0;
     }
-    // final phase: no trembles, fresh averaging from the trained regrets
-    solver.explore = 0.0;
-    solver.reset_average();
-    for i in 1..=polish {
+    for i in done + 1..=polish {
         solver.iterate();
         if i % 100 == 0 {
             solver.finalize_avg();
@@ -124,6 +152,15 @@ fn main() {
             last_gap = (max, mean);
             eprintln!("polish {:4}  best-response gain  max {:.4} bb  mean {:.4} bb", i, max, mean);
         }
+        if i % checkpoint_every == 0 && i < polish {
+            save(&solver, 1, i);
+        }
+    }
+    if last_gap.0.is_nan() {
+        // resumed after the last line that measured it
+        solver.finalize_avg();
+        let gaps = solver.br_gaps();
+        last_gap = (gaps.iter().cloned().fold(0.0, f32::max), gaps.iter().sum::<f32>() / gaps.len() as f32);
     }
     solver.finalize_avg();
     let values = solver.root_values();

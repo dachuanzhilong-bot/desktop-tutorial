@@ -1,4 +1,4 @@
-import { depthOf, isPreflopSolution } from "../solution/catalog";
+import { depthOf, isPreflopSolution, playersOf } from "../solution/catalog";
 import type { Manifest } from "../solution/types";
 import { currentPreflopNode } from "./position";
 import { isDue } from "./srs";
@@ -56,7 +56,7 @@ export function dueReview(all: SrsItem[], now: number, round = REVIEW_ROUND): Re
     const sorted = [...list].sort((a, b) => a.due - b.due || b.lapses - a.lapses);
     return { solution, due: list.length, items: sorted.slice(0, round).map((it): ReviewItem => ({ pos: it.pos, hand: it.hand })) };
   });
-  groups.sort((a, b) => b.due - a.due || depthOf(a.solution) - depthOf(b.solution));
+  groups.sort((a, b) => b.due - a.due || depthOf(a.solution) - depthOf(b.solution) || playersOf(a.solution) - playersOf(b.solution));
   return { total: groups.reduce((s, g) => s + g.due, 0), groups };
 }
 

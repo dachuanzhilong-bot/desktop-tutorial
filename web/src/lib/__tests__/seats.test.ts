@@ -208,6 +208,14 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     expect(new Set(layout.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size).toBe(n);
   });
 
+  it("9 seats: the hero's chips sit between the hole cards and the pot, away from every other seat", () => {
+    const layout = tableLayout(9);
+    expect([layout[0].betX, layout[0].betY]).toEqual([50, 55]);
+    // beside the hole cards (where 6 seats put them) is where the seat after the hero sits at 9 seats
+    expect(Math.hypot(layout[8].x - 72, layout[8].y - 62)).toBeLessThan(10);
+    for (const p of layout.slice(1)) expect(Math.hypot(p.x - layout[0].betX, p.y - layout[0].betY), `${p.x},${p.y}`).toBeGreaterThan(20);
+  });
+
   it("heads-up the opponent sits opposite the hero, whichever seat the hero has", () => {
     const layout = tableLayout(2);
     for (const hero of [0, 1]) {

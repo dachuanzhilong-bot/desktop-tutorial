@@ -1092,6 +1092,60 @@ mod tests {
         assert_eq!(acts(&nine, "R2.5-F-F-F"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
     }
 
+    /// REFACTOR_PLAN 3-6: a solve saved half way (`Solver::save_state`) and resumed in a new solver ends bit for bit where
+    /// an uninterrupted one does, with the tremble on (it remembers action values between iterations) and across the
+    /// reset of the averages; a state of another game or note is refused and changes nothing
+    #[test]
+    fn a_saved_solve_resumes_bit_for_bit() {
+        let t = toy_tables();
+        let pf = build_preflop(&Config { seats: 3, ..Config::default() }, &t);
+        let path = std::env::temp_dir().join(format!("tessera-state-{}.ck", std::process::id()));
+        let path = path.to_str().unwrap().to_string();
+        let run = |s: &mut Solver, from: u32, to: u32| {
+            for i in from + 1..=to {
+                if i == 7 {
+                    s.explore = 0.0;
+                    s.reset_average();
+                }
+                s.iterate();
+            }
+        };
+        let start = |s: &mut Solver| {
+            s.explore = 0.2;
+            s.lambda = 3.0;
+        };
+        let mut whole = Solver::new(&pf.game);
+        start(&mut whole);
+        run(&mut whole, 0, 12);
+        for stop in [4u32, 9] {
+            let mut first = Solver::new(&pf.game);
+            start(&mut first);
+            run(&mut first, 0, stop);
+            first.save_state(&path, "toy", 1, stop).unwrap();
+            let mut second = Solver::new(&pf.game);
+            start(&mut second);
+            if stop >= 7 {
+                second.explore = 0.0;
+            }
+            assert_eq!(second.load_state(&path, "toy").unwrap(), (1, stop));
+            run(&mut second, stop, 12);
+            assert_eq!(second.iters, whole.iters);
+            for (i, (a, b)) in whole.regret.iter().zip(&second.regret).enumerate() {
+                assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at {}: regrets of node {} differ", stop, i);
+            }
+            for (i, (a, b)) in whole.ssum.iter().zip(&second.ssum).enumerate() {
+                assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at {}: sums of node {} differ", stop, i);
+            }
+        }
+        // another note, or another tree: refused, nothing changed
+        let mut fresh = Solver::new(&pf.game);
+        assert!(fresh.load_state(&path, "other").is_err());
+        assert!(fresh.regret.iter().all(|v| v.iter().all(|&x| x == 0.0)) && fresh.iters == 0);
+        let hu = build_preflop(&Config { seats: 2, ..Config::default() }, &t);
+        assert!(Solver::new(&hu.game).load_state(&path, "toy").is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
     /// REFACTOR_PLAN 3-6: the heads-up report shows the spots after the first action, at the configured small blind open
     /// (2.5bb: BB 3-bets to 3 x 2.5 + 3.5 = 11, and the smaller 0.8 x 11 = 8.8, rounded to the half bb: 9); six seats keep
     /// their lines

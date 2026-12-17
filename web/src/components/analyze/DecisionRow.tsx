@@ -6,27 +6,27 @@ import { lossOfPot } from "@/lib/analyze/aggregate";
 import type { DecisionInfo } from "@/lib/analyze/match";
 import type { Key } from "@/lib/i18n/ja";
 import { currentPreflopNode } from "@/lib/practice/position";
-import { rakeOf } from "@/lib/solution/catalog";
+import { DEFAULT_SOLUTION, isPreflopSolution } from "@/lib/solution/catalog";
 import { useSolutionStore } from "@/lib/solution/context";
-import { depthOf } from "@/lib/solution/loader";
 import { actionLabel, fmtBB, stateAt } from "@/lib/solution/tree";
 import { ActionKind } from "@/lib/solution/types";
 import type { Manifest } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
 
-/** the manifest of the solution a stored hand was graded against (needed for action names) */
+/** the manifest of the solution a stored hand was graded against (needed for action names; a solution that is not
+ *  shipped any more: the default one's) */
 export function useManifestOf(solution: string): Manifest | null {
-  const { getStore } = useSolutionStore();
+  const { storeFor } = useSolutionStore();
   const [m, setM] = useState<Manifest | null>(null);
   useEffect(() => {
     let alive = true;
-    getStore(depthOf(solution), rakeOf(solution))
+    storeFor(isPreflopSolution(solution) ? solution : DEFAULT_SOLUTION)
       .then((s) => alive && setM(s.manifest))
       .catch(() => {});
     return () => {
       alive = false;
     };
-  }, [solution, getStore]);
+  }, [solution, storeFor]);
   return m;
 }
 

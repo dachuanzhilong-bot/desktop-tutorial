@@ -400,7 +400,8 @@ describe("sync engine", () => {
     // every other column the schema limits is enforced too
     const row = { ...(await a.repo.allAttempts())[0] };
     const bad = (extra: Partial<Attempt>) => server.pushAttempts([attemptToRow({ ...row, ...extra }, "c")]);
-    await expect(bad({ seat: 6 })).rejects.toThrow(/attempts_seat_check/);
+    // seats go up to 8 since the 9-seat table (REFACTOR_PLAN 3-6): one past its BB is refused
+    await expect(bad({ seat: 9 })).rejects.toThrow(/attempts_seat_check/);
     await expect(bad({ mode: "bogus" as Attempt["mode"] })).rejects.toThrow(/attempts_mode_check/);
     await expect(bad({ grade: "ok" as Attempt["grade"] })).rejects.toThrow(/attempts_grade_check/);
     await expect(bad({ score: 101 })).rejects.toThrow(/attempts_score_check/);
@@ -630,21 +631,28 @@ describe("supabase/schema.sql check constraints", () => {
     expect(byColumn("attempts")).toEqual({
       mode: "mode in ('spot','hand','post','postSpot')",
       hand: "hand between 0 and 1325",
-      seat: "seat between 0 and 5",
+      // the seat at the record's table: up to 8 since the 9-seat table (REFACTOR_PLAN 3-6)
+      seat: "seat between 0 and 8",
       grade: "grade in ('best','correct','inaccurate','mistake','blunder')",
       ev_loss: "ev_loss >= 0",
       score: "score between 0 and 100",
     });
     expect(violations(ATTEMPT_CHECKS, { mode: "postSpot", hand: 1325, seat: 0, grade: "best", ev_loss: 0, score: 100 })).toEqual([]);
     expect(violations(ATTEMPT_CHECKS, { mode: "postSpot", hand: 1326, seat: 0, grade: "best", ev_loss: 0, score: 100 })).toEqual(["attempts_hand_check: hand between 0 and 1325"]);
+    // the 9-seat table's BB (seat 8) is accepted; nothing past it
+    expect(violations(ATTEMPT_CHECKS, { mode: "spot", hand: 0, seat: 8, grade: "best", ev_loss: 0, score: 100 })).toEqual([]);
+    expect(violations(ATTEMPT_CHECKS, { mode: "spot", hand: 0, seat: 9, grade: "best", ev_loss: 0, score: 100 })).toEqual(["attempts_seat_check: seat between 0 and 8"]);
   });
 
-  it("the fix for a database made from an older copy of the file leaves the same limit as the create statement", () => {
-    const created = schemaChecks("attempts").find((c) => c.column === "hand")!;
+  it("the fixes for a database made from an older copy of the file leave the same limits as the create statement", () => {
+    // hand (post-flop combos) and seat (the 9-seat table, REFACTOR_PLAN 3-6) were widened after the first copy
     const altered = migrationChecks("attempts");
-    expect(altered).toHaveLength(1);
-    expect(altered[0].name).toBe(created.name);
-    expect(altered[0].rule).toBe(created.rule);
+    expect(altered.map((c) => c.column)).toEqual(["hand", "seat"]);
+    for (const a of altered) {
+      const created = schemaChecks("attempts").find((c) => c.column === a.column)!;
+      expect(a.name).toBe(created.name);
+      expect(a.rule).toBe(created.rule);
+    }
   });
 
   it("attempts and srs_items have the position columns, nullable and without a constraint, also for a database made from an older copy", () => {

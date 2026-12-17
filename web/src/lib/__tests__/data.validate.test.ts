@@ -18,8 +18,8 @@ import { boardAt, decodeFlop, riverStartRanges } from "../postflop/decode";
 import { decodeChunk, parseManifest } from "../solution/decode";
 import { flopBuild } from "../postflop/loader";
 import { DEPTHS, solutionBuild, solutionId } from "../solution/loader";
-import { SOLUTIONS } from "../solution/catalog";
-import { rakeKey } from "../solution/rake";
+import { depthsFor, SOLUTIONS, solutionIdWithRake, TABLES } from "../solution/catalog";
+import { NO_RAKE_KEY, rakeKey } from "../solution/rake";
 import { applyAction, history as historyOf, initialState, stateAt as stateAtNode } from "../solution/tree";
 import { ActionKind } from "../solution/types";
 import type { Manifest, NodeSolution, PublicState } from "../solution/types";
@@ -191,8 +191,8 @@ describe("build IDs of the solution data", () => {
   const dir = path.join(PUBLIC, "solutions");
   const index: { solutions: { id: string; files: string[]; build?: string }[] } = JSON.parse(readFileSync(path.join(dir, "index.json"), "utf8"));
 
-  it("the index lists every shipped depth", () => {
-    expect(index.solutions.map((s) => s.id).sort()).toEqual(DEPTHS.map(solutionId).sort());
+  it("the index lists every shipped table and depth", () => {
+    expect(index.solutions.map((s) => s.id).sort()).toEqual(TABLES.flatMap((n) => depthsFor(n).map((d) => solutionIdWithRake(d, NO_RAKE_KEY, n))).sort());
   });
 
   it.each(index.solutions)("preflop $id: the build of the index is the hash of its files", ({ id, files, build }) => {

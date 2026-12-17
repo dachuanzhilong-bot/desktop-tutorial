@@ -23,7 +23,7 @@
 | `pos` | string（必須） | 局面キー（[03](03-solution-format.md)「記録が持つ局面」）。局面はこれで特定する |
 | `build` | string（任意） | 採点に使った解データのビルド ID |
 | `nodeId`, `hand` | number | 回答時のノード番号（参考値。同期テーブルの列のために書くだけで、読むときは使わない）と、手札クラス(0–168) / コンボ(0–1325) |
-| `seat`, `spot` | number, SpotType | 自分の席、局面の種類（集計用に非正規化） |
+| `seat`, `spot` | number, SpotType | 自分の席（記録の解の卓での席番号。6 席: 0 = UTG … 5 = BB、9 席: 0 = UTG … 8 = BB。成績の席 × 局面の表は 6 席の記録だけ）、局面の種類（集計用に非正規化） |
 | `chosen`, `best` | number | 選んだ/最善のアクション番号 |
 | `grade`, `evLoss`, `score` | enum, bb, 0–100 | 判定・EV損失・スコア |
 | `ms`, `rng`, `timeout`, `hint` | | 反応時間、RNGモード、時間切れ、ヒント使用 |
@@ -88,7 +88,7 @@ create table public.attempts (
   solution     text not null,
   node_id      int  not null,
   hand         smallint not null check (hand between 0 and 1325),   -- プリフロップ: ハンドクラス 0..168 / ポストフロップ: コンボ 0..1325
-  seat         smallint not null check (seat between 0 and 5),
+  seat         smallint not null check (seat between 0 and 8),       -- 記録の解の卓での席（6 席: 0..5、9 席: 0..8）
   spot         text not null,
   chosen       smallint not null,
   best         smallint not null,
@@ -105,6 +105,9 @@ create index on public.attempts (user_id, ts desc);
 -- 最初の版は hand を 0..168 に制限していた（ポストフロップの回答が全部拒否される）。既存のテーブル向けの冪等な修正は supabase/schema.sql にある:
 --   alter table public.attempts drop constraint if exists attempts_hand_check;
 --   alter table public.attempts add constraint attempts_hand_check check (hand between 0 and 1325);
+-- seat は 6 席の 0..5 に制限していた（9 席の卓の回答 6..8 が拒否される。REFACTOR_PLAN 3-6）。同じく冪等な修正:
+--   alter table public.attempts drop constraint if exists attempts_seat_check;
+--   alter table public.attempts add constraint attempts_seat_check check (seat between 0 and 8);
 
 create table public.srs_items (
   user_id    uuid not null references auth.users(id) on delete cascade,
