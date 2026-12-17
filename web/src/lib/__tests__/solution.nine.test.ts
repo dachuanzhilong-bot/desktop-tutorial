@@ -23,7 +23,7 @@ const m = loadManifestById(ID);
 
 describe("the shipped 9-seat solution", () => {
   it("is a table of its own in the catalog; the 6-seat one stays the default", () => {
-    expect(TABLES).toEqual([6, 9]);
+    expect(TABLES).toEqual([2, 6, 9]);
     expect(depthsFor(9)).toEqual([100]);
     expect(tableOf(9)).toBe(9);
     expect(playersOf(ID)).toBe(9);

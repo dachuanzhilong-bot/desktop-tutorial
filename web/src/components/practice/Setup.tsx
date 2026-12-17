@@ -26,6 +26,7 @@ import { postConfigOf, PRESET_NAME_MAX } from "@/lib/storage/presets";
 import type { PracticePreset, PresetPre, PresetStart } from "@/lib/storage/presets";
 import { usePresets } from "@/lib/storage/usePresets";
 import type { PracticeSet, StartConfig } from "./types";
+import { tableName } from "@/lib/i18n/tables";
 
 const TIMERS = [0, 5, 10, 20];
 
@@ -157,7 +158,7 @@ export function Setup({
       if (flopFixed !== null && flopNames[flopFixed]) parts.push(flopNames[flopFixed]);
       else if (board) parts.push(t(`rep.${board.by}.${board.key}` as Key));
     } else {
-      parts.push(players === DEFAULT_PLAYERS ? `${depth}bb` : `${t("format.table", { n: players })} ${depth}bb`);
+      parts.push(players === DEFAULT_PLAYERS ? `${depth}bb` : `${tableName(t, players)} ${depth}bb`);
       if (filter.seats.length) parts.push(filter.seats.map((i) => seats[i]).join("/"));
       if (mode === "spot" && filter.spots.length === 1) parts.push(t(`spot.${filter.spots[0]}` as Key));
     }

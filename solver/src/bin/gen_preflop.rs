@@ -1,8 +1,9 @@
 //! Generates a preflop solution (default 6 seats, 100bb) consumed by the web app.
 //!
 //!   cargo run --release --bin gen_preflop -- --stack 40 --out out/cash6max-40bb
-//!   cargo run --release --bin gen_preflop -- --seats 2       (heads-up, 2 to 9 seats; REFACTOR_PLAN 3-6 -> out/cash2max-100bb)
-//!   cargo run --release --bin gen_preflop -- --seats 2 --sb-open 2.5   (the small blind's open, default 3bb)
+//!   cargo run --release --bin gen_preflop -- --seats 2       (heads-up, 2 to 9 seats; REFACTOR_PLAN 3-6 -> out/cash2max-100bb;
+//!                                          heads-up defaults: 2.5bb open, Realization::heads_up)
+//!   cargo run --release --bin gen_preflop -- --seats 2 --sb-open 3   (the small blind's open; 6 and 9 seats default 3bb)
 //!   cargo run --release --bin gen_preflop -- --seats 9 --checkpoint out/nine.ck   (saves the state every 500 iterations
 //!                                          and resumes from it: run the same line again after a restart)
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
@@ -49,10 +50,10 @@ fn main() {
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
-    let mut cfg = Config::default();
-    cfg.seats = seats;
+    // heads-up has its own defaults (2.5bb open, the fitted realisation: Config::for_seats); the flags below override them
+    let mut cfg = Config::for_seats(seats);
     cfg.stack = arg(&args, "--stack", cfg.stack);
-    // the small blind's open (default 3bb, as the shipped 6-seat solutions); heads-up it is the button's open (REFACTOR_PLAN 3-6)
+    // the small blind's open (default 3bb, as the shipped 6-seat solutions; heads-up 2.5bb, the button's open, REFACTOR_PLAN 3-6)
     cfg.sb_open = arg(&args, "--sb-open", cfg.sb_open);
     cfg.open_jam_max = arg(&args, "--open-jam-max", cfg.open_jam_max);
     cfg.shove_3bet_max = arg(&args, "--shove-3bet-max", cfg.shove_3bet_max);

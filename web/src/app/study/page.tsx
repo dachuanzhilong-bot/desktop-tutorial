@@ -32,6 +32,7 @@ import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
+import { cashName, tableName } from "@/lib/i18n/tables";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
 
@@ -187,12 +188,12 @@ function Study({ store }: { store: SolutionStore }) {
   // the position being looked at (its link and its name), saved or shared
   const table = m.players.length;
   const posHref = preflopLink(m.stack, pos, selected, table);
-  const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${t("format.table", { n: table })} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
+  const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted" data-testid="study-sub">
-          {t("format.cash", { n: table })} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
+          {cashName(t, table)} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
         </p>
         <span className="flex flex-wrap items-center gap-2">
           <SaveButton href={posHref} title={posTitle} />
@@ -409,7 +410,7 @@ function Study({ store }: { store: SolutionStore }) {
       </div>
       </div>
       <ApproxNote>
-        {t(table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+        {t(table === 2 ? "approx.preflopHeadsUp" : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
       </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">
