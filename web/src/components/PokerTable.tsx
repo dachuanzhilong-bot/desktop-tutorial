@@ -38,8 +38,9 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
   const compact = n >= 8;
   return (
     <div className="felt relative mx-auto aspect-[4/3.5] w-full max-w-md rounded-[2.8rem]" role="group" aria-label={`Table, ${potLabel} ${fmtBB(state.pot)}bb`}>
-      {/* pot; at eight or more seats a little lower, so the chips of the two top seats do not cover its label */}
-      <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-center ${compact ? "top-[40%]" : "top-[36%]"}`}>
+      {/* pot; a little lower at eight or more seats, so the chips of the two top seats do not cover its label, and
+          heads-up, where the opponent sits straight across with its cards and its last action over the pot */}
+      <div className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-center ${compact || n === 2 ? "top-[40%]" : "top-[36%]"}`}>
         <div className="text-[0.7rem] font-semibold tracking-wide text-white/70">{potLabel}</div>
         <motion.div key={state.pot} initial={reduce ? false : { scale: 1.25 }} animate={{ scale: 1 }} className="text-xl font-extrabold text-white" aria-live="polite">
           {fmtBB(state.pot)}

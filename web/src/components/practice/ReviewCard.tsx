@@ -9,15 +9,17 @@ import { DEFAULT_PLAYERS, depthOf, playersOf } from "@/lib/solution/catalog";
 import { getRepo } from "@/lib/storage/idb";
 import type { SrsItem } from "@/lib/practice/srs";
 import { useNow } from "@/lib/util/hooks";
+import { tableName } from "@/lib/i18n/tables";
 
 /**
  * "Today's review": the spaced-repetition items that are due, with a one-tap start. A round is a question list stored
  * under `practiceSet:review`, the same kind of list Analyze prepares, which the Practice screen starts at once.
  */
-/** a review group's solution as its button names it: its depth, and its table when that is not 6 seats ("9-max 100") */
-function depthText(id: string, t: (k: "format.table", v: { n: number }) => string): string {
+/** a review group's solution as its button names it: its depth, and its table when that is not 6 seats ("9-max 100",
+ * "Heads-up 100") */
+function depthText(id: string, t: Parameters<typeof tableName>[0]): string {
   const n = playersOf(id);
-  return n === DEFAULT_PLAYERS ? String(depthOf(id)) : `${t("format.table", { n })} ${depthOf(id)}`;
+  return n === DEFAULT_PLAYERS ? String(depthOf(id)) : `${tableName(t, n)} ${depthOf(id)}`;
 }
 
 export function ReviewCard({ className = "", onStartSet }: { className?: string; onStartSet?: (s: PracticeSet) => void }) {

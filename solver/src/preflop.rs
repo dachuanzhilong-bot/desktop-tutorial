@@ -67,6 +67,17 @@ impl Default for Realization {
     }
 }
 
+impl Realization {
+    /// Heads-up (REFACTOR_PLAN 3-6, `docs/07` §2 "ヘッズアップの SB がほとんど降りない件"): the means and slopes fitted to the
+    /// realisation measured on solved flops (`data/eqr-loop7.tsv`; IP on BTN's opening range, OOP on BB's defence against
+    /// it, weighted by combos x frequency).  The hand-made IP line gives every hand R >= 1.04, harmless at 6 seats where
+    /// only narrow ranges play in position but not heads-up, where the small blind's whole range does (it folded 1.8%).
+    /// The 6 and 9 seat solutions keep the hand-made line.
+    pub fn heads_up() -> Self {
+        Realization { ip_mean: -0.189, ip_slope: 1.29, oop_mean: -0.274, oop_slope: 0.30, ..Realization::default() }
+    }
+}
+
 /// "playability" of a hand class in [0,1]: suitedness, connectedness, high cards.
 pub fn play_score(cls: usize) -> f32 {
     let (hi, lo, suited, pair) = class_info(cls);
@@ -142,6 +153,19 @@ pub struct Config {
     pub rake_pct: f32,
     /// at most this many bb of rake (`rake::NO_CAP` = no cap)
     pub rake_cap: f32,
+}
+
+impl Config {
+    /// the defaults of an n-seat table: heads-up the small blind (the button) opens 2.5bb and the realisation is
+    /// `Realization::heads_up` (REFACTOR_PLAN 3-6, the owner's decision of 2026-12-16/17); any other size is `default()`
+    /// with `seats = n`, so the 6 and 9 seat solutions are unchanged
+    pub fn for_seats(n: usize) -> Self {
+        if n == 2 {
+            Config { seats: 2, sb_open: 2.5, real: Realization::heads_up(), ..Config::default() }
+        } else {
+            Config { seats: n, ..Config::default() }
+        }
+    }
 }
 
 impl Default for Config {
@@ -1144,6 +1168,32 @@ mod tests {
         let hu = build_preflop(&Config { seats: 2, ..Config::default() }, &t);
         assert!(Solver::new(&hu.game).load_state(&path, "toy").is_err());
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn heads_up_has_its_own_open_and_realisation_and_the_other_tables_keep_theirs() {
+        // REFACTOR_PLAN 3-6 / docs/07 §2: heads-up opens 2.5bb with the fitted realisation; 6 and 9 seats are unchanged
+        let hu = Config::for_seats(2);
+        assert_eq!((hu.seats, hu.sb_open), (2, 2.5));
+        assert_eq!((hu.real.ip_mean, hu.real.ip_slope, hu.real.oop_mean, hu.real.oop_slope), (-0.189, 1.29, -0.274, 0.30));
+        assert_eq!(hu.real.spr_scale, Realization::default().spr_scale);
+        for n in [3, 6, 9] {
+            let c = Config::for_seats(n);
+            let d = Config::default();
+            assert_eq!((c.seats, c.sb_open, c.open), (n, d.sb_open, d.open));
+            assert_eq!((c.real.ip_mean, c.real.ip_slope, c.real.oop_mean, c.real.oop_slope), (0.10, 0.25, -0.22, 0.32));
+        }
+        // the reason: with the hand-made line every hand in position realises more than its equity, the worst included;
+        // with the fitted one the weakest hands realise less (deep stacks, k ~ 1)
+        let k = Realization::default().k(100.0);
+        let trash: Vec<usize> = (0..169).filter(|&c| ["72o", "32o", "T2o"].contains(&class_name(c).as_str())).collect();
+        assert_eq!(trash.len(), 3);
+        for &c in &trash {
+            assert!(Realization::default().factor(c, true, k) > 1.0, "{}", class_name(c));
+            assert!(Realization::heads_up().factor(c, true, k) < 1.0, "{}", class_name(c));
+        }
+        let aa = (0..169).find(|&c| class_name(c) == "AA").unwrap();
+        assert!(Realization::heads_up().factor(aa, true, k) > 1.0);
     }
 
     /// REFACTOR_PLAN 3-6: the heads-up report shows the spots after the first action, at the configured small blind open

@@ -54,12 +54,12 @@
 
 ### 解の ID とレーキ（REFACTOR_PLAN 3-2）
 
-- 解の ID は `cash<席の数>max-<stack>bb`（6 席は `cash6max-…`、9 席は `cash9max-…`。REFACTOR_PLAN 3-6）に、レーキありのときだけ `-r<pct>` と、上限があれば `c<cap>` を続ける（`solver/src/rake.rs` の `id_suffix`。数は小数 2 桁まで、末尾の 0 は書かない）。例: `cash6max-100bb-r5c3`（ポットの 5%、上限 3bb）、`cash6max-100bb-r5`（5%、上限なし）、`cash6max-100bb-r4.5c0.6`。
+- 解の ID は `cash<席の数>max-<stack>bb`（6 席は `cash6max-…`、9 席は `cash9max-…`、2 席は `cash2max-…`。REFACTOR_PLAN 3-6）に、レーキありのときだけ `-r<pct>` と、上限があれば `c<cap>` を続ける（`solver/src/rake.rs` の `id_suffix`。数は小数 2 桁まで、末尾の 0 は書かない）。例: `cash6max-100bb-r5c3`（ポットの 5%、上限 3bb）、`cash6max-100bb-r5`（5%、上限なし）、`cash6max-100bb-r4.5c0.6`。
 - **レーキなしの ID は今までどおり**（`cash6max-100bb`）。記録の `solution` に入っている旧 ID の意味は変わらない。
 - レーキの取り方（ソルバーの終端利得）: プリフロップで全員フォールドして終わる手は 0（no flop, no drop）。フロップへ進む終端（EQR で評価するもの・オールイン）は、その終端のポット（降りた人の投入額を含む）の `pct`%、上限 `cap`。ポストフロップの解は全終端がフロップを見ているので、勝った人が受け取るポット（フロップ前のポット + 2 人がそろえた額。誰もコールしなかったベットは戻るので含めない）の `pct`%、上限 `cap`。2 人の受け取りの合計 = ポット − レーキ。
 - アプリはこの ID を組み立てない。どの深度・レーキの解があるかは `index.json` のカタログ（下）から引く。
 
-席の数は `players` の長さ n で決まる（REFACTOR_PLAN 2-5、`web/src/lib/solution/seats.ts`）。席番号はプリフロップの手番順で、後ろ 2 席がブラインド（SB = n-2、BB = n-1）、BTN は SB の 1 つ前（2 人のときは SB が BTN）。フロップ以降は SB から（2 人のときは BB から）。出荷データは 6 席の 5 深度と、9 席の 100bb（REFACTOR_PLAN 3-6）。記録の席番号の意味は、その記録の解の卓で決まる（6 席: 0 = UTG … 5 = BB、9 席: 0 = UTG … 8 = BB）。6 席の記録の意味は変わらない。プリフロップソルバー（`solver/src/preflop.rs`）は 2〜9 席を解ける（`gen_preflop --seats`）。
+席の数は `players` の長さ n で決まる（REFACTOR_PLAN 2-5、`web/src/lib/solution/seats.ts`）。席番号はプリフロップの手番順で、後ろ 2 席がブラインド（SB = n-2、BB = n-1）、BTN は SB の 1 つ前（2 人のときは SB が BTN）。フロップ以降は SB から（2 人のときは BB から）。出荷データは 6 席の 5 深度と、9 席・2 席の 100bb（REFACTOR_PLAN 3-6）。記録の席番号の意味は、その記録の解の卓で決まる（6 席: 0 = UTG … 5 = BB、9 席: 0 = UTG … 8 = BB、2 席: 0 = SB、1 = BB）。6 席の記録の意味は変わらない。プリフロップソルバー（`solver/src/preflop.rs`）は 2〜9 席を解ける（`gen_preflop --seats`）。
 
 ## chunk-N.bin （リトルエンディアン）
 
@@ -101,8 +101,8 @@ record:
 
 アプリの深度の一覧（`DEPTHS`）・解の ID（`solutionId`）・深度（`depthOf`）・「プリフロップの解か」は、すべて `lib/solution/catalog.ts` がこの一覧から作る。解の ID の文字列をほかで組み立てたり、正規表現で深度を取り出したりしない。今は 1 つの卓・深度に 1 つの解（`data` のテストが検査する）。
 
-卓（REFACTOR_PLAN 3-6）: 解は「卓の席の数 + 深度 + レーキ」で選ぶ（`solutionIdWithRake(depth, rakeKey, players)`。`players` を省くと 6 席）。卓の一覧は `TABLES`、卓の深度は `depthsFor(players)`（`DEPTHS` は 6 席の深度のまま）、解の卓は `playersOf(id)`（出荷していない ID・ポストフロップの ID は 6 席）。設定（`Settings.players`）は席の数を持つ。項目の無い設定と、出荷していない数は 6 席として読む（版は上げない）。画面の卓の選択（`TablePicker`。「2人 / 6人 / 9人」、英語は Heads-up / 6-max / 9-max）は、卓が 2 つ以上あるときだけ深度の選択の上に出る。
-- 6 席だけのもの: 成績の席 × 局面の表（`hasSeatCell`。9 席の記録はほかのすべての集計に入る）、ホーム・成績の苦手な局面と練習のリンク `#seat=`（`t=` が無ければ 6 席の席番号）、手の取り込み（Analyze。取り込む手は 6-max なので、どの卓を選んでいても 6 席の解で採点する）、レンジの見本（Builder・計算画面。見本の局面キーは 6 席の線なので、6 席の解から作る）、ポストフロップの解（9 席の解のフロップはどのシナリオにもつながらない）。
+卓（REFACTOR_PLAN 3-6）: 解は「卓の席の数 + 深度 + レーキ」で選ぶ（`solutionIdWithRake(depth, rakeKey, players)`。`players` を省くと 6 席）。卓の一覧は `TABLES`、卓の深度は `depthsFor(players)`（`DEPTHS` は 6 席の深度のまま）、解の卓は `playersOf(id)`（出荷していない ID・ポストフロップの ID は 6 席）。設定（`Settings.players`）は席の数を持つ。項目の無い設定と、出荷していない数は 6 席として読む（版は上げない）。画面の卓の選択（`TablePicker`。「2人 / 6人 / 9人」、英語は Heads-up / 6-max / 9-max）。ほかの画面での卓の名前は `lib/i18n/tables.ts`（2 人は「ヘッズアップ」、ほかは「{n}-max」）は、卓が 2 つ以上あるときだけ深度の選択の上に出る。
+- 6 席だけのもの: 成績の席 × 局面の表（`hasSeatCell`。9 席の記録はほかのすべての集計に入る）、ホーム・成績の苦手な局面と練習のリンク `#seat=`（`t=` が無ければ 6 席の席番号）、手の取り込み（Analyze。取り込む手は 6-max なので、どの卓を選んでいても 6 席の解で採点する）、レンジの見本（Builder・計算画面。見本の局面キーは 6 席の線なので、6 席の解から作る）、ポストフロップの解（9 席・2 席の解のフロップはどのシナリオにもつながらない）。
 
 レーキ（REFACTOR_PLAN 3-2）: 解は「深度 + レーキ」で選ぶ（`solutionIdWithRake(depth, rakeKey)`。そのレーキの解がその深度に無ければレーキなしの解）。設定（`Settings.rake`）はレーキの短い名前（`rakeKey`: レーキなし `"0"`、`"5/3"` = 5%・上限 3bb、`"5/-"` = 上限なし）を持つ。画面のレーキの選択（`RakePicker`）は、**同じ深度・同じ卓（`game`・`players`）に 2 種類以上のレーキの解があるときだけ**出る（`rakeChoices`）。今の出荷データはレーキなしだけなので出ない。`data` のテストが「カタログの `rake` = マニフェストの `rake`」と「卓・深度・レーキの組が重複しない」を検査する。
 

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// REFACTOR_PLAN 3-6: a 9-seat table next to the 6-seat one. The table picker sits above the depth picker on Study and
+// REFACTOR_PLAN 3-6: heads-up and 9-seat tables next to the 6-seat one. The table picker sits above the depth picker on Study and
 // Practice; an address or a record of the 6-seat table keeps opening the 6-seat table.
 
 test.beforeEach(async ({ context }) => {
@@ -32,6 +32,31 @@ test.describe("table sizes", () => {
     await page.goto("/study/#d=40&p=root");
     await expect(page.getByTestId("study-sub")).toContainText("6-max キャッシュ · 40bb", { timeout: 15_000 });
     await expect(page.getByTestId("table-6")).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("Study and Practice open the heads-up table under its own name", async ({ page }) => {
+    await page.goto("/study/");
+    await page.waitForSelector(".cell");
+    await expect(page.getByTestId("table-2")).toHaveText("2人");
+    await page.getByTestId("table-2").click();
+    await expect(page.getByTestId("table-2")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("study-sub")).toContainText("ヘッズアップ キャッシュ · 100bb", { timeout: 15_000 });
+    await expect(page).toHaveURL(/#d=100&t=2&p=root$/);
+    await expect(page.getByTestId("depth-40")).toHaveCount(0);
+    // the small blind (the button) acts first: fold, limp or open 2.5bb
+    await expect(page.getByText("SB").first()).toBeVisible();
+    await expect(page.getByText("2人・100bb")).toBeVisible();
+
+    await page.goto("/practice/");
+    await page.getByTestId("table-2").click();
+    await expect(page.getByTestId("seat-SB")).toBeVisible();
+    await expect(page.getByTestId("seat-BTN")).toHaveCount(0);
+    await page.getByTestId("seat-BB").click();
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 20_000 });
+    await expect(page.getByTestId("session")).toContainText("BB");
+    await page.locator('[data-testid^="action-"]').first().click();
+    await expect(page.getByTestId("result")).toBeVisible();
   });
 
   test("Practice asks from the 9-seat table; a seat link of the 6-seat table goes back to it", async ({ page }) => {

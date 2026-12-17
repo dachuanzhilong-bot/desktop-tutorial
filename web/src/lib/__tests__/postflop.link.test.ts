@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { linkedScenario, postflopLink } from "../postflop/link";
 import { PF_INDEX } from "../postflop/loader";
 import type { PfScenario } from "../postflop/loader";
-import { SOLUTIONS } from "../solution/catalog";
+import { DEFAULT_PLAYERS, SOLUTIONS } from "../solution/catalog";
 import { parseManifest } from "../solution/decode";
 import { preflopLine, resolvePreflopKey, ROOT_KEY } from "../solution/positionKey";
 import { Terminal } from "../solution/types";
@@ -17,9 +17,12 @@ import type { Manifest } from "../solution/types";
 
 const PUBLIC = path.resolve(__dirname, "../../../public");
 
-/** the shipped preflop solution of a stack depth, found through the catalog */
+/**
+ * the shipped 6-seat preflop solution of a stack depth, found through the catalog (the scenarios are 6-max; the
+ * heads-up and 9-seat tables have a 100bb solution of their own, REFACTOR_PLAN 3-6)
+ */
 function manifestAt(stack: number): Manifest {
-  const entry = SOLUTIONS.find((s) => s.stack === stack);
+  const entry = SOLUTIONS.find((s) => s.stack === stack && s.players === DEFAULT_PLAYERS);
   if (!entry) throw new Error(`the catalog has no ${stack}bb solution`);
   return parseManifest(JSON.parse(gunzipSync(readFileSync(path.join(PUBLIC, "solutions", entry.id, "manifest.json.gz"))).toString("utf8")));
 }
@@ -65,7 +68,7 @@ describe("the scenarios' connection to the preflop solution (pre)", () => {
     for (const sc of PF_INDEX.scenarios) {
       expect(sc.pre, sc.id).toBeDefined();
       const pre = sc.pre!;
-      expect(SOLUTIONS.some((s) => s.stack === pre.stack), `${sc.id}: a ${pre.stack}bb preflop solution is shipped`).toBe(true);
+      expect(SOLUTIONS.some((s) => s.stack === pre.stack && s.players === DEFAULT_PLAYERS), `${sc.id}: a 6-seat ${pre.stack}bb preflop solution is shipped`).toBe(true);
       // the scenario's own seats are the ones it joins
       expect([pre.oopSeat, pre.ipSeat]).toEqual([sc.oop, sc.ip]);
       // one line is the other one's start: the player who acted last continues it
@@ -142,7 +145,7 @@ describe("continuing a preflop hand on the flop", () => {
     expect(linkedScenario(m100, nodeId, actionIndex, [{ ...srp, pre: undefined }])).toBeNull();
     // the other depths' solutions: a flop joins only a scenario of that depth, and each of them exactly once (REFACTOR_PLAN
     // 3-5 ships two at 40bb; the other depths have none)
-    for (const s of SOLUTIONS.filter((x) => x.stack !== 100)) {
+    for (const s of SOLUTIONS.filter((x) => x.stack !== 100 && x.players === DEFAULT_PLAYERS)) {
       const m = manifestAt(s.stack);
       const joined: string[] = [];
       for (const node of m.nodes)
