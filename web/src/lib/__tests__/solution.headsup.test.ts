@@ -1,9 +1,10 @@
 /**
- * The heads-up table (REFACTOR_PLAN 3-6): one solution, 100bb without rake, the small blind (the button) opening 2.5bb,
- * solved with its own realisation fitted to solved flops (docs/07 §2), shipped next to the 6 and 9 seat ones.
+ * The heads-up table (REFACTOR_PLAN 3-6): the same five depths as 6 seats (20-200bb) without rake, the small blind (the
+ * button) opening 2.5bb, solved with its own realisation fitted to solved flops at 100bb (docs/07 §2), shipped next to
+ * the 6 and 9 seat ones.
  */
 import { describe, expect, it } from "vitest";
-import { NUM_CLASSES } from "../poker/hands";
+import { classInfo, NUM_CLASSES } from "../poker/hands";
 import { linkedScenario } from "../postflop/link";
 import { PF_INDEX } from "../postflop/loader";
 import { rangePercent } from "../ranges/range";
@@ -35,11 +36,12 @@ function share(id: number, pick: (kind: ActionKind) => boolean): number {
 describe("the shipped heads-up solution", () => {
   it("is a table of its own in the catalog; the 6-seat one stays the default", () => {
     expect(TABLES).toEqual([2, 6, 9]);
-    expect(depthsFor(2)).toEqual([100]);
+    expect(depthsFor(2)).toEqual([20, 40, 60, 100, 200]);
     expect(tableOf(2)).toBe(2);
     expect(playersOf(ID)).toBe(2);
     expect(solutionIdWithRake(100, NO_RAKE_KEY, 2)).toBe(ID);
-    expect(solutionIdWithRake(40, NO_RAKE_KEY, 2)).toBe(ID);
+    expect(solutionIdWithRake(40, NO_RAKE_KEY, 2)).toBe("cash2max-40bb");
+    expect(solutionIdWithRake(130, NO_RAKE_KEY, 2)).toBe(ID);
     expect(DEFAULT_SOLUTION).toBe("cash6max-100bb");
     expect(upgrade(SETTINGS_SCHEMA, { _v: 3, players: 2 })?.players).toBe(2);
   });
@@ -71,6 +73,26 @@ describe("the shipped heads-up solution", () => {
     const bbFold = share(vsOpen, (k) => k === ActionKind.Fold);
     expect(bbFold).toBeGreaterThan(15);
     expect(bbFold).toBeLessThan(40);
+  });
+
+  it("has the other depths with the same model and the same open; AA always plays and 32o folds, short stacks can jam", () => {
+    for (const depth of [20, 40, 60, 200]) {
+      const id = `cash2max-${depth}bb`;
+      const d = loadManifestById(id);
+      expect(d.players, id).toEqual(["SB", "BB"]);
+      expect(d.stack, id).toBe(depth);
+      expect(d.info.real, id).toEqual(m.info.real);
+      const root = resolvePreflopKey(d, ROOT_KEY)!;
+      const acts = d.nodes[root].actions;
+      expect(acts.find((a) => a.kind === ActionKind.Raise)?.to, id).toBe(2.5);
+      // an open jam only at 20bb and below (docs/07 §7, the 6-seat rule)
+      expect(acts.some((a) => a.kind === ActionKind.AllIn), id).toBe(depth <= 20);
+      const sol = loadNodeById(id, d, root);
+      const fold = acts.findIndex((a) => a.kind === ActionKind.Fold);
+      const cls = (name: string) => [...Array(NUM_CLASSES).keys()].find((c) => classInfo(c).name === name)!;
+      expect(sol.freq[fold * NUM_CLASSES + cls("AA")], `${id} AA`).toBeLessThan(0.01);
+      expect(sol.freq[fold * NUM_CLASSES + cls("32o")], `${id} 32o`).toBeGreaterThan(0.99);
+    }
   });
 
   it("joins no post-flop scenario: those are 6-seat lines", () => {
