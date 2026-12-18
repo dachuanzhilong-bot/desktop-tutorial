@@ -11,7 +11,8 @@ import { GradeBadge } from "@/components/practice/ResultPanel";
 import { analyzeHand, effectiveStack, MAX_STACK, MIN_STACK } from "@/lib/analyze/match";
 import { filterHands, HAND_MIN_LOSSES, HAND_PERIODS, HAND_STREETS, mistakeSolution, practiceItems, solutionOf, spotsIn, summarize, weakSpots } from "@/lib/analyze/aggregate";
 import type { HandFilter, HandPeriod, HandStreet } from "@/lib/analyze/aggregate";
-import { normalizeHand, SEAT_NAMES } from "@/lib/analyze/normalize";
+import { handSeatNames, normalizeHand, tableOfHand } from "@/lib/analyze/normalize";
+import { tableName } from "@/lib/i18n/tables";
 import { parseHandBlock, splitHandBlocks } from "@/lib/analyze/parse";
 import { replayHref } from "@/lib/analyze/replay";
 import type { ParsedHand } from "@/lib/analyze/parse";
@@ -123,8 +124,9 @@ function Analyze({ store }: { store: SolutionStore }) {
         await tick();
       }
 
-      // 2. grade against the solution nearest to each hand's effective stack, saving in batches. Imported hands are
-      // 6-max (normalize.ts), so they are graded on the 6-seat table whichever table is selected (REFACTOR_PLAN 3-6)
+      // 2. grade against the solution nearest to each hand's effective stack, saving in batches. A hand is placed on its
+      // own table (normalize.ts: heads-up, 6 or 9 seats) and graded on that table's solution, whichever table is
+      // selected (REFACTOR_PLAN 3-6)
       const rake = rakeOf(store.manifest.id);
       const home = playersOf(store.manifest.id) === DEFAULT_PLAYERS ? store : await getStore(nearestDepth(depthOf(store.manifest.id)), rake, DEFAULT_PLAYERS);
       let batch: StoredHand[] = [];
@@ -140,7 +142,13 @@ function Analyze({ store }: { store: SolutionStore }) {
           if ("reason" in n) skip(n.reason);
           else {
             const eff = effectiveStack(n);
-            const src = eff >= MIN_STACK && eff <= MAX_STACK ? await getStore(nearestDepth(eff), rake, DEFAULT_PLAYERS).catch(() => home) : home;
+            const table = tableOfHand(n);
+            const src =
+              table !== DEFAULT_PLAYERS
+                ? await getStore(nearestDepth(eff, table), rake, table)
+                : eff >= MIN_STACK && eff <= MAX_STACK
+                  ? await getStore(nearestDepth(eff), rake, DEFAULT_PLAYERS).catch(() => home)
+                  : home;
             batch.push({ id: n.id, site: todo[i].site, ts: n.ts, importedAt: Date.now(), hand: n, analysis: await analyzeHand(src, n) });
           }
         } catch (e) {
@@ -184,17 +192,23 @@ function Analyze({ store }: { store: SolutionStore }) {
   const weak = useMemo(() => weakSpots(list), [list]);
   const view = useMemo(() => filterHands(list, filter), [list, filter]);
   const spots = useMemo(() => spotsIn(list, SPOT_TYPES), [list]);
+  // the tables the hands were placed on (6 seats first, as it always was the only one)
+  const tables = useMemo(() => [DEFAULT_PLAYERS, ...[...new Set(list.map((h) => tableOfHand(h.hand)))].filter((x) => x !== DEFAULT_PLAYERS).sort((a, b) => a - b)], [list]);
+  /** a seat of a table as the screen names it: "BTN", "ヘッズアップ SB", "9-max UTG+1" */
+  const seatText = (table: number, seat: number) => `${table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} `}${handSeatNames({ table })[seat]}`;
 
-  const makeSet = async (seat?: number, spot?: SpotType) => {
-    // one solution (stack depth) per set: the one with the most mistakes
-    const solution = mistakeSolution(list, seat, spot);
-    const items = solution ? practiceItems(list, 30, seat, spot, solution) : [];
+  const makeSet = async (seat?: number, spot?: SpotType, table = DEFAULT_PLAYERS) => {
+    // one solution (table and stack depth) per set: the one with the most mistakes
+    const solution = mistakeSolution(list, seat, spot, table);
+    const items = solution ? practiceItems(list, 30, seat, spot, solution, table) : [];
     if (!solution || !items.length) {
       setNote(t("analyze.setNone"));
       return;
     }
     const id = newId("a");
-    await getRepo().setMeta(`practiceSet:${id}`, { title: `${t("analyze.setTitle")} · ${depthOf(solution)}bb`, solution, items });
+    const players = playersOf(solution);
+    const where = `${players === DEFAULT_PLAYERS ? "" : `${tableName(t, players)} `}${depthOf(solution)}bb`;
+    await getRepo().setMeta(`practiceSet:${id}`, { title: `${t("analyze.setTitle")} · ${where}`, solution, items });
     router.push(`/practice/#set=${id}`);
   };
 
@@ -304,14 +318,14 @@ function Analyze({ store }: { store: SolutionStore }) {
             ) : (
               <ul className="space-y-2" data-testid="hh-weak">
                 {weak.map((w) => (
-                  <li key={`${w.seat}${w.spot}`} className="flex items-center gap-3 rounded-card border border-line bg-surface p-3">
+                  <li key={`${w.table}:${w.seat}:${w.spot}`} className="flex items-center gap-3 rounded-card border border-line bg-surface p-3">
                     <div className="min-w-0 flex-1">
                       <p className="font-bold">
-                        {SEAT_NAMES[w.seat]} · {t(`spot.${w.spot}` as Key)}
+                        {seatText(w.table, w.seat)} · {t(`spot.${w.spot}` as Key)}
                       </p>
                       <p className="text-xs text-muted">{t("analyze.weak.row", { n: w.n, avg: w.avgLoss.toFixed(2), total: w.totalLoss.toFixed(1) })}</p>
                     </div>
-                    <button type="button" onClick={() => makeSet(w.seat, w.spot)} className="min-h-tap rounded-control border border-accent px-3 text-sm font-bold text-accent-text">
+                    <button type="button" onClick={() => makeSet(w.seat, w.spot, w.table)} className="min-h-tap rounded-control border border-accent px-3 text-sm font-bold text-accent-text">
                       {t("analyze.weak.practice")}
                     </button>
                   </li>
@@ -335,13 +349,25 @@ function Analyze({ store }: { store: SolutionStore }) {
               <button type="button" aria-pressed={filter.mistakesOnly} onClick={() => setFilter({ ...filter, mistakesOnly: !filter.mistakesOnly })} className={`min-h-tap rounded-full border px-3 text-sm font-semibold ${filter.mistakesOnly ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`}>
                 {t("analyze.f.mistakes")}
               </button>
-              <select aria-label={t("analyze.f.seat")} value={filter.seat ?? ""} onChange={(e) => setFilter({ ...filter, seat: e.target.value === "" ? null : Number(e.target.value) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
+              <select
+                aria-label={t("analyze.f.seat")}
+                data-testid="hh-f-seat"
+                value={filter.seat === null ? "" : `${filter.table ?? DEFAULT_PLAYERS}:${filter.seat}`}
+                onChange={(e) => {
+                  const [table, seat] = e.target.value.split(":").map(Number);
+                  setFilter({ ...filter, seat: e.target.value === "" ? null : seat, table: e.target.value === "" ? undefined : table });
+                }}
+                className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm"
+              >
                 <option value="">{t("analyze.f.seat")}: {t("analyze.f.all")}</option>
-                {SEAT_NAMES.map((n, i) => (
-                  <option key={n} value={i}>
-                    {n}
-                  </option>
-                ))}
+                {/* the seats of the 6-seat table always, and of the other tables when hands were placed on them */}
+                {tables.map((table) =>
+                  handSeatNames({ table }).map((_, i) => (
+                    <option key={`${table}:${i}`} value={`${table}:${i}`}>
+                      {seatText(table, i)}
+                    </option>
+                  )),
+                )}
               </select>
               <select aria-label={t("analyze.f.spot")} data-testid="hh-f-spot" value={filter.spot ?? ""} onChange={(e) => setFilter({ ...filter, spot: e.target.value === "" ? null : (e.target.value as SpotType) })} className="min-h-tap rounded-full border border-line bg-surface px-3 text-sm">
                 <option value="">
@@ -422,9 +448,11 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
   const worstPos = a.worst && m && currentPreflopNode(m, a.worst) !== null ? a.worst.pos : null;
   const [c1, c2] = h.hand.heroCards;
   const net = h.hand.heroNet;
+  const table = tableOfHand(h.hand);
+  const names = handSeatNames(h.hand);
   const openSolve = () => {
     const l = a.flopLink!;
-    saveDraft({ board: l.board, oopText: l.oopText, ipText: l.ipText, oopName: SEAT_NAMES[l.oopSeat], ipName: SEAT_NAMES[l.ipSeat], pot: l.pot, stack: l.stack });
+    saveDraft({ board: l.board, oopText: l.oopText, ipText: l.ipText, oopName: names[l.oopSeat], ipName: names[l.ipSeat], pot: l.pot, stack: l.stack });
     router.push("/solve/");
   };
   return (
@@ -436,7 +464,8 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
         </span>
         <div className="min-w-0 flex-1">
           <p className="font-bold">
-            {SEAT_NAMES[h.hand.heroSeat]} <span className="text-xs font-semibold text-muted">· {t("analyze.stackNote", { n: Math.round(h.hand.stacks[h.hand.heroSeat]) })}</span>
+            {table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} `}
+            {names[h.hand.heroSeat]} <span className="text-xs font-semibold text-muted">· {t("analyze.stackNote", { n: Math.round(h.hand.stacks[h.hand.heroSeat]) })}</span>
           </p>
           <p className="text-xs text-muted">
             {new Date(h.ts).toLocaleDateString()} · {t("analyze.result.net", { n: `${net >= 0 ? "+" : "−"}${Math.abs(net).toFixed(1)}` })}
@@ -456,7 +485,7 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {worstPos !== null && (
-          <Link href={preflopLink(depthOf(a.solution), worstPos)} className="min-h-tap rounded-control border border-line px-3 py-2 text-sm font-semibold">
+          <Link href={preflopLink(depthOf(a.solution), worstPos, null, playersOf(a.solution))} className="min-h-tap rounded-control border border-line px-3 py-2 text-sm font-semibold">
             {t("analyze.openStudy")}
           </Link>
         )}

@@ -10,7 +10,7 @@ import { reasonText } from "../analyze/reasons";
 import { classByName } from "../poker/hands";
 import { mulberry32 } from "../util/rng";
 import { FILE_CRLF_BOM, H_40BB, H_ALLIN, H_BAD_3BET, H_CO_OPEN, H_GG, H_HEADS_UP, H_ODD_NAMES, H_OMAHA, H_TOURNAMENT, SESSION_GG, SESSION_STARS } from "./fixtures/hands";
-import { loadManifest, loadNode } from "./helpers";
+import { loadManifest, loadNode, sourceFor } from "./helpers";
 
 const m = loadManifest();
 const src = { manifest: m, node: async (id: number) => loadNode(m, id) };
@@ -30,7 +30,8 @@ async function pipeline(text: string) {
       continue;
     }
     expect(Number.isFinite(effectiveStack(n))).toBe(true);
-    const a = await analyzeHand(src, n);
+    // graded on the hand's own table, as the import does (REFACTOR_PLAN 3-6)
+    const a = await analyzeHand(n.table === undefined ? src : sourceFor(n.table), n);
     if (a.reason) reasons.push(a.reason);
     for (const d of a.decisions) expect(Number.isFinite(d.evLoss) && d.evLoss >= 0).toBe(true);
     analysed++;
@@ -76,6 +77,9 @@ describe("every reason a hand can be skipped for is translated", () => {
     const all: string[] = [];
     for (const t of [FILE_CRLF_BOM, H_OMAHA, H_TOURNAMENT, H_HEADS_UP, H_ODD_NAMES, H_40BB, H_GG, H_ALLIN, SESSION_STARS, SESSION_GG]) all.push(...(await pipeline(t)).reasons);
     all.push("file too large", "internal error (boom)", "could not parse (x)", "effective stack 9bb is outside 15-250bb", "raise is not part of the solution at this point");
+    // REFACTOR_PLAN 3-6: ten players, a 9-seat hand far from the 9-seat solution's 100bb, a hand given to another table's
+    // solution; and the reason stored with 7-9 player hands imported before
+    all.push("more than nine players (up to 9-max is supported)", "no 9-seat solution near 40bb", "a 2-seat hand cannot be graded on a 6-seat solution", "more than six players (only 6-max positions are supported)");
     for (const reason of all) expect(reasonText(reason, tr), reason).toMatch(/^«analyze\.r\./);
   });
 });

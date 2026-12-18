@@ -17,7 +17,9 @@ const EXACT: Record<string, Key> = {
   "small or big blind missing": "analyze.r.blinds",
   "hero cards not found": "analyze.r.hero",
   "hero is not an active player": "analyze.r.hero",
+  // stored with hands imported before REFACTOR_PLAN 3-6, when 7-9 player hands were not graded
   "more than six players (only 6-max positions are supported)": "analyze.r.sixMax",
+  "more than nine players (up to 9-max is supported)": "analyze.r.nineMax",
   "blind posters are not seated": "analyze.r.seats",
   "could not order the seats": "analyze.r.seats",
   "the action order differs from the solution": "analyze.r.order",
@@ -26,8 +28,11 @@ const EXACT: Record<string, Key> = {
 
 const PATTERNS: [RegExp, Key, (m: RegExpExecArray) => Record<string, string>][] = [
   [/^effective stack (\d+)bb is outside (\d+)-(\d+)bb$/, "analyze.r.stack", (m) => ({ n: m[1], min: m[2], max: m[3] })],
+  [/^no (\d+)-seat solution near (\d+)bb$/, "analyze.r.depth", (m) => ({ n: m[1], stack: m[2] })],
   [/^(fold|check|call|bet|raise) is not part of the solution at this point$/, "analyze.r.offTree", (m) => ({ act: m[1] })],
   [/^could not parse \((.*)\)$/, "analyze.r.parse", (m) => ({ msg: m[1] })],
+  // a hand given to the solution of another table (the import never does: it picks the hand's table)
+  [/^a \d+-seat hand cannot be graded on a \d+-seat solution$/, "analyze.r.internal", (m) => ({ msg: m[0] })],
   [/^internal error \((.*)\)$/, "analyze.r.internal", (m) => ({ msg: m[1] })],
 ];
 
