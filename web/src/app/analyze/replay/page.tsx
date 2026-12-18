@@ -10,7 +10,8 @@ import { PlayingCard } from "@/components/PlayingCard";
 import { PokerTable } from "@/components/PokerTable";
 import { DecisionRow, useManifestOf } from "@/components/analyze/DecisionRow";
 import { solutionOf } from "@/lib/analyze/aggregate";
-import { SEAT_NAMES } from "@/lib/analyze/normalize";
+import { handSeatNames } from "@/lib/analyze/normalize";
+import { buttonSeat, sbSeat } from "@/lib/solution/seats";
 import type { NormAction } from "@/lib/analyze/normalize";
 import { replayHandId, replaySteps } from "@/lib/analyze/replay";
 import type { ReplayStep } from "@/lib/analyze/replay";
@@ -69,6 +70,9 @@ function Replay({ h }: { h: StoredHand }) {
   const m = useManifestOf(solutionOf(h));
   const step = steps[i];
   const hero = h.hand.heroSeat;
+  // the seat names of the hand's table (REFACTOR_PLAN 3-6: heads-up and 9-seat hands are placed on their own tables)
+  const names = handSeatNames(h.hand);
+  const n = names.length;
   const go = useCallback((n: number) => setI(Math.max(0, Math.min(steps.length - 1, n))), [steps.length]);
   // the next step where the hero acts (preflop or later)
   const nextMine = steps.findIndex((s, k) => k > i && s.action?.seat === hero);
@@ -92,18 +96,18 @@ function Replay({ h }: { h: StoredHand }) {
   };
   const state: PublicState = { inv: step.bets, folded: step.folded, pot: step.pot, cur: Math.max(...step.bets), level: 0, lastRaiser: null, callers: [], limped: false };
   const isEnd = step.kind === "end";
-  const shown = isEnd ? SEAT_NAMES.map((_, s) => (s !== hero && h.hand.shown[s] ? ([cardOf(h.hand.shown[s][0]), cardOf(h.hand.shown[s][1])] as const) : null)) : undefined;
+  const shown = isEnd ? names.map((_, s) => (s !== hero && h.hand.shown[s] ? ([cardOf(h.hand.shown[s][0]), cardOf(h.hand.shown[s][1])] as const) : null)) : undefined;
   const decision = step.decision !== null ? (h.analysis.decisions[step.decision] ?? null) : null;
   const net = h.hand.heroNet;
 
   return (
     <div className="space-y-3" data-testid="replay">
       <p className="text-sm text-muted">
-        <b className="text-ink">{SEAT_NAMES[hero]}</b> · {t("analyze.stackNote", { n: Math.round(h.hand.stacks[hero]) })} · {new Date(h.ts).toLocaleDateString()} ·{" "}
+        <b className="text-ink">{names[hero]}</b> · {t("analyze.stackNote", { n: Math.round(h.hand.stacks[hero]) })} · {new Date(h.ts).toLocaleDateString()} ·{" "}
         {t("analyze.result.net", { n: `${net >= 0 ? "+" : "−"}${Math.abs(net).toFixed(1)}` })}
       </p>
       <PokerTable
-        seats={SEAT_NAMES}
+        seats={names}
         hero={hero}
         state={state}
         stack={0}
@@ -111,7 +115,7 @@ function Replay({ h }: { h: StoredHand }) {
         actor={step.action ? step.action.seat : null}
         lastAction={step.last.map((a) => (a ? actText(a) : null))}
         heroCards={[cardOf(h.hand.heroCards[0]), cardOf(h.hand.heroCards[1])]}
-        dealer={h.hand.names[3] ? 3 : 4}
+        dealer={h.hand.names[buttonSeat(n)] ? buttonSeat(n) : sbSeat(n)}
         potLabel={t("practice.pot")}
         shown={shown}
         absent={h.hand.names.map((n) => n === null)}
@@ -126,7 +130,7 @@ function Replay({ h }: { h: StoredHand }) {
         ))}
       </div>
       <p className="min-h-tap text-center font-bold" role="status" data-testid="replay-caption">
-        {caption(step, hero, actText, t)}
+        {caption(step, hero, names, actText, t)}
       </p>
 
       <div className="flex items-center justify-between gap-2" role="group" aria-label={t("replay.controls")}>
@@ -175,11 +179,11 @@ function Replay({ h }: { h: StoredHand }) {
   );
 }
 
-function caption(step: ReplayStep, hero: number, actText: (a: NormAction) => string, t: ReturnType<typeof useSettings>["t"]): string {
+function caption(step: ReplayStep, hero: number, names: readonly string[], actText: (a: NormAction) => string, t: ReturnType<typeof useSettings>["t"]): string {
   if (step.kind === "blinds") return t("replay.blinds");
   if (step.kind === "deal") return t(`pf.street.${step.street - 1}` as Key);
   if (step.kind === "end") return t("replay.end");
   const a = step.action!;
-  const who = a.seat === hero ? t("replay.you", { seat: SEAT_NAMES[a.seat] }) : SEAT_NAMES[a.seat];
+  const who = a.seat === hero ? t("replay.you", { seat: names[a.seat] }) : names[a.seat];
   return `${who}: ${actText(a)}`;
 }
