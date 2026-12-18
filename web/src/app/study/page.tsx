@@ -26,6 +26,7 @@ import { actionCombos, actionMix, actionRange, equityBins, rangeCombosOf, rangeW
 import { preflopBreakdown } from "@/lib/study/breakdown";
 import type { PreflopKind } from "@/lib/study/breakdown";
 import { haptic } from "@/lib/util/haptics";
+import { barItemStyle, barLayout, barProps } from "@/lib/util/barLayout";
 import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib/study/links";
 import type { PreflopTarget } from "@/lib/study/links";
 import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
@@ -188,6 +189,7 @@ function Study({ store }: { store: SolutionStore }) {
   // the position being looked at (its link and its name), saved or shared
   const table = m.players.length;
   const posHref = preflopLink(m.stack, pos, selected, table);
+  const bar = barLayout(node.actions.length);
   const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   return (
     <div className="space-y-4">
@@ -216,7 +218,7 @@ function Study({ store }: { store: SolutionStore }) {
             {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
           </span>
         </div>
-        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${node.actions.length}, minmax(0, 1fr))` }}>
+        <div className="action-bar grid gap-2" {...barProps(bar)}>
           {node.actions.map((a, i) => {
             const pct = mix[i] !== undefined ? Math.round(mix[i] * 1000) / 10 : null;
             const can = a.child >= 0;
@@ -226,6 +228,7 @@ function Study({ store }: { store: SolutionStore }) {
                 type="button"
                 disabled={!can}
                 data-testid={`next-${a.kind}`}
+                style={barItemStyle(bar, i)}
                 onClick={() => can && go(a.child)}
                 title={a.child === -2 ? t("term.pruned") : a.term !== Terminal.None ? t(termKey(a.term)) : undefined}
                 className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"

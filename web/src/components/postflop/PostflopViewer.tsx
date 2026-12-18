@@ -26,6 +26,7 @@ import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
 import { fmtBB } from "@/lib/solution/tree";
 import { haptic } from "@/lib/util/haptics";
+import { barItemStyle, barLayout, barProps } from "@/lib/util/barLayout";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
 
@@ -98,6 +99,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   const sol = useMemo(() => (node && d ? toClassSolution(node.id, d) : null), [node, d]);
 
   const labels: EdgeLabel[] = useMemo(() => (flop && node && node.type === "decision" ? node.edges.map((_, i) => labelEdge(flop, node.id, i)) : []), [flop, node]);
+  const bar = barLayout(node && node.type === "decision" ? node.edges.length : 0);
   const actions: GridAction[] = useMemo(() => labels.map((l, i) => ({ kind: KIND_ACTION[node?.edges[i].kind ?? 1], tone: edgeTone(l), label: edgeText(l) })), [labels, node, edgeText]);
 
   // hand categories per combo for the current board
@@ -211,7 +213,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
                 </span>
               </div>
-              <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${node.edges.length}, minmax(0, 1fr))` }}>
+              <div className="action-bar grid gap-2" {...barProps(bar)}>
                 {node.edges.map((e, i) => {
                   const can = e.code >= 0;
                   return (
@@ -220,6 +222,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                       type="button"
                       disabled={!can}
                       data-testid={`pf-next-${e.kind}`}
+                      style={barItemStyle(bar, i)}
                       onClick={() => can && go(e.code)}
                       className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"
                       data-k={actions[i]?.tone}
