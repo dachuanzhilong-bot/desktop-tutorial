@@ -7,6 +7,7 @@ import type { Manifest, NodeSolution, SpotType } from "../solution/types";
 import { preflopKey } from "../solution/positionKey";
 import { postflopRank } from "../solution/seats";
 import { spotType } from "../solution/tree";
+import { tableOfHand } from "./normalize";
 import type { NormAction, NormHand } from "./normalize";
 
 export interface SolutionSource {
@@ -19,6 +20,12 @@ export interface SolutionSource {
 /** hands whose effective stack is outside this range (bb) are not graded: below ~15bb it is push/fold, above 250bb it is a different game */
 export const MIN_STACK = 15;
 export const MAX_STACK = 250;
+/**
+ * a hand is graded only when the solution's depth is within this ratio of its effective stack (REFACTOR_PLAN 3-6: the
+ * 9-seat table has 100bb only, so it grades about 67-150bb). The tables with the five depths always have one within
+ * √2 of any stack in MIN_STACK-MAX_STACK, so their hands are graded as before.
+ */
+export const MAX_DEPTH_RATIO = 1.5;
 
 /** the stack that matters in a hand: the hero's, capped by the deepest opponent (nobody can win or lose more than that) */
 export function effectiveStack(hand: NormHand): number {
@@ -115,6 +122,9 @@ export async function analyzeHand(src: SolutionSource, hand: NormHand): Promise<
   const skip = (reason: string): HandAnalysis => ({ ...base, status: "skipped", reason });
   const eff = effectiveStack(hand);
   if (eff < MIN_STACK || eff > MAX_STACK) return skip(`effective stack ${eff.toFixed(0)}bb is outside ${MIN_STACK}-${MAX_STACK}bb`);
+  // the seat ids are the hand's table's (normalize.ts): only that table's solution can grade them
+  if (tableOfHand(hand) !== m.players.length) return skip(`a ${tableOfHand(hand)}-seat hand cannot be graded on a ${m.players.length}-seat solution`);
+  if (Math.abs(Math.log(eff / m.stack)) > Math.log(MAX_DEPTH_RATIO)) return skip(`no ${m.players.length}-seat solution near ${eff.toFixed(0)}bb`);
   if (hand.names.filter(Boolean).length < 2) return skip("fewer than two players");
 
   const last = new Map<number, { nodeId: number; action: number }>();

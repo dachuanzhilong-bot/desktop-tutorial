@@ -8,7 +8,7 @@ import { replayHandId, replayHref, replaySteps } from "../analyze/replay";
 import type { ReplayStep } from "../analyze/replay";
 import { ActionKind } from "../solution/types";
 import { H_ALLIN, H_BAD_3BET, H_CO_OPEN, H_HEADS_UP, H_ODD_NAMES } from "./fixtures/hands";
-import { loadManifest, loadNode } from "./helpers";
+import { loadManifest, loadNode, sourceFor } from "./helpers";
 
 const norm = (t: string): NormHand => {
   const n = normalizeHand(parseHandHistory(t).hands[0]);
@@ -64,7 +64,8 @@ describe("replaying a hand", () => {
     const src = { manifest: m, node: async (id: number) => loadNode(m, id) };
     for (const text of [H_CO_OPEN, H_BAD_3BET, H_ALLIN, H_HEADS_UP, H_ODD_NAMES]) {
       const h = norm(text);
-      const a = await analyzeHand(src, h);
+      // a heads-up hand is graded on the heads-up solution (REFACTOR_PLAN 3-6)
+      const a = await analyzeHand(h.table === 2 ? sourceFor(2) : src, h);
       const mine = replaySteps(h).filter((x) => x.decision !== null);
       expect(mine.map((x) => x.decision)).toEqual(mine.map((_, i) => i));
       expect(mine.every((x) => x.action!.seat === h.heroSeat && x.street === 0)).toBe(true);
@@ -88,13 +89,23 @@ describe("replaying a hand", () => {
     expect(s[s.length - 1].board).toHaveLength(5);
   });
 
-  it("heads-up, ended before the flop: no cards are dealt; empty seats are out of the hand", () => {
+  it("heads-up, ended before the flop: no cards are dealt; the heads-up table has two seats, the blinds 0 and 1 (REFACTOR_PLAN 3-6)", () => {
     const h = norm(H_HEADS_UP);
     const s = replaySteps(h);
-    expect(kinds(s)).toEqual(["blinds", "4r", "5f", "end"]);
+    expect(kinds(s)).toEqual(["blinds", "0r", "1f", "end"]);
     expect(s.every((x) => x.board.length === 0)).toBe(true);
-    expect(s[0].folded).toEqual([true, true, true, true, false, false]);
-    expect(s[0].stacks.slice(0, 4)).toEqual([0, 0, 0, 0]);
+    expect(s[0].folded).toEqual([false, false]);
+    expect(s[0].bets).toEqual([0.5, 1]);
+    expect(s[0].pot).toBe(1.5);
+  });
+
+  it("empty seats are out of the hand (five players on the 6-seat table)", () => {
+    const h = norm(H_ODD_NAMES);
+    const s = replaySteps(h);
+    expect(h.names[0]).toBeNull();
+    expect(s[0].folded[0]).toBe(true);
+    expect(s[0].stacks[0]).toBe(0);
+    expect(s[0].bets).toEqual([0, 0, 0, 0, 0.5, 1]);
   });
 
   it("a limp, an iso-raise and a three-way flop with a check-raise", () => {

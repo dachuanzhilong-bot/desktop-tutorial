@@ -58,6 +58,14 @@
   --fold: #0a5f96;
 }
 
+/* the chart picture (lib/study/chartImage.ts, docs/17 G20): always on white paper, whatever the theme */
+:root {
+  --paper: #ffffff;
+  --paper-ink: #14201b;
+  --paper-muted: #4a5d54;
+  --paper-empty: #e3eae6;
+}
+
 /* patterns (optional, on top of colour) */
 :root[data-pattern="on"] {
   --pat-raise: repeating-linear-gradient(135deg, var(--pat) 0 3px, transparent 3px 7px);
@@ -269,6 +277,20 @@ dialog::backdrop {
   background-color: var(--allin);
   background-image: var(--pat-raise);
 }
+/* A row of action buttons (practice ActionBar, the next-action buttons of Study): one row; four or more on a bar narrower
+   than 36rem go on two rows, so a label such as 「フォールド」 stays on one line. The spans come from lib/util/barLayout.ts. */
+.action-bar {
+  container-type: inline-size;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+}
+.action-bar > * {
+  grid-column: span var(--one);
+}
+@container (max-width: 36rem) {
+  .action-bar[data-rows="2"] > * {
+    grid-column: span var(--two);
+  }
+}
 .cell .lbl {
   position: absolute;
   inset: 0;
@@ -386,4 +408,24 @@ dialog::backdrop {
   content: attr(data-v);
   font-size: 0.64em;
   font-weight: 600;
+}
+
+/* printing the chart picture (components/ChartExport.tsx): only the picture, on its own page */
+.print-chart {
+  display: none;
+}
+@media print {
+  html[data-print="chart"] body > :not(.print-chart) {
+    display: none !important;
+  }
+  html[data-print="chart"] .print-chart {
+    display: block;
+  }
+  .print-chart img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100vh;
+    object-fit: contain;
+  }
 }

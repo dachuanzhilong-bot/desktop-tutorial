@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { appDbReady } from "./appDb";
 
 /** the rating on the stats screen (REFACTOR_PLAN 5-9, docs/17 G9) */
 
@@ -13,6 +14,7 @@ async function settings(page: Page, lang?: "en") {
 async function seed(page: Page, rows: object[], heading: string) {
   await page.goto("/stats/");
   await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+  await appDbReady(page);
   await page.evaluate(
     (list) =>
       new Promise<void>((resolve, reject) => {

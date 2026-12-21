@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { appDbReady } from "./appDb";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -9,6 +10,7 @@ test.beforeEach(async ({ context }) => {
 async function seedSrs(page: Page, rows: object[]) {
   await page.goto("/stats/");
   await expect(page.getByRole("heading", { name: "成績" })).toBeVisible();
+  await appDbReady(page);
   await page.evaluate(
     (list) =>
       new Promise<void>((resolve, reject) => {
