@@ -55,6 +55,14 @@
 - 変更: `components/practice/Session.tsx:90` の `sort(() => rnd() - 0.5)` を Fisher–Yates に置き換える（`lib/util/rng.ts` に `shuffle` を足す）。
 - 完了条件: `shuffle` の単体テスト（全要素が残る、固定の乱数列で決まった順になる）。
 
+### ステップ 0-5: 点検で見つけた不具合と、依存の更新（2026-12-21、持ち主の依頼）— 済み
+
+- **IndexedDB の書き込みは、確定（commit）まで待つ**: 端末の空きがないと、要求が成功した後に取り消される。前は「保存しました」になり、ハンドの取り込みは終わらなかった。`lib/storage/idb.ts` の `write`、`idb.commit.test.ts`。
+- **ハンド履歴の 0〜9 時台の時刻**（`5:31:21` のように時が 1 桁）を読む。前は 1970 年になり、期間の絞り込みから漏れた。日時のないまま保存されたハンドは、同じファイルを取り込み直すと直る。
+- **同期**: ログインのサーバーが落ちている（5xx・429）だけでは、ログアウトしない。
+- **依存**: Next.js 16.5・Vitest 5・TypeScript 6・framer-motion 15 など。`npm audit` は 12 件（critical 4）→ 0 件。GitHub Actions は Node 24 で動く版に。`npm run typecheck` は `e2e/` も見る。
+- 上げなかったもの: ESLint 10（a11y などのプラグインが未対応）、TypeScript 7（typescript-eslint が 6.0 まで）、Playwright（クラウドのコンテナに入っているブラウザが 1.63 用）、`@types/node`（CI の Node 22 に合わせる）。
+
 ---
 
 ## フェーズ 1: データの土台（問題 A・C・D）
