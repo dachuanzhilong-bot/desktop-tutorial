@@ -526,6 +526,20 @@ describe("Supabase over fetch", () => {
     expect(auth.stored()).toBeNull();
   });
 
+  it.each([503, 500, 429])("an auth server that is down or busy (%i) keeps the session for the next try", async (status) => {
+    const srv = fakeServer();
+    let now = 1_700_000_000_000;
+    const store = memStore();
+    await new SupabaseAuth(CFG, srv.fetchFn, store, () => now).verifyCode("me@example.com", "123456");
+    now += 4_000_000;
+    const down = new SupabaseAuth(CFG, (async () => new Response("unavailable", { status })) as typeof fetch, store, () => now);
+    const failed = await down.session().catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(Error);
+    expect(failed).not.toBeInstanceOf(AuthError); // the screen signs out on an AuthError
+    expect(down.stored()).not.toBeNull();
+    expect((await new SupabaseAuth(CFG, srv.fetchFn, store, () => now).session())!.accessToken).toBe("tok2");
+  });
+
   it("syncs through the REST backend: upsert semantics, paging and the user id on every row", async () => {
     const srv = fakeServer();
     const auth = new SupabaseAuth(CFG, srv.fetchFn, memStore());
