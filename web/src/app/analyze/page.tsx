@@ -101,7 +101,8 @@ function Analyze({ store }: { store: SolutionStore }) {
     const tick = timeSlicer();
     try {
       const repo = getRepo();
-      const have = new Set((await repo.listHands()).map((h) => h.id));
+      // a stored hand without a time (ts 0: hands before 10:00 were read that way until 2026-12-21) is imported again
+      const have = new Set((await repo.listHands()).filter((h) => h.ts > 0).map((h) => h.id));
       const blocks: string[] = [];
       for (const f of files) {
         const b = splitHandBlocks(f.text);

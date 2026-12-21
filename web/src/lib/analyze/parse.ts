@@ -79,8 +79,9 @@ export function splitHandBlocks(text: string): string[] {
   return parts.map((p) => p.trim()).filter((p) => /^(?:PokerStars|Poker) (?:Zoom )?Hand #/.test(p));
 }
 
+/** the first time in the header; the hour has one digit before 10 o'clock ("2014/01/08 5:31:21 ET") */
 function parseDate(s: string | undefined): number {
-  const m = s && /(\d{4})\/(\d{2})\/(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(s);
+  const m = s && /(\d{4})\/(\d{2})\/(\d{2}) (\d{1,2}):(\d{2}):(\d{2})/.exec(s);
   return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : 0;
 }
 

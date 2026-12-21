@@ -134,3 +134,14 @@ describe("normalisation to 6-max seats and bb units", () => {
     expect(normalizeHand(g)).toMatchObject({ reason: "small or big blind missing" });
   });
 });
+
+describe("the time of a hand", () => {
+  // real files write the hour without a leading zero ("5:31:21"); such hands were dated 1970
+  const at = (when: string) => new Date(parseHandHistory(H_CO_OPEN.replace("2024/03/02 20:15:01 ET", when)).hands[0].ts).toISOString();
+  it("reads one- and two-digit hours, and the first time when two time zones are given", () => {
+    expect(at("2024/03/02 5:31:21 ET")).toBe("2024-03-02T05:31:21.000Z");
+    expect(at("2024/03/02 20:15:01 ET")).toBe("2024-03-02T20:15:01.000Z");
+    expect(at("2024/03/02 6:34:29 CET [2024/03/02 0:34:29 ET]")).toBe("2024-03-02T06:34:29.000Z");
+    expect(at("2024/03/02 6:34:29 CET [2024/03/01 23:34:29 ET]")).toBe("2024-03-02T06:34:29.000Z");
+  });
+});
