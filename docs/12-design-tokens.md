@@ -11,6 +11,7 @@
 | `--accent` `--accent-ink` `--accent-text` | 主ボタンとその文字、アクセント色の文字 |
 | `--raise-1` `--raise-2` `--allin` `--call` `--fold` | アクションの色（意味は固定：レイズ＝赤系、コール＝緑、フォールド＝青）。色覚多様性向けの配色（`data-palette="cvd"`）あり |
 | `--pat-raise` `--pat-call` | アクションの模様（レイズ＝斜線、コール＝点）。**既定でオン**（色だけで区別しないため。設定で消せる） |
+| `--paper` `--paper-ink` `--paper-muted` `--paper-empty` | 画像で保存・印刷するプリフロップの表（`lib/study/chartImage.ts`、`docs/17` G20）。テーマによらず白い紙。アクションの色と模様は上と同じ |
 | `--g-best` … `--g-blunder` | 5段階の判定の色（判定は必ず文字でも表示） |
 
 Tailwind からは `bg-surface` `text-muted` `border-line` `bg-accent` などで使います（`@theme inline`）。

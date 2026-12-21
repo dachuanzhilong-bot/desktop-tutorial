@@ -1,6 +1,6 @@
 /** sharing a position (lib/util/share.ts; REFACTOR_PLAN 5-7, docs/17 G8) */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { absoluteUrl, shareLink } from "../util/share";
+import { absoluteUrl, shareFile, shareLink } from "../util/share";
 import type { ShareNavigator } from "../util/share";
 
 const DATA = { url: "https://app.example/study/#d=100&p=F-F-R2.5", title: "100bb · CO" };
@@ -77,5 +77,46 @@ describe("absoluteUrl", () => {
     vi.stubEnv("NEXT_PUBLIC_BASE_PATH", "/desktop-tutorial");
     const { absoluteUrl: under } = await import("../util/share");
     expect(under("/study/#d=40&p=F", "https://owner.github.io")).toBe("https://owner.github.io/desktop-tutorial/study/#d=40&p=F");
+  });
+});
+
+describe("shareFile (the chart picture, docs/17 G20)", () => {
+  const file = new File([new Uint8Array([137, 80, 78, 71])], "chart.png", { type: "image/png" });
+  const filesNav = (share: "ok" | "abort" | "error", canShare: boolean | undefined) => {
+    const calls: string[] = [];
+    const n: ShareNavigator = {
+      share: async (d) => {
+        calls.push(`share ${d.files?.map((f) => f.name).join(",")} ${d.title}`);
+        if (share === "abort") throw new DOMException("closed", "AbortError");
+        if (share === "error") throw new DOMException("not allowed", "NotAllowedError");
+      },
+    };
+    if (canShare !== undefined) n.canShare = () => canShare;
+    return { n, calls };
+  };
+
+  it("a touch screen that can share files shares the picture", async () => {
+    const { n, calls } = filesNav("ok", true);
+    expect(await shareFile(file, "BB", n, true)).toBe("shared");
+    expect(calls).toEqual(["share chart.png BB"]);
+  });
+
+  it("closing the sheet does nothing more", async () => {
+    const { n } = filesNav("abort", true);
+    expect(await shareFile(file, "BB", n, true)).toBe("cancelled");
+  });
+
+  it("downloads when the sheet fails, when files cannot be shared, when the browser cannot tell, or on a desktop", async () => {
+    expect(await shareFile(file, "BB", filesNav("error", true).n, true)).toBe("download");
+    const no = filesNav("ok", false);
+    expect(await shareFile(file, "BB", no.n, true)).toBe("download");
+    expect(no.calls).toEqual([]);
+    const unknown = filesNav("ok", undefined);
+    expect(await shareFile(file, "BB", unknown.n, true)).toBe("download");
+    expect(unknown.calls).toEqual([]);
+    const desk = filesNav("ok", true);
+    expect(await shareFile(file, "BB", desk.n, false)).toBe("download");
+    expect(desk.calls).toEqual([]);
+    expect(await shareFile(file, "BB", {}, true)).toBe("download");
   });
 });
