@@ -76,6 +76,23 @@ test.describe("analyze", () => {
     await expect(page.getByTestId("replay").getByText("UTG+2", { exact: true })).toBeVisible();
   });
 
+  test("an import the device cannot save (full disk) ends with a message, not an endless progress bar", async ({ page }) => {
+    await page.addInitScript(() => {
+      // as with a full disk: the request succeeds, then the transaction is aborted instead of committed
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore["put"]>) {
+        const req = put.apply(this, args);
+        if (this.name === "hands") req.addEventListener("success", () => this.transaction.abort());
+        return req;
+      };
+    });
+    await page.goto("/analyze/");
+    await page.getByTestId("hh-file").setInputFiles({ name: "one.txt", mimeType: "text/plain", buffer: Buffer.from(H_CO_OPEN) });
+    await expect(page.getByRole("alert").filter({ hasText: "取り込み" })).toBeVisible();
+    await expect(page.getByTestId("hh-busy")).toHaveCount(0);
+    await expect(page.getByTestId("hh-hand")).toHaveCount(0);
+  });
+
   test("a text that is not a PokerStars history is reported, not crashed on", async ({ page }) => {
     await page.goto("/analyze/");
     await page.getByText("テキストを貼り付ける").click();
