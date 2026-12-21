@@ -1,12 +1,42 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 // REFACTOR_PLAN 3-4: a 3-bet comes in two sizes. At 40bb the big blind facing an open has five options (fold, call, the
 // two 3-bets and the re-shove): on a 390px wide phone they all fit, can be tapped, keep their labels and answer.
 // Not 20bb: there a quarter of these questions face an open-shove (fold or call only). practice.test.ts checks that
-// every 40bb question has the five.
+// every 40bb question has the five. Four or more buttons go on two rows on a phone, so no label breaks (lib/util/barLayout.ts).
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
+});
+
+/** labels of the action buttons that take more than one line */
+async function wrappedLabels(page: Page) {
+  return page.getByRole("group", { name: "Actions" }).locator("button > span:first-child").evaluateAll((spans) =>
+    spans.filter((s) => s.getBoundingClientRect().height > parseFloat(getComputedStyle(s).lineHeight) * 1.5).map((s) => s.textContent),
+  );
+}
+
+test.describe("four options on a 360px screen", () => {
+  test.use({ viewport: { width: 360, height: 780 } });
+
+  test("practice: the big blind facing an open at 100bb (fold, call, two 3-bets) keeps every label on one line", async ({ page }) => {
+    await page.goto("/practice/#seat=5&spot=vsOpen");
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 20_000 });
+    const bar = page.getByRole("group", { name: "Actions" });
+    await expect(bar.getByRole("button")).toHaveCount(4);
+    expect(await wrappedLabels(page)).toEqual([]);
+    // two rows: fold and call above, the two 3-bets below, in the order of the keyboard shortcuts
+    const boxes = await bar.getByRole("button").evaluateAll((bs) => bs.map((b) => b.getBoundingClientRect()).map((r) => ({ x: r.x, y: r.y, w: r.width, h: r.height })));
+    expect(boxes[0].y).toBe(boxes[1].y);
+    expect(boxes[2].y).toBe(boxes[3].y);
+    expect(boxes[2].y).toBeGreaterThan(boxes[0].y + boxes[0].h);
+    expect(boxes[0].x).toBeLessThan(boxes[1].x);
+    expect(boxes[2].x).toBeLessThan(boxes[3].x);
+    for (const b of boxes) expect(b.x + b.w).toBeLessThanOrEqual(360);
+    // the whole bar is on screen without scrolling
+    await expect(bar).toBeInViewport({ ratio: 1 });
+  });
 });
 
 test.describe("five options on a 390px screen", () => {
@@ -35,6 +65,8 @@ test.describe("five options on a 390px screen", () => {
       const clipped = await b.locator("span").evaluateAll((spans) => spans.filter((s) => s.scrollWidth > s.clientWidth + 1).length);
       expect(clipped, `button ${i} shows its whole text`).toBe(0);
     }
+    // each label stays on one line (「フォールド」 used to break into three)
+    expect(await wrappedLabels(page)).toEqual([]);
     // the page does not scroll sideways
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
@@ -92,6 +124,19 @@ test.describe("five options on a 390px screen", () => {
     // a decision with one raise size keeps its label: the button's open to 2.5
     await page.goto("/study/#d=100&p=F-F-F");
     await expect(page.getByTestId("next-2").locator("span").first()).toHaveText("レイズ 2.5");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
+  test("study: the five next-action buttons keep each label on one line", async ({ page }) => {
+    // BB facing an SB open at 40bb: fold, call, two 3-bets, all-in (「フォールド」 and 「オールイン 40」 used to break)
+    await page.goto("/study/#d=40&p=F-F-F-F-R3");
+    await page.waitForSelector(".cell");
+    const next = page.locator('[data-testid^="next-"]');
+    await expect(next).toHaveCount(5);
+    const wrapped = await next.locator("span:first-child").evaluateAll((spans) =>
+      spans.filter((s) => s.getBoundingClientRect().height > parseFloat(getComputedStyle(s).lineHeight) * 1.5).map((s) => s.textContent),
+    );
+    expect(wrapped).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
