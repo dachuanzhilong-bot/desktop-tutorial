@@ -10,7 +10,7 @@ import { useBookmarks } from "@/lib/storage/useBookmarks";
 import { selectSavedPositions } from "@/lib/study/savedPositions";
 import type { SavedPositionSort } from "@/lib/study/savedPositions";
 
-function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note: string) => void; onDelete: (id: string) => void }) {
+function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note: string) => Promise<boolean>; onDelete: (id: string) => void }) {
   const { t, settings } = useSettings();
   const [note, setNote] = useState(b.note);
   const [confirm, setConfirm] = useState(false);
@@ -37,11 +37,9 @@ function Item({ b, onNote, onDelete }: { b: Bookmark; onNote: (b: Bookmark, note
             setStatus("");
           }}
           // saved when the field is left, not on every key
-          onBlur={() => {
-            if (note !== b.note) {
-              onNote(b, note);
-              setStatus(t("saved.noteSaved"));
-            }
+          onBlur={async () => {
+            // said only once it is written: a reload before that would lose the note
+            if (note !== b.note && (await onNote(b, note))) setStatus(t("saved.noteSaved"));
           }}
           className="mt-0.5 block w-full rounded-control border border-line bg-surface-2 px-3 py-2 text-base text-ink"
         />
