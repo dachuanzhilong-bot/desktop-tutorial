@@ -57,9 +57,9 @@ export function replaySteps(hand: NormHand): ReplayStep[] {
     pot += c;
   };
 
-  // the blinds: seat 4 is the small blind, seat 5 the big blind (normalize.ts)
-  if (present[4]) put(4, SB);
-  if (present[5]) put(5, 1);
+  // the blinds: the last two seats of the hand's table (6 seats: 4 and 5; heads-up: 0 and 1. normalize.ts)
+  if (present[seats - 2]) put(seats - 2, SB);
+  if (present[seats - 1]) put(seats - 1, 1);
   push("blinds", null);
 
   const deal = (to: number) => {

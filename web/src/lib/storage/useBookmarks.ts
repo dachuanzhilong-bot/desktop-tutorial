@@ -18,12 +18,15 @@ export function useBookmarks() {
       alive = false;
     };
   }, []);
+  /** true once the change is written, false when it failed */
   const run = useCallback(async (job: Promise<Bookmark[]>) => {
     try {
       setList(await job);
       setFailed(false);
+      return true;
     } catch {
       setFailed(true);
+      return false;
     }
   }, []);
   /** saves a position; when it is already saved (same address) it is taken out instead */

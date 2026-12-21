@@ -1,5 +1,6 @@
 "use client";
-import { PointerEvent, useCallback, useRef } from "react";
+import { CSSProperties, PointerEvent, useCallback, useRef } from "react";
+import { barItemStyle, barLayout, barProps } from "@/lib/util/barLayout";
 import { fmtBB } from "@/lib/solution/tree";
 import type { GridAction } from "./RangeGrid";
 import { ActionKind } from "@/lib/solution/types";
@@ -47,8 +48,9 @@ export function ActionBar({
     const n = actions.slice(0, i).filter((b) => b.kind === a.kind).length;
     return n ? `action-${a.kind}-${n}` : `action-${a.kind}`;
   });
+  const layout = barLayout(actions.length);
   return (
-    <div className="grid gap-2.5" style={{ gridTemplateColumns: `repeat(${actions.length}, minmax(0, 1fr))` }} role="group" aria-label="Actions">
+    <div className="action-bar grid gap-x-2.5 gap-y-3.5" {...barProps(layout)} role="group" aria-label="Actions">
       {actions.map((a, i) => (
         <button
           key={i}
@@ -70,7 +72,7 @@ export function ActionBar({
           }}
           className="seg relative flex min-h-16 select-none flex-col items-center justify-center gap-0.5 rounded-card px-2 py-2 text-white shadow-lg transition-transform duration-100 active:scale-[0.96] disabled:opacity-45"
           data-k={a.tone}
-          style={highlight === i ? { outline: "4px solid var(--accent)", outlineOffset: 2 } : undefined}
+          style={{ ...barItemStyle(layout, i), ...(highlight === i ? { outline: "4px solid var(--accent)", outlineOffset: 2 } : {}) } as CSSProperties}
         >
           <span className="text-base font-extrabold leading-tight sm:text-lg">{a.label}</span>
           {a.kind !== ActionKind.Fold && a.to > 0 && <span className="text-sm font-semibold opacity-95">{fmtBB(a.to)}</span>}

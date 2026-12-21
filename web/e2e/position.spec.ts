@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { appDbReady } from "./appDb";
 import { loadManifest } from "../src/lib/__tests__/helpers";
 import { resolvePreflopKey } from "../src/lib/solution/positionKey";
 
@@ -38,6 +39,7 @@ const readStore = (page: Page, store: string) =>
 async function seed(page: Page, store: "attempts" | "srs", rows: object[]) {
   await page.goto("/stats/");
   await expect(page.getByRole("heading", { name: "成績" })).toBeVisible();
+  await appDbReady(page);
   await page.evaluate(
     ({ name, list }) =>
       new Promise<void>((resolve, reject) => {

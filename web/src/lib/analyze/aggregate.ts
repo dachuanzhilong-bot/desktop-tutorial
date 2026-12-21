@@ -2,7 +2,12 @@ import type { Grade } from "../practice/grading";
 import type { ReviewItem } from "../practice/review";
 import type { SpotType } from "../solution/types";
 import type { DecisionInfo } from "./match";
+import { tableOfHand } from "./normalize";
+import { DEFAULT_PLAYERS } from "../solution/catalog";
 import type { StoredHand } from "../storage/types";
+
+/** a hand's table: its seat ids are that table's (normalize.ts; REFACTOR_PLAN 3-6) */
+const tableOf = (h: StoredHand) => tableOfHand(h.hand);
 
 export interface Summary {
   hands: number;
@@ -40,6 +45,8 @@ export function summarize(list: StoredHand[]): Summary {
 }
 
 export interface WeakSpot {
+  /** the table `seat` belongs to (2, 6 or 9) */
+  table: number;
   seat: number;
   spot: SpotType;
   n: number;
@@ -48,13 +55,13 @@ export interface WeakSpot {
   mistakes: number;
 }
 
-/** (position, spot type) pairs ordered by the EV they cost */
+/** (position, spot type) pairs ordered by the EV they cost; a position is a seat of a table (the heads-up SB is not the 6-max SB) */
 export function weakSpots(list: StoredHand[], limit = 6): WeakSpot[] {
   const map = new Map<string, WeakSpot>();
   for (const h of list)
     for (const d of h.analysis.decisions) {
-      const k = `${d.seat}:${d.spot}`;
-      const w = map.get(k) ?? { seat: d.seat, spot: d.spot, n: 0, totalLoss: 0, avgLoss: 0, mistakes: 0 };
+      const k = `${tableOf(h)}:${d.seat}:${d.spot}`;
+      const w = map.get(k) ?? { table: tableOf(h), seat: d.seat, spot: d.spot, n: 0, totalLoss: 0, avgLoss: 0, mistakes: 0 };
       w.n++;
       w.totalLoss += d.evLoss;
       if (d.grade === "mistake" || d.grade === "blunder") w.mistakes++;
@@ -69,13 +76,19 @@ export function weakSpots(list: StoredHand[], limit = 6): WeakSpot[] {
 
 export const solutionOf = (h: StoredHand) => h.analysis.solution;
 
-/** the solution (stack depth) in which the player made the most mistakes — a practice set uses one solution */
-export function mistakeSolution(list: StoredHand[], seat?: number, spot?: SpotType): string | null {
+/** whether a hand's decision is at `seat` of `table` (no seat: every one) */
+const atSeat = (h: StoredHand, d: DecisionInfo, seat: number | undefined, table: number) => seat === undefined || (d.seat === seat && tableOf(h) === table);
+
+/**
+ * the solution (table and stack depth) in which the player made the most mistakes — a practice set uses one solution.
+ * `seat` is a seat of `table` (default 6 seats).
+ */
+export function mistakeSolution(list: StoredHand[], seat?: number, spot?: SpotType, table = DEFAULT_PLAYERS): string | null {
   const n = new Map<string, number>();
   for (const h of list)
     for (const d of h.analysis.decisions) {
       if (d.grade === "best" || d.grade === "correct") continue;
-      if ((seat !== undefined && d.seat !== seat) || (spot !== undefined && d.spot !== spot)) continue;
+      if (!atSeat(h, d, seat, table) || (spot !== undefined && d.spot !== spot)) continue;
       n.set(solutionOf(h), (n.get(solutionOf(h)) ?? 0) + 1);
     }
   let best: string | null = null;
@@ -85,16 +98,17 @@ export function mistakeSolution(list: StoredHand[], seat?: number, spot?: SpotTy
 
 /**
  * Hands the player got wrong, worst first, as practice questions (each (position, hand) once, all from one solution).
- * A question carries the decision's position key; the practice screen looks the node up from it.
+ * A question carries the decision's position key; the practice screen looks the node up from it. `seat` is a seat of
+ * `table` (default 6 seats).
  */
-export function practiceItems(list: StoredHand[], limit = 30, seat?: number, spot?: SpotType, solution?: string): ReviewItem[] {
+export function practiceItems(list: StoredHand[], limit = 30, seat?: number, spot?: SpotType, solution?: string, table = DEFAULT_PLAYERS): ReviewItem[] {
   const all: DecisionInfo[] = [];
-  const sol = solution ?? mistakeSolution(list, seat, spot);
+  const sol = solution ?? mistakeSolution(list, seat, spot, table);
   for (const h of list)
     for (const d of h.analysis.decisions) {
       if (sol && solutionOf(h) !== sol) continue;
       if (d.grade === "best" || d.grade === "correct") continue;
-      if (seat !== undefined && d.seat !== seat) continue;
+      if (!atSeat(h, d, seat, table)) continue;
       if (spot !== undefined && d.spot !== spot) continue;
       all.push(d);
     }
@@ -123,7 +137,10 @@ const STREET_CARDS: Record<HandStreet, number> = { any: 0, flop: 3, turn: 4, riv
 export const HAND_MIN_LOSSES = [0, 0.2, 0.6, 2];
 
 export interface HandFilter {
+  /** the hero's seat, a seat of `table` */
   seat: number | null;
+  /** the table of `seat` (default 6 seats; REFACTOR_PLAN 3-6) */
+  table?: number;
   /** only hands with at least one decision that is not best/correct */
   mistakesOnly: boolean;
   spot: SpotType | null;
@@ -144,7 +161,7 @@ export function filterHands(list: StoredHand[], f: HandFilter, now: number = Dat
   const minLoss = f.minLoss ?? 0;
   const cards = STREET_CARDS[f.street ?? "any"];
   const out = list.filter((h) => {
-    if (f.seat !== null && h.hand.heroSeat !== f.seat) return false;
+    if (f.seat !== null && (h.hand.heroSeat !== f.seat || tableOf(h) !== (f.table ?? DEFAULT_PLAYERS))) return false;
     if (f.mistakesOnly && !h.analysis.decisions.some((d) => d.grade !== "best" && d.grade !== "correct")) return false;
     if (f.spot !== null && !h.analysis.decisions.some((d) => d.spot === f.spot)) return false;
     if (h.ts < since) return false;

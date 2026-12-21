@@ -107,10 +107,12 @@ describe("normalisation to 6-max seats and bb units", () => {
     expect(n.names.filter(Boolean)).toHaveLength(5);
   });
 
-  it("heads-up: the button is the small blind", () => {
+  it("heads-up: the button is the small blind, on the heads-up table (REFACTOR_PLAN 3-6)", () => {
     const n = norm(H_HEADS_UP);
-    expect(n.heroSeat).toBe(4);
-    expect(n.names[5]).toBe("Villain");
+    expect(n.table).toBe(2);
+    expect(n.heroSeat).toBe(0);
+    expect(n.names).toEqual(["Hero", "Villain"]);
+    expect(n.stacks).toEqual([100, 90]);
     expect(n.bigBlind).toBe(2);
     expect(n.actions[0].bb).toBeCloseTo(3);
     expect(n.heroNet).toBeCloseTo(2 / 2); // wins the big blind (1bb)
