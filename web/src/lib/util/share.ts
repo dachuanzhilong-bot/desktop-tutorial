@@ -41,3 +41,23 @@ export async function shareLink(data: { url: string; title: string }, nav: Share
     return "failed";
   }
 }
+
+export type FileShareOutcome = "shared" | "cancelled" | "download";
+
+/**
+ * Shares a file (the chart picture, docs/17 G20) with the share sheet when `preferSheet` (a touch screen) and the
+ * browser says it can share files; otherwise – or when the sheet fails for another reason than the user closing it –
+ * the caller downloads it.
+ */
+export async function shareFile(file: File, title: string, nav: ShareNavigator, preferSheet: boolean): Promise<FileShareOutcome> {
+  const payload: ShareData = { files: [file], title };
+  if (preferSheet && nav.share && nav.canShare?.(payload)) {
+    try {
+      await nav.share(payload);
+      return "shared";
+    } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") return "cancelled";
+    }
+  }
+  return "download";
+}

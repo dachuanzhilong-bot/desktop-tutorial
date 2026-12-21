@@ -58,6 +58,14 @@
   --fold: #0a5f96;
 }
 
+/* the chart picture (lib/study/chartImage.ts, docs/17 G20): always on white paper, whatever the theme */
+:root {
+  --paper: #ffffff;
+  --paper-ink: #14201b;
+  --paper-muted: #4a5d54;
+  --paper-empty: #e3eae6;
+}
+
 /* patterns (optional, on top of colour) */
 :root[data-pattern="on"] {
   --pat-raise: repeating-linear-gradient(135deg, var(--pat) 0 3px, transparent 3px 7px);
@@ -386,4 +394,24 @@ dialog::backdrop {
   content: attr(data-v);
   font-size: 0.64em;
   font-weight: 600;
+}
+
+/* printing the chart picture (components/ChartExport.tsx): only the picture, on its own page */
+.print-chart {
+  display: none;
+}
+@media print {
+  html[data-print="chart"] body > :not(.print-chart) {
+    display: none !important;
+  }
+  html[data-print="chart"] .print-chart {
+    display: block;
+  }
+  .print-chart img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 100vh;
+    object-fit: contain;
+  }
 }
