@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useImmersive } from "@/components/ShellContext";
 import { SolutionGate } from "@/components/SolutionGate";
 import { Session } from "@/components/practice/Session";
+import { MultiSession } from "@/components/practice/MultiSession";
 import { Setup } from "@/components/practice/Setup";
 import type { PracticeSet, StartConfig } from "@/components/practice/types";
 import { PostSession } from "@/components/postflop/PostSession";
@@ -133,7 +134,19 @@ export default function PracticePage() {
     <MotionConfig reducedMotion="user">
     <SolutionGate grid={false}>
       {(store) =>
-        config?.type === "pre" ? (
+        config?.type === "pre" && (config.tables ?? 1) > 1 ? (
+          <MultiSession
+            key={run}
+            store={store}
+            repo={getRepo()}
+            config={config.config}
+            tables={config.tables ?? 1}
+            onExit={() => {
+              setConfig(null);
+              setRun((r) => r + 1);
+            }}
+          />
+        ) : config?.type === "pre" ? (
           <Session
             key={run}
             store={store}

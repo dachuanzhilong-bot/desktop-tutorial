@@ -27,6 +27,13 @@ import { postflopLink } from "@/lib/postflop/link";
 import { RngPanel, SessionTopBar, TimerBar } from "./SessionParts";
 import { SessionSummary } from "./Summary";
 import type { PracticeConfig } from "./types";
+import type { Result } from "@/lib/practice/session";
+
+/** a table among several at once (docs/17 G19): the screen around it shows the count and finishes; one table has the keyboard */
+export interface TableSlot {
+  keyboard: boolean;
+  onChange: (s: { phase: string; results: Result[] }) => void;
+}
 
 const STEP_MS = 520;
 
@@ -35,7 +42,7 @@ const SPOT_TERM: Partial<Record<SpotType, string>> = { rfi: "rfi", limp: "limp",
 const termsFor = (spot: SpotType) => ["ev", "evLoss", "equity", ...(SPOT_TERM[spot] ? [SPOT_TERM[spot]!] : []), "mixed"];
 
 /** the pre-flop drill: the session (lib/practice/useDrillSession.ts) runs the pre-flop game (lib/practice/preflopDrill.ts); this draws it */
-export function Session({ store, repo, config, onExit, onPostflop }: { store: SolutionStore; repo: Repo; config: PracticeConfig; onExit: () => void; onPostflop?: (c: PostConfig) => void }) {
+export function Session({ store, repo, config, onExit, onPostflop, slot }: { store: SolutionStore; repo: Repo; config: PracticeConfig; onExit: () => void; onPostflop?: (c: PostConfig) => void; slot?: TableSlot }) {
   const { t } = useSettings();
   const reduce = useReducedMotion();
   const m = store.manifest;
@@ -65,8 +72,12 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
     if (l && onPostflop) onPostflop(l);
     return !!l;
   };
-  const ses = useDrillSession(drill, { timer: config.timer, stepMs: STEP_MS, reduceMotion: !!reduce, onExit, handOff });
+  const ses = useDrillSession(drill, { timer: config.timer, stepMs: STEP_MS, reduceMotion: !!reduce, onExit, handOff, keyboard: slot ? slot.keyboard : true });
   const { phase, round, shown, answer, results, pane } = ses;
+  const report = slot?.onChange;
+  useEffect(() => {
+    report?.({ phase, results });
+  }, [report, phase, results]);
   const hintIdx = ses.hint.index;
   const link = flopLink(ses);
 
@@ -138,10 +149,10 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
   const toCall = round?.q ? Math.max(0, stateAt(m, round.q.nodeId).cur - stateAt(m, round.q.nodeId).inv[round.heroSeat]) : 0;
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-2rem)] max-w-md flex-col gap-3" data-phase={phase} data-testid="session">
-      {/* top bar */}
-      <SessionTopBar results={results} onFinish={ses.finish} />
-      {config.title && (
+    <div className={`mx-auto flex max-w-md flex-col gap-3 ${slot ? "w-full" : "min-h-[calc(100dvh-2rem)]"}`} data-phase={phase} data-testid="session">
+      {/* top bar (with several tables, the screen around them has it) */}
+      {!slot && <SessionTopBar results={results} onFinish={ses.finish} />}
+      {!slot && config.title && (
         <p className="-mt-1 text-center text-xs font-semibold text-muted" data-testid="session-title">
           {config.title}
         </p>
@@ -198,7 +209,7 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
                 ses.showHint(i);
               }}
             />
-            <p className="text-center text-xs text-muted">{t("practice.hint")}</p>
+            {!slot && <p className="text-center text-xs text-muted">{t("practice.hint")}</p>}
           </>
         )}
 
@@ -213,6 +224,7 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
             nextLabel={link ? t("practice.toFlop") : config.mode === "hand" && answer.nextNode !== null ? t("common.next") : t("practice.nextHand")}
             approx={t("approx.grading", { depth: m.stack })}
             terms={termsFor(spotType(m, round.q.nodeId))}
+            focusNext={!slot}
           />
         )}
 
@@ -222,7 +234,7 @@ export function Session({ store, repo, config, onExit, onPostflop }: { store: So
               {round.endedWith === Terminal.Fold ? t("term.fold") : round.endedWith === Terminal.Flop ? t("term.flop") : round.endedWith === Terminal.FlopMulti ? t("term.flopMulti") : round.endedWith === Terminal.AllIn ? t("term.allin") : t("term.pruned")}
             </p>
             {/* eslint-disable-next-line jsx-a11y/no-autofocus -- the answer buttons this replaces are gone: move focus here instead of losing it (the result is announced by a live region) */}
-            <button type="button" onClick={ses.next} autoFocus data-testid="hand-end-next" className="min-h-cta w-full rounded-card bg-accent text-lg font-extrabold text-accent-ink">
+            <button type="button" onClick={ses.next} autoFocus={!slot} data-testid="hand-end-next" className="min-h-cta w-full rounded-card bg-accent text-lg font-extrabold text-accent-ink">
               {link ? t("practice.toFlop") : t("practice.nextHand")}
             </button>
           </div>
