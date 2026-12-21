@@ -79,6 +79,50 @@ test.describe("saved positions", () => {
     await expect(page.getByTestId("saved-no-results")).toBeVisible();
   });
 
+  test("a note says it is saved only once it is written", async ({ page }) => {
+    await page.goto("/study/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("save-position").click();
+    await expect(page.getByTestId("save-position")).toHaveAttribute("aria-pressed", "true");
+    await page.goto("/study/saved/");
+    const note = page.getByTestId("saved-note");
+    await expect(note).toBeVisible();
+
+    // a transaction of the test keeps the app's write waiting until `release`
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open("tessera");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            const store = db.transaction("meta", "readwrite").objectStore("meta");
+            const w = window as unknown as { release?: boolean };
+            const hold = () => {
+              if (w.release) return db.close();
+              store.count().onsuccess = hold;
+            };
+            store.count().onsuccess = () => {
+              resolve();
+              hold();
+            };
+          };
+        }),
+    );
+    await note.fill("メモ");
+    await note.blur();
+    const status = page.getByTestId("saved-item").getByRole("status");
+    await page.waitForTimeout(300);
+    await expect(status).toBeEmpty();
+
+    await page.evaluate(() => {
+      (window as unknown as { release?: boolean }).release = true;
+    });
+    await expect(status).toContainText("メモを保存しました");
+    await page.reload();
+    await expect(page.getByTestId("saved-note")).toHaveValue("メモ");
+  });
+
   test("save a position with a note, find it again, open it, and remove it", async ({ page }) => {
     await page.goto("/study/saved/");
     await expect(page.getByTestId("saved-empty")).toBeVisible();

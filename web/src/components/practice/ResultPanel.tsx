@@ -97,6 +97,7 @@ export function ResultPanel({
   nextLabel,
   approx,
   terms = ["ev", "evLoss", "equity"],
+  focusNext = true,
 }: {
   q: Question;
   a: AnswerInfo;
@@ -109,6 +110,8 @@ export function ResultPanel({
   approx?: string;
   /** glossary entries relevant to this question (tap to explain) */
   terms?: string[];
+  /** move the focus to "next" (not at one of several tables, where Enter belongs to the table with the keyboard) */
+  focusNext?: boolean;
 }) {
   const { t } = useSettings();
   const j = a.j;
@@ -192,7 +195,7 @@ export function ResultPanel({
           {pane === "result" ? t("practice.explain") : t("common.back")}
         </button>
         {/* eslint-disable-next-line jsx-a11y/no-autofocus -- the answer buttons this replaces are gone: move focus here instead of losing it (the result is announced by a live region) */}
-        <button type="button" onClick={onNext} autoFocus data-testid="next-hand" className="min-h-cta rounded-card bg-accent text-lg font-extrabold text-accent-ink active:scale-[0.98]">
+        <button type="button" onClick={onNext} autoFocus={focusNext} data-testid="next-hand" className="min-h-cta rounded-card bg-accent text-lg font-extrabold text-accent-ink active:scale-[0.98]">
           {nextLabel}
         </button>
       </div>

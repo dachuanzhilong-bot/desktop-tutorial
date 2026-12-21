@@ -1,8 +1,26 @@
 import { classOfCards, parseCard } from "../postflop/combos";
+import { DEFAULT_PLAYERS } from "../solution/catalog";
+import { seatNames } from "../solution/seats";
 import type { ActionKind, ParsedHand } from "./parse";
 
-/** seat ids match the preflop solution: 0 UTG, 1 HJ, 2 CO, 3 BTN, 4 SB, 5 BB */
+/** seat ids of a 6-seat hand match the 6-seat preflop solution: 0 UTG, 1 HJ, 2 CO, 3 BTN, 4 SB, 5 BB */
 export const SEAT_NAMES = ["UTG", "HJ", "CO", "BTN", "SB", "BB"] as const;
+
+/**
+ * The table a hand is placed on, by the number of players dealt in (REFACTOR_PLAN 3-6): heads-up on the heads-up
+ * table, 3 to 6 players on 6 seats (the early seats empty), 7 to 9 on 9 seats; null for more.
+ */
+export function tableForPlayers(players: number): number | null {
+  if (players === 2) return 2;
+  if (players <= DEFAULT_PLAYERS) return DEFAULT_PLAYERS;
+  return players <= 9 ? 9 : null;
+}
+
+/** a stored hand's table (hands without the field are 6-seat ones: every hand imported before REFACTOR_PLAN 3-6) */
+export const tableOfHand = (h: Pick<NormHand, "table">): number => h.table ?? DEFAULT_PLAYERS;
+
+/** the names of a hand's seat ids ("UTG" … "BB"; heads-up "SB", "BB") */
+export const handSeatNames = (h: Pick<NormHand, "table">): readonly string[] => (tableOfHand(h) === DEFAULT_PLAYERS ? SEAT_NAMES : seatNames(tableOfHand(h)));
 
 export interface NormAction {
   street: number;
@@ -15,6 +33,12 @@ export interface NormAction {
 
 export interface NormHand {
   id: string;
+  /**
+   * seats of the table the hand is placed on (`tableForPlayers`): 2 or 9; absent for 6 (so a 6-seat hand is stored as
+   * before REFACTOR_PLAN 3-6). Seat ids are that table's preflop order: …, the button, SB = n-2, BB = n-1 (heads-up: 0
+   * SB, the button; 1 BB). The arrays by seat id have one entry per seat of the table.
+   */
+  table?: number;
   ts: number;
   /** big blind in the table's currency (bb sizes below are in big blinds) */
   bigBlind: number;
@@ -42,8 +66,8 @@ export interface Unsupported {
 }
 
 /**
- * Convert a parsed hand into hero-centric 6-max seat ids and big-blind units.
- * Hands that cannot be mapped (no hero cards, 7+ players, missing blinds) are returned as `Unsupported`.
+ * Convert a parsed hand into the seat ids of its table (`tableForPlayers`) and big-blind units.
+ * Hands that cannot be mapped (no hero cards, 10+ players, missing blinds) are returned as `Unsupported`.
  */
 export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   const bad = (reason: string): Unsupported => ({ id: h.id, reason });
@@ -53,7 +77,9 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   if (!sbPost || !bbPost) return bad("small or big blind missing");
   const active = h.players.filter((p) => !p.sittingOut);
   if (active.length < 2) return bad("fewer than two active players");
-  if (active.length > 6) return bad("more than six players (only 6-max positions are supported)");
+  const table = tableForPlayers(active.length);
+  if (table === null) return bad("more than nine players (up to 9-max is supported)");
+  const seatIds = Array.from({ length: table }, (_, i) => i);
 
   // seat order after the big blind, clockwise, up to (excluding) the small blind: UTG ... BTN
   const bySeat = [...active].sort((a, b) => a.seat - b.seat);
@@ -68,15 +94,16 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   }
   if (after.length + 2 !== active.length) return bad("could not order the seats");
 
+  // the button is the seat before the small blind (heads-up the small blind itself, and nobody is in `after`)
   const seatOf = new Map<string, number>();
-  seatOf.set(sbPost.player, 4);
-  seatOf.set(bbPost.player, 5);
-  after.forEach((n, i) => seatOf.set(n, 3 - (after.length - 1 - i)));
+  seatOf.set(sbPost.player, table - 2);
+  seatOf.set(bbPost.player, table - 1);
+  after.forEach((n, i) => seatOf.set(n, table - 3 - (after.length - 1 - i)));
   const heroSeat = seatOf.get(h.hero);
   if (heroSeat === undefined) return bad("hero is not an active player");
 
-  const names: (string | null)[] = [null, null, null, null, null, null];
-  const stacks = [0, 0, 0, 0, 0, 0];
+  const names: (string | null)[] = seatIds.map(() => null);
+  const stacks = seatIds.map(() => 0);
   for (const p of active) {
     const s = seatOf.get(p.name)!;
     names[s] = p.name;
@@ -84,8 +111,8 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   }
 
   // chips committed per street per seat (for pot and net result)
-  const committed = [0, 0, 0, 0, 0, 0];
-  const street = [0, 0, 0, 0, 0, 0];
+  const committed = seatIds.map(() => 0);
+  const street = seatIds.map(() => 0);
   for (const p of h.posts) {
     const s = seatOf.get(p.player);
     if (s === undefined) continue;
@@ -93,14 +120,14 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
     // antes are dead money: in the pot but not part of the preflop bet to call
     if (p.kind !== "ante") street[s] += p.amount;
   }
-  const folded = new Array(6).fill(false);
+  const folded = seatIds.map(() => false);
   const actions: NormAction[] = [];
   let curStreet = 0;
   let flop: NormHand["flop"] = null;
   const endStreet = (upTo: number) => {
     // pot when the next street starts (uncalled bets are returned at the end of the hand, handled below)
     if (upTo === 1 && !flop) {
-      const seats = [0, 1, 2, 3, 4, 5].filter((s) => names[s] && !folded[s]);
+      const seats = seatIds.filter((s) => names[s] && !folded[s]);
       const potChips = committed.reduce((x, y) => x + y, 0);
       flop = { seats, pot: potChips / h.bb, stacks: stacks.map((st, s) => (names[s] ? st - committed[s] / h.bb : 0)) };
     }
@@ -108,7 +135,7 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   for (const a of h.actions) {
     if (a.street !== curStreet) {
       endStreet(a.street);
-      for (let s = 0; s < 6; s++) street[s] = 0;
+      street.fill(0);
       curStreet = a.street;
     }
     const s = seatOf.get(a.player);
@@ -148,6 +175,7 @@ export function normalizeHand(h: ParsedHand): NormHand | Unsupported {
   const c2 = parseCard(h.heroCards[1]);
   return {
     id: h.id,
+    ...(table === DEFAULT_PLAYERS ? {} : { table }),
     ts: h.ts,
     bigBlind: h.bb,
     heroSeat,

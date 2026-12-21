@@ -42,10 +42,14 @@ test.describe("table sizes", () => {
     await expect(page.getByTestId("table-2")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("study-sub")).toContainText("ヘッズアップ キャッシュ · 100bb", { timeout: 15_000 });
     await expect(page).toHaveURL(/#d=100&t=2&p=root$/);
-    await expect(page.getByTestId("depth-40")).toHaveCount(0);
     // the small blind (the button) acts first: fold, limp or open 2.5bb
     await expect(page.getByText("SB").first()).toBeVisible();
     await expect(page.getByText("2人・100bb")).toBeVisible();
+    // heads-up has the other depths too; their note says they are rougher
+    await page.getByTestId("depth-40").click();
+    await expect(page.getByTestId("study-sub")).toContainText("ヘッズアップ キャッシュ · 40bb", { timeout: 15_000 });
+    await expect(page).toHaveURL(/#d=40&t=2&p=root$/);
+    await expect(page.getByText(/2人・40bb.*100bb以外はモデルを調整していない/)).toBeVisible();
 
     await page.goto("/practice/");
     await page.getByTestId("table-2").click();

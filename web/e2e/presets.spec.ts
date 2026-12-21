@@ -1,6 +1,7 @@
 /** saved practice setups and practising one kind of board (REFACTOR_PLAN 5-7, docs/17 G2・G10); the stored shape is checked in presets.test.ts */
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { appDbReady } from "./appDb";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -92,6 +93,7 @@ test.describe("saved practice setups", () => {
       start: { type: "post", config: { kind: "spot", scenario, hero: null, streets: [0], rng: false, timer: 0, flop, board: null } },
     });
     // written into the app's own database, as a backup from a device with other data would
+    await appDbReady(page);
     await page.evaluate(
       (list) =>
         new Promise<void>((resolve, reject) => {

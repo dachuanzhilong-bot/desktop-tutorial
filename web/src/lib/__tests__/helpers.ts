@@ -5,6 +5,8 @@ import { decodeChunk, parseManifest } from "../solution/decode";
 import { decodeFlop } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import type { Manifest, NodeSolution } from "../solution/types";
+import { solutionIdWithRake } from "../solution/catalog";
+import { NO_RAKE_KEY } from "../solution/rake";
 
 const DIR = path.resolve(__dirname, "../../../public/solutions/cash6max-100bb");
 
@@ -104,4 +106,14 @@ export function loadNodeFor(depth: number, m: Manifest, id: number): NodeSolutio
 export function loadV2Flop(scenario: string, flop: number): PfFlop {
   const file = path.resolve(__dirname, `fixtures/v2/${scenario}-${flop}.bin.gz`);
   return { ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(file)))), build: `v2-${scenario}-${flop}` };
+}
+
+/**
+ * The shipped solution of a table and depth as `analyzeHand` reads it (REFACTOR_PLAN 3-6: a hand is graded on its own
+ * table's solution). The id comes from the catalog.
+ */
+export function sourceFor(players: number, depth = 100): { manifest: Manifest; node: (id: number) => Promise<NodeSolution> } {
+  const id = solutionIdWithRake(depth, NO_RAKE_KEY, players);
+  const manifest = loadManifestById(id);
+  return { manifest, node: async (n: number) => loadNodeById(id, manifest, n) };
 }

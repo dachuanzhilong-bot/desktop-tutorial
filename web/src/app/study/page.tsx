@@ -21,14 +21,18 @@ import { DEFAULT_SOLUTION } from "@/lib/solution/loader";
 import { DEFAULT_PLAYERS, depthsFor, nearestDepth, TABLES } from "@/lib/solution/catalog";
 import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
 import { ActionKind, Terminal } from "@/lib/solution/types";
+import type { ActionMeta } from "@/lib/solution/types";
 import type { Key } from "@/lib/i18n/ja";
 import { actionCombos, actionMix, actionRange, equityBins, rangeCombosOf, rangeWidth } from "@/lib/study/summary";
 import { preflopBreakdown } from "@/lib/study/breakdown";
 import type { PreflopKind } from "@/lib/study/breakdown";
 import { haptic } from "@/lib/util/haptics";
+import { chartModel } from "@/lib/study/chartImage";
+import { barItemStyle, barLayout, barProps } from "@/lib/util/barLayout";
 import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib/study/links";
 import type { PreflopTarget } from "@/lib/study/links";
 import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
+import { ChartExport } from "@/components/ChartExport";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
@@ -48,6 +52,11 @@ const PREFLOP_KIND_LABEL: Record<PreflopKind, Key> = {
   offsuitBroadway: "bd.offsuitBroadway",
   offsuitOther: "bd.offsuitOther",
 };
+
+/** the label of a next-action button and of the legend of the chart picture: the action with its amount ("コール 2.5") */
+function nextLabel(g: GridAction, a: ActionMeta): string {
+  return `${g.buttonLabel ?? g.label}${a.kind !== ActionKind.Fold && a.to > 0 ? ` ${fmtBB(a.to)}` : ""}`;
+}
 
 function termKey(term: Terminal): Key {
   return term === Terminal.Fold ? "term.fold" : term === Terminal.Flop ? "term.flop" : term === Terminal.FlopMulti ? "term.flopMulti" : "term.allin";
@@ -188,7 +197,23 @@ function Study({ store }: { store: SolutionStore }) {
   // the position being looked at (its link and its name), saved or shared
   const table = m.players.length;
   const posHref = preflopLink(m.stack, pos, selected, table);
+  const bar = barLayout(node.actions.length);
   const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
+  // the chart as a picture (docs/17 G20): the strategy of this decision, whatever the chart shows on screen
+  const chart = () =>
+    sol &&
+    chartModel(
+      sol,
+      actions.map((a, i) => ({ tone: a.tone, label: nextLabel(a, node.actions[i]) })),
+      mix,
+      {
+        title: `${m.players[node.actor]} · ${t(`spot.${spot}` as Key)}`,
+        subtitle: `${cashName(t, table)} · ${t("format.stack", { n: m.stack })}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}`,
+        footer: t("chart.footer", { iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) }),
+      },
+      settings.labels,
+    );
+  const chartFile = `tessera-${table}max-${m.stack}bb-${pos.replace(/[^A-Za-z0-9.-]+/g, "_") || "root"}.png`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -216,7 +241,7 @@ function Study({ store }: { store: SolutionStore }) {
             {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
           </span>
         </div>
-        <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${node.actions.length}, minmax(0, 1fr))` }}>
+        <div className="action-bar grid gap-2" {...barProps(bar)}>
           {node.actions.map((a, i) => {
             const pct = mix[i] !== undefined ? Math.round(mix[i] * 1000) / 10 : null;
             const can = a.child >= 0;
@@ -226,15 +251,13 @@ function Study({ store }: { store: SolutionStore }) {
                 type="button"
                 disabled={!can}
                 data-testid={`next-${a.kind}`}
+                style={barItemStyle(bar, i)}
                 onClick={() => can && go(a.child)}
                 title={a.child === -2 ? t("term.pruned") : a.term !== Terminal.None ? t(termKey(a.term)) : undefined}
                 className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"
                 data-k={actions[i].tone}
               >
-                <span className="text-sm font-extrabold">
-                  {actions[i].buttonLabel ?? actions[i].label}
-                  {a.kind !== ActionKind.Fold && a.to > 0 ? ` ${fmtBB(a.to)}` : ""}
-                </span>
+                <span className="text-sm font-extrabold">{nextLabel(actions[i], a)}</span>
                 <span className="text-xs font-semibold opacity-95">{pct === null ? "…" : `${pct}%`}</span>
                 {!can && <span className="text-[0.62rem] opacity-90">{a.child === -2 ? "—" : t(termKey(a.term))}</span>}
               </button>
@@ -294,6 +317,7 @@ function Study({ store }: { store: SolutionStore }) {
         <ActionLegend actions={actions} />
         <span className="text-xs text-muted">{t("study.longPress")}</span>
       </div>
+      <ChartExport model={chart} fileName={chartFile} />
 
       </div>
       <div className="space-y-4 lg:sticky lg:top-4">
@@ -410,7 +434,7 @@ function Study({ store }: { store: SolutionStore }) {
       </div>
       </div>
       <ApproxNote>
-        {t(table === 2 ? "approx.preflopHeadsUp" : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+        {t(table === 2 ? (m.stack === 100 ? "approx.preflopHeadsUp" : "approx.preflopHeadsUpRough") : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
       </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">
