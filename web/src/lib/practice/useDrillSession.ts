@@ -27,6 +27,8 @@ export interface DrillOptions<Round, Step, O extends AnswerOutcome> {
   onExit: () => void;
   /** asked before going on from an answer or the end of a hand: true when the screen took over (e.g. on to the flop) */
   handOff?: (state: DrillState<Round, Step, O>) => boolean;
+  /** listen to the keyboard (default true); with several tables at once only one table does (docs/17 G19) */
+  keyboard?: boolean;
 }
 
 const NEXT_KEYS = new Set(["enter", " ", "n", "arrowright"]);
@@ -119,7 +121,9 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
   }, [send, deal, ad]);
 
   // keyboard: the question's shortcuts while asking; next / switch the pane after an answer or the end of a hand
+  const keyboard = opts.keyboard ?? true;
   useEffect(() => {
+    if (!keyboard) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
@@ -139,7 +143,7 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [choose, next, togglePane, ad]);
+  }, [choose, next, togglePane, ad, keyboard]);
 
   return { ...state, choose, showHint, next, togglePane, finish, again };
 }
