@@ -27,4 +27,4 @@ export interface PracticeSet {
 import type { PostConfig } from "@/lib/postflop/types";
 
 /** what the setup screen hands over to the practice page */
-export type StartConfig = { type: "pre"; config: PracticeConfig } | { type: "post"; config: PostConfig };
+export type StartConfig = { type: "pre"; config: PracticeConfig; /** tables at once (docs/17 G19), 1 when unset; not saved with a setup */ tables?: number } | { type: "post"; config: PostConfig };

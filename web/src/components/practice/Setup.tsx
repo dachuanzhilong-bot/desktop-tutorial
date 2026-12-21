@@ -28,6 +28,7 @@ import { usePresets } from "@/lib/storage/usePresets";
 import type { PracticeSet, StartConfig } from "./types";
 import { tableName } from "@/lib/i18n/tables";
 
+import { TABLE_CHOICES } from "@/lib/practice/multi";
 const TIMERS = [0, 5, 10, 20];
 
 function Chip({ on, children, onClick, testid }: { on: boolean; children: React.ReactNode; onClick: () => void; testid?: string }) {
@@ -111,6 +112,7 @@ export function Setup({
   const [rng, setRng] = useState(false);
   const [grouped, setGrouped] = useState(false);
   const [timer, setTimer] = useState(0);
+  const [tables, setTables] = useState(1);
   const [fromSolve, setFromSolve] = useState(!!solve);
   const mine = fromSolve && solve ? solve : null;
   // a saved solve starts on the street of its board (a river solve has river decisions only)
@@ -132,11 +134,12 @@ export function Setup({
   const current = (): StartConfig =>
     isPost
       ? { type: "post", config: { kind: mode === "post" ? "through" : "spot", scenario: mine ? solveScenario(mine.id) : scenario, hero, streets: askStreets.length ? askStreets : streetChoices, rng, timer, flop: mine ? 0 : flopFixed, board: mine || flopFixed !== null ? null : board, ...(grouped ? { grouped } : {}) } }
-      : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) } };
+      : { type: "pre", config: { mode: mode as "spot" | "hand", filter, rng, timer, ...(grouped ? { grouped } : {}) }, ...(tables > 1 ? { tables } : {}) };
   /** … and as a setup saves them: one flop by its board, not by its number */
   const toSave = (): PresetStart => {
     const c = current();
-    if (c.type === "pre") return c;
+    // the number of tables is not part of a saved setup
+    if (c.type === "pre") return { type: "pre", config: c.config };
     return { type: "post", config: { ...c.config, flop: flopFixed === null ? null : (flopNames[flopFixed] ?? null), board: c.config.board ?? null } };
   };
   const scenarioIds = useMemo(() => scenarios.map((x) => x.id), [scenarios]);
@@ -389,6 +392,19 @@ export function Setup({
             ))}
           </div>
         </div>
+        {!isPost && (
+          <div className="rounded-card border border-line bg-surface p-3.5">
+            <p className="mb-1 font-bold">{t("practice.tables")}</p>
+            <p className="mb-2 text-xs text-muted">{t("practice.tablesDesc")}</p>
+            <div className="flex gap-1.5">
+              {TABLE_CHOICES.map((n) => (
+                <Chip key={n} on={tables === n} testid={`tables-${n}`} onClick={() => setTables(n)}>
+                  {t("practice.tablesN", { n })}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* a setup is saved for the shipped scenarios (5-7), not for a solve saved on this device (5-10) */}
