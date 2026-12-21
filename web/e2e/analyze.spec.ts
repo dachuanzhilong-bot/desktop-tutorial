@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { H_BAD_3BET, H_CO_OPEN, H_TOURNAMENT, SESSION_STARS } from "../src/lib/__tests__/fixtures/hands";
+import { H_BAD_3BET, H_CO_OPEN, H_HEADS_UP, H_NINE, H_TOURNAMENT, SESSION_STARS } from "../src/lib/__tests__/fixtures/hands";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -44,6 +44,36 @@ test.describe("analyze", () => {
     await expect(page).toHaveURL(/practice\/#set=/);
     await expect(page.getByTestId("session-title")).toContainText("ハンド履歴");
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 20_000 });
+  });
+
+  test("heads-up and nine-player hands are graded on their own tables and named by them (REFACTOR_PLAN 3-6)", async ({ page }) => {
+    await page.goto("/analyze/");
+    await expect(page.getByTestId("hh-file")).toBeAttached();
+    await page.getByTestId("hh-file").setInputFiles({ name: "tables.txt", mimeType: "text/plain", buffer: Buffer.from([H_CO_OPEN, H_HEADS_UP, H_NINE].join("\n\n\n")) });
+    await expect(page.getByTestId("hh-report")).toContainText("新規 3");
+    await expect(page.getByTestId("hh-report")).toContainText("対象外 0");
+    // every hand, not only the ones with mistakes
+    await page.getByRole("button", { name: "ミスのあるハンド" }).click();
+    const hands = page.getByTestId("hh-hand");
+    await expect(hands).toHaveCount(3);
+    // each hand names its seat on its table, and every one has a graded decision
+    await expect(hands.filter({ hasText: "ヘッズアップ SB" })).toHaveCount(1);
+    await expect(hands.filter({ hasText: "9-max UTG+1" })).toHaveCount(1);
+    await expect(page.getByTestId("hh-summary")).toContainText("3");
+
+    // the position filter lists the seats of each table the hands are on
+    await page.getByTestId("hh-f-seat").selectOption({ label: "ヘッズアップ SB" });
+    await expect(hands).toHaveCount(1);
+    await expect(hands.first()).toContainText("ヘッズアップ SB");
+    await page.getByTestId("hh-f-seat").selectOption({ label: "9-max UTG+1" });
+    await expect(hands).toHaveCount(1);
+    await expect(hands.first()).toContainText("9-max UTG+1");
+
+    // the replay of the nine-player hand is on a 9-seat table
+    await hands.first().getByTestId("hh-replay").click();
+    await expect(page.getByTestId("replay")).toBeVisible();
+    await expect(page.getByTestId("replay")).toContainText("UTG+1");
+    await expect(page.getByTestId("replay").getByText("UTG+2", { exact: true })).toBeVisible();
   });
 
   test("a text that is not a PokerStars history is reported, not crashed on", async ({ page }) => {

@@ -364,3 +364,33 @@ Hero collected $1.60 from pot
 *** SUMMARY ***
 Total pot $1.60 | Rake $0 | Jackpot $0 | Bingo $0 | Fortune $0 | Tax $0
 Seat 2: Hero (button) won ($1.60)`;
+
+/** nine players (REFACTOR_PLAN 3-6: graded on the 9-seat solution): the hero opens QQ from UTG+1 and everyone folds */
+export const H_NINE = `PokerStars Hand #230000000011:  Hold'em No Limit ($0.50/$1.00 USD) - 2024/03/07 21:00:00 ET
+Table 'Nova' 9-max Seat #7 is the button
+Seat 1: Pia ($100 in chips)
+Seat 2: Hero ($100 in chips)
+Seat 3: Quin ($100 in chips)
+Seat 4: Rex ($100 in chips)
+Seat 5: Sol ($100 in chips)
+Seat 6: Tam ($100 in chips)
+Seat 7: Uma ($100 in chips)
+Seat 8: Vic ($100 in chips)
+Seat 9: Wes ($100 in chips)
+Vic: posts small blind $0.50
+Wes: posts big blind $1
+*** HOLE CARDS ***
+Dealt to Hero [Qs Qd]
+Pia: folds
+Hero: raises $1.50 to $2.50
+Quin: folds
+Rex: folds
+Sol: folds
+Tam: folds
+Uma: folds
+Vic: folds
+Wes: folds
+Uncalled bet ($1.50) returned to Hero
+Hero collected $2.50 from pot
+*** SUMMARY ***
+Total pot $2.50 | Rake $0`;

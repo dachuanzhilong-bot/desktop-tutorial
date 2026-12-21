@@ -6,10 +6,12 @@ import { classByName } from "../poker/hands";
 import { ActionKind } from "../solution/types";
 import { parseRange, rangePercent } from "../ranges/range";
 import { H_ALLIN, H_BAD_3BET, H_CO_OPEN, H_HEADS_UP, H_ODD_NAMES } from "./fixtures/hands";
-import { loadManifest, loadNode } from "./helpers";
+import { loadManifest, loadNode, sourceFor } from "./helpers";
 
 const m = loadManifest();
 const src = { manifest: m, node: async (id: number) => loadNode(m, id) };
+/** the 100bb solution of the hand's table: heads-up hands are graded on the heads-up solution (REFACTOR_PLAN 3-6) */
+const srcOf = (h: NormHand) => (h.table === 2 ? sourceFor(2) : src);
 const norm = (t: string): NormHand => {
   const r = parseHandHistory(t).hands[0];
   const n = normalizeHand(r);
@@ -82,12 +84,19 @@ describe("analysing a hand against the preflop solution", () => {
     expect(a.flopLink).toBeNull(); // called all-in: no postflop spot to solve (the board came out)
   });
 
-  it("heads-up and short-handed tables follow the tree through the empty seats", async () => {
-    const hu = await analyzeHand(src, norm(H_HEADS_UP));
+  it("heads-up hands are graded on the heads-up solution; short-handed tables follow the tree through the empty seats", async () => {
+    const hu = await analyzeHand(sourceFor(2), norm(H_HEADS_UP));
     expect(hu.status).toBe("ok");
+    expect(hu.solution).toBe("cash2max-100bb");
     expect(hu.decisions).toHaveLength(1);
-    expect(hu.decisions[0].seat).toBe(4);
+    expect(hu.decisions[0].seat).toBe(0);
     expect(hu.decisions[0].spot).toBe("rfi");
+    // a raise to 3bb is the tree's 2.5bb open
+    expect(hu.decisions[0].chosenKind).toBe(ActionKind.Raise);
+    // on the 6-seat solution its seat ids would mean other seats: not graded there
+    const wrong = await analyzeHand(src, norm(H_HEADS_UP));
+    expect(wrong.status).toBe("skipped");
+    expect(wrong.decisions).toEqual([]);
     const five = await analyzeHand(src, norm(H_ODD_NAMES));
     // BB flats a button open after a limp: the line has a limp the solution does not contain -> partial
     expect(["partial", "skipped", "ok"]).toContain(five.status);
@@ -115,7 +124,7 @@ describe("aggregation", () => {
     const list: StoredHand[] = [];
     for (const t of texts) {
       const hand = norm(t);
-      list.push({ id: hand.id, site: "pokerstars", ts: hand.ts, importedAt: 0, hand, analysis: await analyzeHand(src, hand) });
+      list.push({ id: hand.id, site: "pokerstars", ts: hand.ts, importedAt: 0, hand, analysis: await analyzeHand(srcOf(hand), hand) });
     }
     const s = summarize(list);
     expect(s.hands).toBe(4);
@@ -127,6 +136,7 @@ describe("aggregation", () => {
     const w = weakSpots(list);
     expect(w[0].spot).toBe("vsOpen");
     expect(w[0].seat).toBe(3);
+    expect(w[0].table).toBe(6);
     expect(w[0].mistakes).toBeGreaterThanOrEqual(1);
 
     const items = practiceItems(list);
@@ -137,14 +147,16 @@ describe("aggregation", () => {
     const worstFirst = filterHands(list, { seat: null, mistakesOnly: false, spot: null, sort: "loss" });
     expect(worstFirst[0].id).toBe("230000000002");
     expect(filterHands(list, { seat: null, mistakesOnly: true, spot: null, sort: "recent" }).every((h) => h.analysis.evLoss > 0)).toBe(true);
-    expect(filterHands(list, { seat: 4, mistakesOnly: false, spot: null, sort: "loss" }).map((h) => h.id).sort()).toEqual(["230000000003", "230000000004"]);
+    // a seat is a seat of a table: the 6-seat SB, and the heads-up SB (seat 0 of the heads-up table; REFACTOR_PLAN 3-6)
+    expect(filterHands(list, { seat: 4, mistakesOnly: false, spot: null, sort: "loss" }).map((h) => h.id).sort()).toEqual(["230000000003"]);
+    expect(filterHands(list, { seat: 0, table: 2, mistakesOnly: false, spot: null, sort: "loss" }).map((h) => h.id)).toEqual(["230000000004"]);
   });
 
   it("filters by period, EV loss and street, and gives the EV loss as a part of the pot (REFACTOR_PLAN 5-6)", async () => {
     const list: StoredHand[] = [];
     for (const t of [H_CO_OPEN, H_BAD_3BET, H_ALLIN, H_HEADS_UP]) {
       const hand = norm(t);
-      list.push({ id: hand.id, site: "pokerstars", ts: hand.ts, importedAt: 0, hand, analysis: await analyzeHand(src, hand) });
+      list.push({ id: hand.id, site: "pokerstars", ts: hand.ts, importedAt: 0, hand, analysis: await analyzeHand(srcOf(hand), hand) });
     }
     const all = { seat: null, mistakesOnly: false, spot: null, sort: "recent" as const };
     const ids = (f: Parameters<typeof filterHands>[1], now?: number) => filterHands(list, f, now).map((h) => h.id).sort();
