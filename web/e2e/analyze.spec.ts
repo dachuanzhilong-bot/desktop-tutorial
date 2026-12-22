@@ -93,6 +93,28 @@ test.describe("analyze", () => {
     await expect(page.getByTestId("hh-hand")).toHaveCount(0);
   });
 
+  test("a hand stored without a time is imported again only when the file gives its time", async ({ page }) => {
+    const file = (when: string) => ({ name: "one.txt", mimeType: "text/plain", buffer: Buffer.from(H_CO_OPEN.replace(" - 2024/03/02 20:15:01 ET", when)) });
+    const report = page.getByTestId("hh-report");
+    await page.goto("/analyze/");
+    // stored with ts 0, as the hands before 10:00 were until 2026-12-21
+    await page.getByTestId("hh-file").setInputFiles(file(""));
+    await expect(report).toContainText("新規 1");
+    // still no time in the file: nothing to gain, so it is not counted as new every time
+    await page.getByTestId("hh-file").setInputFiles(file(""));
+    await expect(report).toContainText("新規 0");
+    await expect(report).toContainText("取り込み済み 1");
+    // the same hand with its time replaces the stored one
+    await page.getByTestId("hh-file").setInputFiles(file(" - 2024/03/02 5:31:21 ET"));
+    await expect(report).toContainText("新規 1");
+    await page.getByRole("button", { name: "ミスのあるハンド" }).click();
+    await expect(page.getByTestId("hh-hand")).toHaveCount(1);
+    await expect(page.getByTestId("hh-hand")).toContainText("2024");
+    await page.getByTestId("hh-file").setInputFiles(file(" - 2024/03/02 5:31:21 ET"));
+    await expect(report).toContainText("新規 0");
+    await expect(report).toContainText("取り込み済み 1");
+  });
+
   test("a text that is not a PokerStars history is reported, not crashed on", async ({ page }) => {
     await page.goto("/analyze/");
     await page.getByText("テキストを貼り付ける").click();
