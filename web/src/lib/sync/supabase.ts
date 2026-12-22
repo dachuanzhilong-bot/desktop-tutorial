@@ -64,7 +64,11 @@ export class SupabaseAuth {
     } catch {
       /* not json */
     }
-    if (!res.ok) throw new AuthError(json?.msg ?? json?.error_description ?? json?.message ?? `auth ${res.status}`);
+    if (!res.ok) {
+      const msg = json?.msg ?? json?.error_description ?? json?.message ?? `auth ${res.status}`;
+      // a server that is down or busy has not refused anything: only an answer about the login itself is an AuthError
+      throw res.status >= 500 || res.status === 429 ? new Error(msg) : new AuthError(msg);
+    }
     return json;
   }
 
@@ -109,7 +113,7 @@ export class SupabaseAuth {
       const j = await this.post("/auth/v1/token?grant_type=refresh_token", { refresh_token: s.refreshToken });
       return this.save(j, s.email);
     } catch (e) {
-      // a rejected refresh token means the session is gone; a network error (TypeError from fetch) keeps it for the next try
+      // a rejected refresh token means the session is gone; a network error or a server that is down keeps it for the next try
       if (e instanceof AuthError) this.store?.removeItem(SESSION_KEY);
       throw e;
     }

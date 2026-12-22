@@ -69,13 +69,27 @@ export class IdbRepo implements Repo {
   constructor() {
     this.db = open();
   }
-  private async store(name: string, mode: IDBTransactionMode = "readonly") {
+  /** a store to read from (writes go through `write`) */
+  private async store(name: string) {
     const db = await this.db;
-    return db.transaction(name, mode).objectStore(name);
+    return db.transaction(name, "readonly").objectStore(name);
+  }
+  /**
+   * One write transaction on `name`, done when it is committed. A request that succeeded is not yet a save: with a
+   * full disk the transaction is aborted afterwards (`abort`, without an `error` event of any request).
+   */
+  private async write(name: string, change: (store: IDBObjectStore) => void): Promise<void> {
+    const db = await this.db;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(name, "readwrite");
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error ?? new Error("the write was aborted"));
+      change(tx.objectStore(name));
+    });
   }
   async addAttempt(a: Attempt) {
     const { id: _ignore, ...rest } = a;
-    await wrap((await this.store("attempts", "readwrite")).add(rest));
+    await this.write("attempts", (s) => s.add(rest));
   }
   async allAttempts() {
     return wrap((await this.store("attempts")).getAll()) as Promise<Attempt[]>;
@@ -93,13 +107,13 @@ export class IdbRepo implements Repo {
     return wrap((await this.store("srs")).getAll()) as Promise<SrsItem[]>;
   }
   async putSrs(item: SrsItem) {
-    await wrap((await this.store("srs", "readwrite")).put(item));
+    await this.write("srs", (s) => s.put(item));
   }
   async getMeta<T>(key: string) {
     return (await wrap((await this.store("meta")).get(key))) as T | undefined;
   }
   async setMeta<T>(key: string, value: T) {
-    await wrap((await this.store("meta", "readwrite")).put(value, key));
+    await this.write("meta", (s) => s.put(value, key));
   }
   async exportAll(): Promise<ExportBlob> {
     const meta: Record<string, unknown> = {};
@@ -126,7 +140,7 @@ export class IdbRepo implements Repo {
     return report;
   }
   async putSolve(s: SavedSolve) {
-    await wrap((await this.store("solves", "readwrite")).put(s));
+    await this.write("solves", (store) => store.put(s));
   }
   async listSolves() {
     const all = (await wrap((await this.store("solves")).getAll())) as SavedSolve[];
@@ -136,26 +150,22 @@ export class IdbRepo implements Repo {
     return (await wrap((await this.store("solves")).get(id))) as SavedSolve | undefined;
   }
   async deleteSolve(id: string) {
-    await wrap((await this.store("solves", "readwrite")).delete(id));
+    await this.write("solves", (s) => s.delete(id));
   }
   async putRange(r: SavedRange) {
-    await wrap((await this.store("ranges", "readwrite")).put(r));
+    await this.write("ranges", (s) => s.put(r));
   }
   async listRanges() {
     const all = (await wrap((await this.store("ranges")).getAll())) as SavedRange[];
     return all.sort((a, b) => b.ts - a.ts);
   }
   async deleteRange(id: string) {
-    await wrap((await this.store("ranges", "readwrite")).delete(id));
+    await this.write("ranges", (s) => s.delete(id));
   }
   async putHands(list: StoredHand[]) {
     if (!list.length) return;
-    const db = await this.db;
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction("hands", "readwrite");
-      for (const h of list) tx.objectStore("hands").put(h);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+    await this.write("hands", (s) => {
+      for (const h of list) s.put(h);
     });
   }
   async listHands() {
@@ -163,13 +173,13 @@ export class IdbRepo implements Repo {
     return all.sort((a, b) => b.ts - a.ts);
   }
   async deleteHand(id: string) {
-    await wrap((await this.store("hands", "readwrite")).delete(id));
+    await this.write("hands", (s) => s.delete(id));
   }
   async clearHands() {
-    await wrap((await this.store("hands", "readwrite")).clear());
+    await this.write("hands", (s) => s.clear());
   }
   async clear() {
-    for (const n of ["attempts", "srs", "meta", "solves", "ranges", "hands"]) await wrap((await this.store(n, "readwrite")).clear());
+    for (const n of ["attempts", "srs", "meta", "solves", "ranges", "hands"]) await this.write(n, (s) => s.clear());
   }
 }
 

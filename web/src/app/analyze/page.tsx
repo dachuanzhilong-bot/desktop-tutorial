@@ -101,7 +101,9 @@ function Analyze({ store }: { store: SolutionStore }) {
     const tick = timeSlicer();
     try {
       const repo = getRepo();
-      const have = new Set((await repo.listHands()).map((h) => h.id));
+      // the stored hands and their times. One without a time (ts 0: hands before 10:00 were read that way until
+      // 2026-12-21) is imported again when the file gives its time
+      const have = new Map((await repo.listHands()).map((h) => [h.id, h.ts]));
       const blocks: string[] = [];
       for (const f of files) {
         const b = splitHandBlocks(f.text);
@@ -115,9 +117,9 @@ function Analyze({ store }: { store: SolutionStore }) {
       for (let i = 0; i < blocks.length && !cancelled.current; i++) {
         const h = parseHandBlock(blocks[i]);
         if ("reason" in h) skip(h.reason);
-        else if (have.has(h.id)) rep.dup++;
+        else if (have.has(h.id) && (have.get(h.id) || !h.ts)) rep.dup++;
         else {
-          have.add(h.id);
+          have.set(h.id, h.ts);
           todo.push(h);
         }
         if (i % 50 === 0) setBusy({ stage: "read", done: i, total: blocks.length });

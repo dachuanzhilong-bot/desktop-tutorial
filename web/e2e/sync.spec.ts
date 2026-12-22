@@ -132,7 +132,7 @@ test.describe("login and cloud sync", () => {
     await page.getByRole("radio", { name: "English" }).click();
     await page.getByRole("button", { name: /Sync now|今すぐ同期/ }).click();
     await expect.poll(() => srv.tables.user_settings.length, { timeout: 15_000 }).toBe(1);
-    expect(srv.tables.user_settings[0].data.lang).toBe("en");
+    expect((srv.tables.user_settings[0].data as { lang?: unknown }).lang).toBe("en");
 
     // the session survives a reload and can be ended
     await page.reload();
