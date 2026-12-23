@@ -95,9 +95,14 @@ function Study({ store }: { store: SolutionStore }) {
   const known = useRef("");
   const manifest = useLatest(m);
   useEffect(() => {
-    const apply = () => {
-      known.current = location.hash;
-      const want = parsePreflopHash(location.hash);
+    const apply = (e?: HashChangeEvent) => {
+      // A change from outside is read from its event and written again: Next copies each write of ours to the address once
+      // more a moment later, and that copy of the old address may have landed on the new one, or be about to (the last
+      // write wins). A page opened with its address has nothing on its way, and writes nothing (see below).
+      const hash = e ? new URL(e.newURL).hash : location.hash;
+      if (e) replaceHash(hash);
+      known.current = hash;
+      const want = parsePreflopHash(hash);
       // the game, the table and the depth the address asks for, where they are shipped; otherwise the ones in use
       const toGame = want.game ?? gameRef.current;
       const toTable = want.players !== null && tableOf(want.players, toGame) === want.players ? want.players : tableOf(playersRef.current, toGame);
