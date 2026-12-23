@@ -889,6 +889,7 @@ export const en: Record<Key, string> = {
   "table.hint": "Number of seats of the preflop solution. Postflop solutions are 6-max only.",
   "depth.label": "Stack depth",
   "depth.hint": "Effective stack (bb) of the preflop solution. Only 100bb has been tuned: the other depths are rougher approximations (especially 20-40bb and 200bb). Postflop solutions exist for 100bb and a few spots at 40bb.",
+  "depth.mttHint": "Effective stack (bb) once the antes are paid. The model was tuned to published levels at 25-50bb: the other depths are rougher approximations. Postflop solutions exist for cash games only.",
   "depth.option": "{n}bb",
   "depth.loading": "Loading…",
   "rake.label": "Rake",

@@ -20,14 +20,14 @@ export function DepthPicker({ className = "", onTable }: { className?: string; /
         {t("depth.label")}
         {loading ? <span className="ml-2 text-xs font-normal" role="status">{t("depth.loading")}</span> : null}
       </p>
-      <div role="radiogroup" aria-labelledby="depth-label" className={`grid gap-1 rounded-card bg-surface p-1 ${depths.length > 5 ? "grid-cols-3" : "grid-cols-5"}`} data-testid="depth-picker">
+      <div role="radiogroup" aria-labelledby="depth-label" className="grid grid-cols-5 gap-1 rounded-card bg-surface p-1" data-testid="depth-picker">
         {depths.map((d) => (
           <button key={d} type="button" role="radio" aria-checked={depth === d} data-testid={`depth-${d}`} onClick={() => setDepth(d)} className={`min-h-tap rounded-control text-sm font-bold ${depth === d ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
             {t("depth.option", { n: d })}
           </button>
         ))}
       </div>
-      <p className="mt-1 text-xs text-muted">{t("depth.hint")}</p>
+      <p className="mt-1 text-xs text-muted">{t(game === "mtt" ? "depth.mttHint" : "depth.hint")}</p>
       {/* only where the depth has solutions with two or more rakes (none today) */}
       <RakePicker className="mt-3" />
     </div>
