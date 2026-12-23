@@ -291,7 +291,10 @@ impl<'a> Builder<'a> {
             2 => c.four_bet_mult * st.cur,
             _ => c.stack,
         };
-        size = round_half(size);
+        // the first raise is the configured size (2.3bb stays 2.3bb, REFACTOR_PLAN 5-13); the computed ones go to the half bb
+        if st.level > 0 {
+            size = round_half(size);
+        }
         if size >= c.stack * c.jam_threshold && st.level >= 2 || size >= c.stack - 1e-3 {
             size = c.stack;
         }
@@ -617,26 +620,36 @@ pub fn act_name(k: u8) -> &'static str {
 }
 
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
-    // position keys (`find_key`): the 3-bets are named by their size; a line the tree does not have is left out.  Every
-    // table has the first-in lines; the lines after them are those of six seats.
+    // position keys (`find_key`) at the configured sizes (`f32` prints 3.0 as "3", like the position keys); a line the tree
+    // does not have is left out.  Every table has the first-in lines; the lines after them are those of the last six seats
+    // (at a bigger table once the seats in front of them have folded).
     let n = pf.cfg.seats;
     let names = seat_names(n);
     let mut lines: Vec<(String, String)> =
         (0..n - 1).map(|i| (format!("{} RFI", names[i]), if i == 0 { "root".to_string() } else { vec!["F"; i].join("-") })).collect();
-    let six: [(&str, &str); 10] = [
-        ("BB vs SB limp", "F-F-F-F-C"),
-        ("BB vs SB open", "F-F-F-F-R3"),
-        ("BB vs BTN open", "F-F-F-R2.5-F"),
-        ("BB vs CO open", "F-F-R2.5-F-F"),
-        ("BB vs UTG open", "R2.5-F-F-F-F"),
-        ("BTN vs UTG open", "R2.5-F-F"),
-        ("BTN open vs SB 3bet", "F-F-F-R2.5-R11-F"),
-        ("BTN open vs SB 3bet 9", "F-F-F-R2.5-R9-F"),
-        ("BTN open vs BB 3bet", "F-F-F-R2.5-F-R11"),
-        ("BTN open vs BB 3bet 9", "F-F-F-R2.5-F-R9"),
-    ];
-    if n == 6 {
-        lines.extend(six.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+    if n >= 6 {
+        let front = "F-".repeat(n - 6);
+        let first = &names[n - 6];
+        let (open, sb_open) = (format!("R{}", pf.cfg.open), format!("R{}", pf.cfg.sb_open));
+        for (name, key) in [
+            ("BB vs SB limp".to_string(), "F-F-F-F-C".to_string()),
+            ("BB vs SB open".to_string(), format!("F-F-F-F-{}", sb_open)),
+            ("BB vs BTN open".to_string(), format!("F-F-F-{}-F", open)),
+            ("BB vs CO open".to_string(), format!("F-F-{}-F-F", open)),
+            (format!("BB vs {} open", first), format!("{}-F-F-F-F", open)),
+            (format!("BTN vs {} open", first), format!("{}-F-F", open)),
+        ] {
+            lines.push((name, format!("{}{}", front, key)));
+        }
+        // the button's answers to the blinds' 3-bets, the normal (bigger) size first
+        for (who, line, after) in [("SB", format!("{}F-F-F-{}", front, open), "-F"), ("BB", format!("{}F-F-F-{}-F", front, open), "")] {
+            let Some(node) = find_key(pf, &line) else { continue };
+            let raises: Vec<f32> = pf.meta[node].actions.iter().filter(|a| a.0 == 2).map(|a| a.1).collect();
+            for (i, to) in raises.iter().rev().enumerate() {
+                let size = if i == 0 { String::new() } else { format!(" {}", to) };
+                lines.push((format!("BTN open vs {} 3bet{}", who, size), format!("{}-R{}{}", line, to, after)));
+            }
+        }
     }
     // heads-up (REFACTOR_PLAN 3-6): the small blind (the button) opens or limps; the big blind 3-bets out of position.
     // The keys follow the configured sizes (`f32` prints 3.0 as "3", like the position keys).
