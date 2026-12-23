@@ -17,11 +17,14 @@ test.describe("table sizes", () => {
     await page.getByTestId("table-9").click();
     await expect(page.getByTestId("table-9")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("study-sub")).toContainText("9-max キャッシュ · 100bb", { timeout: 15_000 });
-    // the 9-seat table has 100bb only
     await expect(page.getByTestId("depth-100")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("depth-40")).toHaveCount(0);
     await expect(page).toHaveURL(/#d=100&t=9&p=root$/);
     await expect(page.locator(".cell")).toHaveCount(169);
+    // it has the other depths too; their note says they are rougher
+    await page.getByTestId("depth-40").click();
+    await expect(page.getByTestId("study-sub")).toContainText("9-max キャッシュ · 40bb", { timeout: 15_000 });
+    await expect(page).toHaveURL(/#d=40&t=9&p=root$/);
+    await expect(page.getByText(/9人・40bb.*より粗い近似/)).toBeVisible();
 
     // an address of a 9-seat position: UTG has folded, UTG+1 acts
     await page.goto("/study/#d=100&t=9&p=F");

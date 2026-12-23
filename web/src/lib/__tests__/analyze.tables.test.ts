@@ -103,7 +103,15 @@ describe("the table a hand is placed on", () => {
     expect(normalizeHand(r)).toMatchObject({ reason: "more than nine players (up to 9-max is supported)" });
   });
 
-  it("a 9-seat hand far from the 9-seat solution's 100bb is not graded, with a reason", async () => {
+  it("a 9-seat hand is graded at the depth nearest its stack", async () => {
+    const a = await analyzeHand(sourceFor(9, 40), norm(ring(9, 40, 2, "240000000006")));
+    expect(a.solution).toBe("cash9max-40bb");
+    expect(a.status).toBe("ok");
+    // seat 2 of the table is seat id 1 (UTG+1)
+    expect(a.decisions.map((d) => [d.seat, d.spot])).toEqual([[1, "rfi"]]);
+  });
+
+  it("a hand far from the depth of the solution it is given is not graded, with a reason", async () => {
     expect(MAX_DEPTH_RATIO).toBe(1.5);
     const n = norm(ring(9, 40, 2, "240000000004"));
     const a = await analyzeHand(sourceFor(9), n);

@@ -7,7 +7,7 @@ import { RakePicker } from "./RakePicker";
 import { TablePicker } from "./TablePicker";
 
 /** the game and the table size of the preflop solution where there is a choice, its effective stack (the depths shipped for
- *  that table), and its rake where there is a choice */
+ *  that table: 20 / 40 / 60 / 100 / 200 bb at every cash table), and its rake where there is a choice */
 export function DepthPicker({ className = "", onTable }: { className?: string; /** after the user picks another table */ onTable?: (players: number) => void }) {
   const { t } = useSettings();
   const { depth, players, game, setDepth, loading } = useSolutionStore();
