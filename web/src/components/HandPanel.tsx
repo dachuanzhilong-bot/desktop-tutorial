@@ -25,8 +25,8 @@ export function StatBars({ stats, actions, best }: { stats: { freq: number; ev: 
         const ev = stats[i].ev;
         return (
           <li key={i}>
-            <div className="flex items-baseline justify-between gap-2 text-sm">
-              <span className="font-semibold">
+            <div className="flex items-baseline justify-between gap-1 text-sm">
+              <span className="font-semibold" data-testid="stat-name">
                 {a.label}
                 {best === i && (
                   <span className="ml-1 text-accent-text" aria-label={t("practice.best")}>
@@ -34,9 +34,9 @@ export function StatBars({ stats, actions, best }: { stats: { freq: number; ev: 
                   </span>
                 )}
               </span>
-              <span className="tabular-nums">
+              <span className="shrink-0 whitespace-nowrap tabular-nums">
                 <b>{Math.round(f * 100)}%</b>
-                <span className="ml-1.5 text-xs text-muted">
+                <span className="ml-1.5 text-xs text-muted" data-testid="stat-ev">
                   {ev >= 0 ? "+" : "−"}
                   {Math.abs(ev).toFixed(2)}
                 </span>

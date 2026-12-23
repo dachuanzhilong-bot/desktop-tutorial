@@ -107,10 +107,10 @@ export function LockPanel({ d, actions, selected, inFilter, seat, locked, busy, 
 
       <div className="space-y-2">
         {actions.map((a, i) => (
-          <label key={i} className="grid grid-cols-[5.5rem_1fr_3rem] items-center gap-2 text-sm">
+          <label key={i} className="grid grid-cols-[7rem_1fr_3rem] items-center gap-2 text-sm">
             <span className="flex items-center gap-1.5 font-semibold">
               <span className="seg inline-block h-3.5 w-3.5 shrink-0 rounded-sm" data-k={a.tone} aria-hidden />
-              <span className="truncate">{a.label}</span>
+              <span className="truncate" data-testid={`lock-label-${i}`}>{a.label}</span>
             </span>
             <input
               type="range"

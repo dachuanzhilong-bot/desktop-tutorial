@@ -175,6 +175,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
             lastAction={lastAction}
             heroCards={round.cards}
             potLabel={potLabel}
+            small={Boolean(answered)}
           />
         </div>
       )}

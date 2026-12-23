@@ -5,6 +5,7 @@ import { IconDice, IconMerge, IconTimer } from "@/components/icons";
 import { DEFAULT_FILTER, PracticeFilter } from "@/lib/practice/sampler";
 import { HAND_FILTERS, HandFilterId } from "@/lib/poker/hands";
 import { ReviewCard } from "@/components/practice/ReviewCard";
+import { BoardKindSelect } from "@/components/postflop/BoardKindSelect";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { useSettings } from "@/lib/settings";
 import { ApproxNote } from "@/components/ApproxNote";
@@ -12,7 +13,6 @@ import { solutionIdWithRake } from "@/lib/solution/catalog";
 import { useSolutionStore } from "@/lib/solution/context";
 import { seatNames } from "@/lib/solution/seats";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
-import { GROUPS } from "@/lib/postflop/report";
 import type { Key } from "@/lib/i18n/ja";
 import type { PfScenario } from "@/lib/postflop/loader";
 import { loadIndex } from "@/lib/postflop/loader";
@@ -20,7 +20,6 @@ import { PlayingCard } from "@/components/PlayingCard";
 import { cardOf } from "@/lib/postflop/combos";
 import { solveScenario } from "@/lib/practice/position";
 import type { SavedSolve } from "@/lib/storage/types";
-import { boardChoices } from "@/lib/postflop/boardFilter";
 import type { BoardFilter } from "@/lib/postflop/boardFilter";
 import { postConfigOf, PRESET_NAME_MAX } from "@/lib/storage/presets";
 import type { PracticePreset, PresetPre, PresetStart } from "@/lib/storage/presets";
@@ -106,7 +105,6 @@ export function Setup({
   const [hero, setHero] = useState<0 | 1 | null>(null);
   const [streets, setStreets] = useState<number[]>([0, 1, 2]);
   const [board, setBoard] = useState<BoardFilter | null>(null);
-  const boards = useMemo(() => boardChoices(flopNames), [flopNames]);
   const isPost = mode === "postSpot" || mode === "post";
   const [filter, setFilter] = useState<PracticeFilter>({ ...DEFAULT_FILTER, ...initial });
   const [rng, setRng] = useState(false);
@@ -277,28 +275,10 @@ export function Setup({
               </button>
             </div>
           )}
-          {!mine && flopFixed === null && boards.length > 0 && (
+          {!mine && flopFixed === null && flopNames.length > 0 && (
             <label className="block">
               <span className="mb-1.5 block text-sm font-semibold">{t("practice.boardKind")}</span>
-              <select
-                data-testid="practice-board"
-                value={board ? `${board.by}.${board.key}` : ""}
-                onChange={(e) => setBoard(boards.find((b) => `${b.filter.by}.${b.filter.key}` === e.target.value)?.filter ?? null)}
-                className="min-h-tap w-full rounded-control border border-line bg-surface px-3 text-sm"
-              >
-                <option value="">{t("practice.boardAll", { n: flopNames.length })}</option>
-                {GROUPS.map((by) => (
-                  <optgroup key={by} label={t(`rep.by.${by}` as Key)}>
-                    {boards
-                      .filter((b) => b.filter.by === by)
-                      .map((b) => (
-                        <option key={b.filter.key} value={`${by}.${b.filter.key}`}>
-                          {t("practice.boardCount", { label: t(`rep.${by}.${b.filter.key}` as Key), n: b.n })}
-                        </option>
-                      ))}
-                  </optgroup>
-                ))}
-              </select>
+              <BoardKindSelect flops={flopNames} value={board} onChange={setBoard} testid="practice-board" className="w-full" />
             </label>
           )}
           <div>

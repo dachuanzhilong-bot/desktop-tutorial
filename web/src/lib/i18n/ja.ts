@@ -512,7 +512,7 @@ export const ja = {
   "rep.paired.no": "ペアなし",
   "rep.open": "Studyで開く",
   "practice.post": "ポストフロップ",
-  "practice.mode.post": "ポストフロップ通し",
+  "practice.mode.post": "ポストフロップ 通し",
   "practice.mode.postDesc": "フロップからリバーまで、相手も解どおりに動く",
   "practice.mode.postSpot": "ポストフロップ スポット",
   "practice.mode.postSpotDesc": "ポストフロップの局面を1手ずつ",

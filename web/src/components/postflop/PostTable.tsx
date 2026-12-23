@@ -53,11 +53,13 @@ export function PostTable({ seats, hero, board, pot, streetInv, stacks, actor, l
       </AnimatePresence>
     </div>
   );
+  // beside the seat (the opponent) and the hole cards (the hero): between the seat and the board they were under the cards
   const chip = (p: 0 | 1, top: boolean) =>
     streetInv[p] > 0 && folded !== p ? (
       <motion.div
         key={`${p}-${streetInv[p]}`}
-        className={`absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs font-bold text-white ${top ? "top-[31%]" : "bottom-[24%] translate-x-[7.5rem]"}`}
+        data-testid={`post-bet-${p}`}
+        className={`absolute left-1/2 z-10 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs font-bold text-white translate-x-[3.25rem] ${top ? "top-[17%]" : "bottom-[24%]"}`}
         initial={reduce ? false : { y: top ? -30 : 30, opacity: 0, scale: 0.6 }}
         animate={{ y: 0, opacity: 1, scale: 1 }}
         transition={{ type: "spring", stiffness: 260, damping: 24 }}
