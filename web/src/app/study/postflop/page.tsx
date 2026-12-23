@@ -114,6 +114,18 @@ function PostflopStudy() {
     if (target.number !== null) setNodeId(target.number);
   }, []);
 
+  // the row of flops is wider than the screen: a flop chosen by a link or a saved position (or cut off by the edge) is
+  // brought to its middle. Only the row moves (scrollIntoView could move the page too)
+  const flopRow = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = flopRow.current;
+    const chosen = row?.querySelector('[aria-selected="true"]');
+    if (!row || !chosen) return;
+    const r = row.getBoundingClientRect();
+    const c = chosen.getBoundingClientRect();
+    if (c.left < r.left || c.right > r.right) row.scrollLeft += c.left + c.width / 2 - (r.left + r.width / 2);
+  }, [flopIdx]);
+
   const haveFlop = loaded?.key === flopKey;
   useEffect(() => {
     if (!scenario || haveFlop) return;
@@ -235,7 +247,7 @@ function PostflopStudy() {
             setNodeId(0);
           }}
         />
-        <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="listbox" aria-label={t("pf.flop")}>
+        <div ref={flopRow} className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="listbox" aria-label={t("pf.flop")}>
           {index.flops.map((f, i) => {
             const cards = f.split(" ");
             return (

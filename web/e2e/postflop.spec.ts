@@ -115,6 +115,29 @@ test.describe("postflop study", () => {
     await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
   });
 
+  test("the chosen flop is in view in the row of flops", async ({ page }) => {
+    // the last flop of the first 21 ("Ac Kd 4h") is far outside the row's start; the page itself must not move
+    await page.goto("/study/postflop/#s=srp-btn-bb&p=AcKd4h@root");
+    const chosen = page.getByTestId("flop-20");
+    await expect(chosen).toHaveAttribute("aria-selected", "true");
+    await expect(chosen).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    // a flop cut off by the row's edge comes into view when it is chosen, and one in view stays where it is
+    const x = async (id: string) => Math.round((await page.getByTestId(id).boundingBox())!.x);
+    const row = page.getByRole("listbox");
+    await row.evaluate((e) => {
+      e.scrollLeft += e.querySelector('[data-testid="flop-5"]')!.getBoundingClientRect().left - e.getBoundingClientRect().left + 30;
+    });
+    await expect(page.getByTestId("flop-5")).not.toBeInViewport({ ratio: 1 });
+    // (not click(), which scrolls the row itself)
+    await page.getByTestId("flop-5").dispatchEvent("click");
+    await expect(page.getByTestId("flop-5")).toBeInViewport({ ratio: 1 });
+    const before = await x("flop-5");
+    await page.getByTestId("flop-6").dispatchEvent("click");
+    await expect(page.getByTestId("flop-6")).toBeInViewport({ ratio: 1 });
+    expect(await x("flop-5")).toBe(before);
+  });
+
   test("every shipped scenario opens on its flop with its own player to act (REFACTOR_PLAN 3-5)", async ({ page }) => {
     test.setTimeout(240_000);
     const index = JSON.parse(readFileSync(path.resolve(__dirname, "../public/postflop/index.json"), "utf8")) as { flops: string[]; scenarios: { id: string; oop: string }[] };
