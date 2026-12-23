@@ -15,6 +15,8 @@
 //!     The two "class" matrices hold `P * s` for each side so a showdown is two mat-vecs.
 //!   * A node's `rake` leaves the pot before it is paid out (`pot - rake` replaces `pot` above), so the
 //!     payouts add up to `pot - rake` (REFACTOR_PLAN 3-2; 0 everywhere but the preflop showdowns with rake).
+//!   * A node's `dead` chips (antes) are part of `pot` and of nobody's `inv`: they were paid before the hand's first
+//!     decision, so they are no part of anybody's result (REFACTOR_PLAN 5-13; 0 everywhere but the games with antes).
 //!
 //! Multi-player CFR has no Nash guarantee, but is zero-sum overall and behaves
 //! well in practice (see docs/07-preflop-model.md).  For two players this is
@@ -54,11 +56,15 @@ pub struct Node {
     pub aggressor: Option<usize>,
     /// chips the house takes from the pot at this terminal (`rake::amount`); 0 at decision nodes and without rake
     pub rake: f32,
+    /// chips that are in the pot from the start and that nobody counts as his own (the antes of a tournament,
+    /// `preflop::Config::ante`); 0 without antes
+    pub dead: f32,
 }
 
 impl Node {
+    /// what everybody has put in and the dead chips (`x + 0.0 == x`: without antes the pot is the one before they existed)
     pub fn pot(&self) -> f32 {
-        self.inv.iter().sum()
+        self.inv.iter().sum::<f32>() + self.dead
     }
 }
 

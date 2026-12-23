@@ -25,7 +25,7 @@ import { saveDraft } from "@/lib/solve/draft";
 import { newId } from "@/lib/util/id";
 import { timeSlicer } from "@/lib/util/yield";
 import { depthOf, nearestDepth } from "@/lib/solution/loader";
-import { DEFAULT_PLAYERS, playersOf, rakeOf } from "@/lib/solution/catalog";
+import { DEFAULT_GAME, DEFAULT_PLAYERS, gameOfId, playersOf, rakeOf } from "@/lib/solution/catalog";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useSolutionStore } from "@/lib/solution/context";
 import { SPOT_TYPES } from "@/lib/solution/types";
@@ -130,7 +130,7 @@ function Analyze({ store }: { store: SolutionStore }) {
       // own table (normalize.ts: heads-up, 6 or 9 seats) and graded on that table's solution, whichever table is
       // selected (REFACTOR_PLAN 3-6)
       const rake = rakeOf(store.manifest.id);
-      const home = playersOf(store.manifest.id) === DEFAULT_PLAYERS ? store : await getStore(nearestDepth(depthOf(store.manifest.id)), rake, DEFAULT_PLAYERS);
+      const home = playersOf(store.manifest.id) === DEFAULT_PLAYERS && gameOfId(store.manifest.id) === DEFAULT_GAME ? store : await getStore(nearestDepth(depthOf(store.manifest.id)), rake, DEFAULT_PLAYERS);
       let batch: StoredHand[] = [];
       const flush = async () => {
         if (!batch.length) return;

@@ -10,11 +10,11 @@ import { useSettings } from "@/lib/settings";
  */
 export function RakePicker({ className = "" }: { className?: string }) {
   const { t } = useSettings();
-  const { depth, players, rake, setRake } = useSolutionStore();
-  const choices = rakeChoices(depth, players);
+  const { depth, players, game, rake, setRake } = useSolutionStore();
+  const choices = rakeChoices(depth, players, game);
   if (choices.length < 2) return null;
   // the rake of the solution in use (a rake the depth does not have falls back to its solution without rake)
-  const current = rakeOf(solutionIdWithRake(depth, rake, players));
+  const current = rakeOf(solutionIdWithRake(depth, rake, players, game));
   return (
     <div className={className}>
       <p className="mb-1 text-sm font-semibold text-muted" id="rake-label">

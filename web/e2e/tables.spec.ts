@@ -37,6 +37,34 @@ test.describe("table sizes", () => {
     await expect(page.getByTestId("table-6")).toHaveAttribute("aria-checked", "true");
   });
 
+  // Next writes the address Study has just written once more a moment later (its router's copy). An address followed in
+  // between was overwritten by it: the page stayed where it was, or showed the new position under the old address.
+  for (const order of ["after", "before"] as const) {
+    test(`an address followed while Study's own is being written is not lost (Next writes ${order} the hashchange)`, async ({ page }) => {
+      await page.goto("/study/#d=40&t=9&p=root");
+      await expect(page.getByTestId("study-sub")).toContainText("9-max キャッシュ · 40bb", { timeout: 15_000 });
+      await page.evaluate((early) => {
+        const write = history.replaceState;
+        let done = false;
+        history.replaceState = function (state: unknown, title: string, url?: string | URL | null) {
+          write.call(history, state, title, url);
+          if (done || (state as { __NA?: boolean } | null)?.__NA || !String(url).endsWith("p=F")) return;
+          done = true; // Study has written the position it opened: the user goes elsewhere before Next's copy
+          const old = history.state as object | null;
+          location.hash = "#d=40&p=root";
+          if (early) write.call(history, { ...old, __NA: true }, "", url);
+        };
+        location.hash = "#d=100&t=9&p=F";
+      }, order === "before");
+      await expect(page.getByTestId("study-sub")).toContainText("6-max キャッシュ · 40bb", { timeout: 15_000 });
+      await expect(page).toHaveURL(/#d=40&p=root$/);
+      // and it stays: nothing is still on its way
+      await page.waitForTimeout(500);
+      await expect(page).toHaveURL(/#d=40&p=root$/);
+      await expect(page.getByTestId("table-6")).toHaveAttribute("aria-checked", "true");
+    });
+  }
+
   test("Study and Practice open the heads-up table under its own name", async ({ page }) => {
     await page.goto("/study/");
     await page.waitForSelector(".cell");

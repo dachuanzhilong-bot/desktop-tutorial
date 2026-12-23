@@ -5,21 +5,23 @@ import { dueReview, REVIEW_SET_ID } from "@/lib/practice/review";
 import type { PracticeSet } from "@/components/practice/types";
 import type { ReviewGroup } from "@/lib/practice/review";
 import { useSettings } from "@/lib/settings";
-import { DEFAULT_PLAYERS, depthOf, playersOf } from "@/lib/solution/catalog";
+import { DEFAULT_GAME, DEFAULT_PLAYERS, depthOf, gameOfId, playersOf } from "@/lib/solution/catalog";
 import { getRepo } from "@/lib/storage/idb";
 import type { SrsItem } from "@/lib/practice/srs";
 import { useNow } from "@/lib/util/hooks";
-import { tableName } from "@/lib/i18n/tables";
+import { tableTagOf } from "@/lib/i18n/tables";
 
 /**
  * "Today's review": the spaced-repetition items that are due, with a one-tap start. A round is a question list stored
  * under `practiceSet:review`, the same kind of list Analyze prepares, which the Practice screen starts at once.
  */
 /** a review group's solution as its button names it: its depth, and its table when that is not 6 seats ("9-max 100",
- * "Heads-up 100") */
-function depthText(id: string, t: Parameters<typeof tableName>[0]): string {
-  const n = playersOf(id);
-  return n === DEFAULT_PLAYERS ? String(depthOf(id)) : `${tableName(t, n)} ${depthOf(id)}`;
+ * "Heads-up 100", "Tournament 40") */
+const depthText = (id: string, t: Parameters<typeof tableTagOf>[0]): string => `${tableTagOf(t, id)} ${depthOf(id)}`.trim();
+/** the same for the tests: "100", "9max-100", "mtt-40" */
+function depthKey(id: string): string {
+  if (gameOfId(id) !== DEFAULT_GAME) return `${gameOfId(id)}-${depthOf(id)}`;
+  return `${playersOf(id) === DEFAULT_PLAYERS ? "" : `${playersOf(id)}max-`}${depthOf(id)}`;
 }
 
 export function ReviewCard({ className = "", onStartSet }: { className?: string; onStartSet?: (s: PracticeSet) => void }) {
@@ -60,7 +62,7 @@ export function ReviewCard({ className = "", onStartSet }: { className?: string;
           <button
             key={g.solution}
             type="button"
-            data-testid={`review-go-${playersOf(g.solution) === DEFAULT_PLAYERS ? "" : `${playersOf(g.solution)}max-`}${depthOf(g.solution)}`}
+            data-testid={`review-go-${depthKey(g.solution)}`}
             onClick={() => void start(g)}
             className={`min-h-tap-lg w-full rounded-control px-4 font-bold ${i === 0 ? "bg-accent text-accent-ink" : "border border-line bg-surface-2"}`}
           >

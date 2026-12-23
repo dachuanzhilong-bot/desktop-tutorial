@@ -13,6 +13,9 @@ export interface RawManifest {
   blinds: [number, number];
   /** only in a solution with rake (REFACTOR_PLAN 3-2): {"pct":5,"cap":3}, cap null = no cap */
   rake?: unknown;
+  /** only in a tournament solution (REFACTOR_PLAN 5-13): "mtt", and the antes of all the seats together in bb */
+  game?: string;
+  ante?: number;
   info?: Record<string, unknown>;
   chunks: string[];
   /** [actor, reach, chunk, actions[[kind, to, child, term]]] */
@@ -48,6 +51,7 @@ export function parseManifest(raw: RawManifest): Manifest {
     stack: raw.stack,
     blinds: raw.blinds,
     rake: readRake(raw.rake),
+    ...(raw.ante ? { ante: raw.ante } : {}),
     info: raw.info ?? {},
     chunks: raw.chunks,
     nodes,

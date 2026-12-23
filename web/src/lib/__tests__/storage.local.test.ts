@@ -66,7 +66,7 @@ describe("settings schema", () => {
   it("upgrades a Phase 1–8 settings object (no version) keeping the user's choices", () => {
     const v1 = { lang: "en", theme: "light", palette: "cvd", pattern: true, labels: false, deck4: false, textScale: 1.15, haptics: false, dailyGoal: 50, depth: 40, onboarded: true };
     // every choice kept; `rake` (REFACTOR_PLAN 3-2) and `players` (3-6) did not exist then and read as no rake, 6 seats
-    expect(upgrade(SETTINGS_SCHEMA, v1)).toEqual({ ...v1, rake: "0", players: 6 });
+    expect(upgrade(SETTINGS_SCHEMA, v1)).toEqual({ ...v1, rake: "0", players: 6, game: "cash" });
   });
   it("schema 3 turns the chart patterns on once (old default off); a later 'off' is kept", () => {
     expect(upgrade(SETTINGS_SCHEMA, { pattern: false })!.pattern).toBe(true);

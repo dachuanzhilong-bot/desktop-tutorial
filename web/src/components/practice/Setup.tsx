@@ -8,7 +8,7 @@ import { ReviewCard } from "@/components/practice/ReviewCard";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { useSettings } from "@/lib/settings";
 import { ApproxNote } from "@/components/ApproxNote";
-import { DEFAULT_PLAYERS, solutionIdWithRake } from "@/lib/solution/catalog";
+import { solutionIdWithRake } from "@/lib/solution/catalog";
 import { useSolutionStore } from "@/lib/solution/context";
 import { seatNames } from "@/lib/solution/seats";
 import { SPOT_TYPES, SpotType } from "@/lib/solution/types";
@@ -26,7 +26,7 @@ import { postConfigOf, PRESET_NAME_MAX } from "@/lib/storage/presets";
 import type { PracticePreset, PresetPre, PresetStart } from "@/lib/storage/presets";
 import { usePresets } from "@/lib/storage/usePresets";
 import type { PracticeSet, StartConfig } from "./types";
-import { tableName } from "@/lib/i18n/tables";
+import { tableTag } from "@/lib/i18n/tables";
 
 import { TABLE_CHOICES } from "@/lib/practice/multi";
 const TIMERS = [0, 5, 10, 20];
@@ -90,7 +90,7 @@ export function Setup({
   solve?: Pick<SavedSolve, "id" | "title" | "board" | "exploit"> | null;
 }) {
   const { t } = useSettings();
-  const { depth, rake, players } = useSolutionStore();
+  const { depth, rake, players, game } = useSolutionStore();
   const presets = usePresets();
   const [naming, setNaming] = useState(false);
   const [presetName, setPresetName] = useState("");
@@ -161,7 +161,7 @@ export function Setup({
       if (flopFixed !== null && flopNames[flopFixed]) parts.push(flopNames[flopFixed]);
       else if (board) parts.push(t(`rep.${board.by}.${board.key}` as Key));
     } else {
-      parts.push(players === DEFAULT_PLAYERS ? `${depth}bb` : `${tableName(t, players)} ${depth}bb`);
+      parts.push(`${tableTag(t, players, game)} ${depth}bb`.trim());
       if (filter.seats.length) parts.push(filter.seats.map((i) => seats[i]).join("/"));
       if (mode === "spot" && filter.spots.length === 1) parts.push(t(`spot.${filter.spots[0]}` as Key));
     }
@@ -171,7 +171,7 @@ export function Setup({
     const name = presetName.trim();
     if (!name) return;
     try {
-      await presets.save({ name, solution: isPost ? null : solutionIdWithRake(depth, rake, players), start: toSave() });
+      await presets.save({ name, solution: isPost ? null : solutionIdWithRake(depth, rake, players, game), start: toSave() });
       setPresetMsg(t("practice.presetSaved", { name }));
       setNaming(false);
     } catch {

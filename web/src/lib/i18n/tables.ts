@@ -1,3 +1,5 @@
+import { DEFAULT_GAME, DEFAULT_PLAYERS, gameOfId, playersOf } from "../solution/catalog";
+import type { Game } from "../solution/catalog";
 import type { Key } from "./ja";
 
 type T = (key: Key, params?: Record<string, string | number>) => string;
@@ -7,5 +9,10 @@ type T = (key: Key, params?: Record<string, string | number>) => string;
 
 /** "9-max", "ヘッズアップ" */
 export const tableName = (t: T, n: number): string => (n === 2 ? t("format.headsUp") : t("format.table", { n }));
-/** "6-max キャッシュ", "ヘッズアップ キャッシュ" */
-export const cashName = (t: T, n: number): string => (n === 2 ? t("format.cashHeadsUp") : t("format.cash", { n }));
+/** "6-max キャッシュ", "ヘッズアップ キャッシュ", "9-max トーナメント" */
+export const gameName = (t: T, n: number, game: Game): string => (game === "mtt" ? t("format.mtt", { n }) : n === 2 ? t("format.cashHeadsUp") : t("format.cash", { n }));
+/** what tells a solution's table from the usual one in front of a depth or a seat: "" for the 6-seat cash game, "9-max",
+ *  "ヘッズアップ", "トーナメント" (which has one table size, REFACTOR_PLAN 5-13) */
+export const tableTag = (t: T, n: number, game: Game = DEFAULT_GAME): string => (game === "mtt" ? t("game.mtt") : n === DEFAULT_PLAYERS ? "" : tableName(t, n));
+/** `tableTag` of a solution id */
+export const tableTagOf = (t: T, id: string | undefined): string => tableTag(t, playersOf(id), gameOfId(id));

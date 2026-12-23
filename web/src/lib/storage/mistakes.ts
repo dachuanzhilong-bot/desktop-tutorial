@@ -61,10 +61,10 @@ export async function resolveStudyHref(a: Attempt, src: StudySources): Promise<s
       const onRiver = flop.version === 3 && src.river && parts && parts.flop === flopKey(flop.board) && (await lineAvailable(src.river, flop, parts.line));
       return onRiver ? postflopLink(where.scenario, a.pos) : null;
     }
-    // a pre-flop record of a depth that is not shipped has no link; the link opens the record's table (REFACTOR_PLAN 3-6)
+    // a pre-flop record of a depth that is not shipped has no link; the link opens the record's game and table (REFACTOR_PLAN 3-6)
     const e = solutionEntry(a.solution);
     if (e === undefined) return null;
-    return currentPreflopNode(await src.manifest(a.solution), a) === null ? null : preflopLink(e.stack, a.pos, a.hand, e.players);
+    return currentPreflopNode(await src.manifest(a.solution), a) === null ? null : preflopLink(e.stack, a.pos, a.hand, e.players, e.game);
   } catch {
     return null;
   }

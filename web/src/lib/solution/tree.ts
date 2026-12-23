@@ -13,13 +13,15 @@ export const SEATS = seatNames(6) as readonly string[];
 export const SB_SEAT = sbSeat(SEATS.length);
 export const BB_SEAT = bbSeat(SEATS.length);
 
-/** the table before the first action: the blinds posted by the last two seats (manifest.players gives the table size) */
-export function initialState(m: Pick<Manifest, "blinds" | "players">): PublicState {
+/** the table before the first action: the blinds posted by the last two seats (manifest.players gives the table size), and
+ *  the antes of a tournament hand in the pot (REFACTOR_PLAN 5-13) */
+export function initialState(m: Pick<Manifest, "blinds" | "players" | "ante">): PublicState {
   const n = m.players.length;
   const inv = new Array<number>(n).fill(0);
   inv[sbSeat(n)] = m.blinds[0];
   inv[bbSeat(n)] = m.blinds[1];
-  return { inv, folded: new Array<boolean>(n).fill(false), pot: m.blinds[0] + m.blinds[1], cur: m.blinds[1], level: 0, lastRaiser: null, callers: [], limped: false };
+  const dead = m.ante ?? 0;
+  return { inv, folded: new Array<boolean>(n).fill(false), pot: m.blinds[0] + m.blinds[1] + dead, ...(dead ? { dead } : {}), cur: m.blinds[1], level: 0, lastRaiser: null, callers: [], limped: false };
 }
 
 /** apply one action of `actor` to a public state (pure) */
@@ -44,7 +46,7 @@ export function applyAction(s: PublicState, actor: number, a: ActionMeta): Publi
       lastRaiser = actor;
       callers = [];
   }
-  return { inv, folded, pot: inv.reduce((x, y) => x + y, 0), cur, level, lastRaiser, callers, limped };
+  return { inv, folded, pot: inv.reduce((x, y) => x + y, s.dead ?? 0), ...(s.dead ? { dead: s.dead } : {}), cur, level, lastRaiser, callers, limped };
 }
 
 /** nodes from the root to `id` inclusive */

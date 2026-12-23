@@ -18,8 +18,8 @@ describe("study links", () => {
     expect(preflopLink(100, "F-F-R2.5", 14, 9)).toBe("/study/#d=100&t=9&p=F-F-R2.5&h=14");
     expect(preflopHash(100, "root", null, 9)).toBe("#d=100&t=9&p=root");
     expect(preflopHash(100, "root", null, 6)).toBe("#d=100&p=root");
-    expect(parsePreflopHash("#d=100&t=9&p=F-F-R2.5&h=14")).toEqual({ depth: 100, players: 9, pos: "F-F-R2.5", number: null, hand: 14 });
-    expect(parsePreflopHash("#t=9&p=root")).toEqual({ depth: null, players: 9, pos: "root", number: null, hand: null });
+    expect(parsePreflopHash("#d=100&t=9&p=F-F-R2.5&h=14")).toEqual({ depth: 100, players: 9, game: "cash", pos: "F-F-R2.5", number: null, hand: 14 });
+    expect(parsePreflopHash("#t=9&p=root")).toEqual({ depth: null, players: 9, game: null, pos: "root", number: null, hand: null });
     expect(isPositionHref(preflopLink(100, "F-F-R2.5", null, 9))).toBe(true);
     expect(postflopLink("srp-btn-bb", "9s6d3c@X-B1.75-C/Td")).toBe("/study/postflop/#s=srp-btn-bb&p=9s6d3c@X-B1.75-C/Td");
     expect(postflopHash("srp-btn-bb", "9s6d3c@root")).toBe("#s=srp-btn-bb&p=9s6d3c@root");
@@ -27,11 +27,11 @@ describe("study links", () => {
 
   it("reads them back, and reads (but never writes) the addresses that held numbers", () => {
     // an address with a depth and no table is a 6-seat one (every address written before REFACTOR_PLAN 3-6)
-    expect(parsePreflopHash("#d=60&p=F-F-R2.5&h=14")).toEqual({ depth: 60, players: 6, pos: "F-F-R2.5", number: null, hand: 14 });
-    expect(parsePreflopHash("d=100&p=root")).toEqual({ depth: 100, players: 6, pos: "root", number: null, hand: null });
-    expect(parsePreflopHash("")).toEqual({ depth: null, players: null, pos: null, number: null, hand: null });
-    expect(parsePreflopHash("#d=x&h=169&n=-1")).toEqual({ depth: null, players: null, pos: null, number: null, hand: null });
-    expect(parsePreflopHash("#d=40&n=12")).toEqual({ depth: 40, players: 6, pos: null, number: 12, hand: null }); // written before position keys
+    expect(parsePreflopHash("#d=60&p=F-F-R2.5&h=14")).toEqual({ depth: 60, players: 6, game: "cash", pos: "F-F-R2.5", number: null, hand: 14 });
+    expect(parsePreflopHash("d=100&p=root")).toEqual({ depth: 100, players: 6, game: "cash", pos: "root", number: null, hand: null });
+    expect(parsePreflopHash("")).toEqual({ depth: null, players: null, game: null, pos: null, number: null, hand: null });
+    expect(parsePreflopHash("#d=x&h=169&n=-1")).toEqual({ depth: null, players: null, game: null, pos: null, number: null, hand: null });
+    expect(parsePreflopHash("#d=40&n=12")).toEqual({ depth: 40, players: 6, game: "cash", pos: null, number: 12, hand: null }); // written before position keys
     expect(parsePostflopHash("#s=srp-btn-bb&p=9s6d3c@X-B1.75-C/Td")).toEqual({ solve: null, scenario: "srp-btn-bb", pos: "9s6d3c@X-B1.75-C/Td", flopNumber: null, number: null });
     expect(parsePostflopHash("#solve=abc")).toMatchObject({ solve: "abc", scenario: null, pos: null });
     expect(parsePostflopHash("#s=srp-btn-bb&f=2&n=0")).toEqual({ solve: null, scenario: "srp-btn-bb", pos: null, flopNumber: 2, number: 0 });

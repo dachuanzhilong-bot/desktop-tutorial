@@ -15,16 +15,22 @@ mkdirSync(dst, { recursive: true });
 
 /**
  * What the app's catalog (lib/solution/catalog.ts) knows of a solution without opening it, taken from its manifest:
- *   game     "cash" – the preflop solver makes cash games only (no ICM or antes); the manifest has no field for it yet
+ *   game     "cash", or "mtt" when the manifest says so (REFACTOR_PLAN 5-13: antes, chip EV); a cash manifest has no field
  *   players  number of seats (manifest.players: the seat names)
  *   stack    effective stack in bb (manifest.stack)
  *   rake     the rake it was solved with (manifest.rake, REFACTOR_PLAN 3-2: {pct, cap}); only when the manifest has one,
  *            so a solution without rake gets the entry it had before rake existed
+ *   ante     the antes of all the seats together in bb (manifest.ante), only for "mtt"
  */
 function catalogEntry(manifest) {
   if (!Array.isArray(manifest.players) || !manifest.players.length) throw new Error(`manifest ${manifest.id}: no players`);
   if (typeof manifest.stack !== "number" || !(manifest.stack > 0)) throw new Error(`manifest ${manifest.id}: no stack`);
-  const entry = { game: "cash", players: manifest.players.length, stack: manifest.stack };
+  const game = manifest.game ?? "cash";
+  if (game !== "cash" && game !== "mtt") throw new Error(`manifest ${manifest.id}: unknown game ${JSON.stringify(manifest.game)}`);
+  if (game === "mtt" ? !(typeof manifest.ante === "number" && manifest.ante > 0) : manifest.ante !== undefined)
+    throw new Error(`manifest ${manifest.id}: a ${game} solution with ante ${JSON.stringify(manifest.ante)}`);
+  const entry = { game, players: manifest.players.length, stack: manifest.stack };
+  if (game === "mtt") entry.ante = manifest.ante;
   if (manifest.rake !== undefined) {
     const { pct, cap } = manifest.rake;
     if (!(typeof pct === "number" && pct > 0 && pct < 100) || !(cap === null || (typeof cap === "number" && cap >= 0)))

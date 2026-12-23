@@ -57,6 +57,39 @@ describe("a catalog with a 6-seat and a 9-seat table (as 3-6 ships)", () => {
   });
 });
 
+describe("a catalog with tournament solutions (REFACTOR_PLAN 5-13)", () => {
+  const mtt = (players: number, stack: number): IndexEntry => ({ ...e(`mtt${players}max-${stack}bb`, players, stack), game: "mtt", ante: 1 });
+  const c = makeCatalog([mtt(9, 30), e("cash6max-100bb", 6, 100), e("cash6max-20bb", 6, 20), mtt(9, 100), e("cash9max-100bb", 9, 100), mtt(9, 15)]);
+
+  it("keeps the games apart: a cash question never gets a tournament solution", () => {
+    expect(c.games).toEqual(["cash", "mtt"]);
+    expect(c.tables).toEqual([6, 9]);
+    expect(c.tablesFor("mtt")).toEqual([9]);
+    expect(c.depths).toEqual([20, 100]);
+    expect(c.depthsFor(9)).toEqual([100]);
+    expect(c.depthsFor(9, "mtt")).toEqual([15, 30, 100]);
+    expect(c.solutionId(100, "0", 9)).toBe("cash9max-100bb");
+    expect(c.solutionId(30, "0", 9)).toBe("cash9max-100bb");
+    expect(c.rakeOptions(100, 9)).toEqual([{ pct: 0, cap: null }]);
+  });
+
+  it("a tournament has one table: every size asks for it", () => {
+    expect(c.tableOf(6, "mtt")).toBe(9);
+    expect(c.solutionId(30, "0", 6, "mtt")).toBe("mtt9max-30bb");
+    expect(c.nearestDepth(40, 6, "mtt")).toBe(30);
+    expect(c.solutionId(100, "5/3", 9, "mtt")).toBe("mtt9max-100bb");
+  });
+
+  it("knows the antes; a game it has no solution of is a cash game", () => {
+    expect(c.entry("mtt9max-30bb")).toMatchObject({ game: "mtt", ante: 1, players: 9 });
+    expect(c.entry("cash9max-100bb")).toMatchObject({ game: "cash", ante: 0 });
+    expect(c.gameOf("mtt")).toBe("mtt");
+    expect(c.gameOf("spin")).toBe("cash");
+    expect(makeCatalog([e("cash6max-100bb", 6, 100)]).gameOf("mtt")).toBe("cash");
+    expect(() => makeCatalog([{ ...e("x", 6, 100), game: "spin" }])).toThrow(/unknown game/);
+  });
+});
+
 describe("a catalog without a 6-seat table", () => {
   it("asks for its first table", () => {
     const c = makeCatalog([e("cash9max-100bb", 9, 100), e("cash2max-100bb", 2, 100)]);

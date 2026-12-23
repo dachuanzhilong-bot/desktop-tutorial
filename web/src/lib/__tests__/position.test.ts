@@ -225,7 +225,7 @@ describe("a record with a position key stays on its position when the node ids c
     expect(href).not.toMatch(/[#&]n=/);
     // the Study screen reads the link and looks the key up in the manifest it has loaded
     const want = parsePreflopHash(href!.slice("/study/".length));
-    expect(want).toEqual({ depth: 100, players: 6, pos: a.pos, number: null, hand: HAND });
+    expect(want).toEqual({ depth: 100, players: 6, game: "cash", pos: a.pos, number: null, hand: HAND });
     expect(preflopTarget(m, want)).toBe(NODE);
     expect(preflopTarget(renumbered.m, want)).toBe(renumbered.map(NODE));
     expect(preflopTarget(renumbered.m, want)).not.toBe(NODE);

@@ -76,6 +76,16 @@ impl Realization {
     pub fn heads_up() -> Self {
         Realization { ip_mean: -0.189, ip_slope: 1.29, oop_mean: -0.274, oop_slope: 0.30, ..Realization::default() }
     }
+
+    /// Pots with antes (REFACTOR_PLAN 5-13, `docs/07` §2 "トーナメントの係数"): in position the line fitted to solved flops
+    /// (`heads_up`); out of position a steeper line set by hand so that the big blind's folds come near published levels.
+    /// With either of the other two lines he never folded to a 2bb open: the antes make his price so good (18% of the pot)
+    /// that the weakest hands' realisation, which hardly matters without antes, decides everything.  The realisation also
+    /// falls away from 1 at smaller stack-to-pot ratios (`spr_scale` 2), for the shallow stacks tournaments are played at;
+    /// the in-position line is `heads_up`'s, rescaled to be the same as there at 40bb (stack-to-pot ratio 6).
+    pub fn tournament() -> Self {
+        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None }
+    }
 }
 
 /// "playability" of a hand class in [0,1]: suitedness, connectedness, high cards.
@@ -153,9 +163,21 @@ pub struct Config {
     pub rake_pct: f32,
     /// at most this many bb of rake (`rake::NO_CAP` = no cap)
     pub rake_cap: f32,
+    /// REFACTOR_PLAN 5-13: the antes of a tournament hand in bb, all seats together (1 = the usual "big blind ante"); 0 = a
+    /// cash game. Dead money: it is in the pot from the start and no part of a player's result, whoever paid it, and
+    /// `stack` is what each player has once it is paid.
+    pub ante: f32,
 }
 
 impl Config {
+    /// the id of the solution (docs/03): `cash<seats>max-<bb>bb`, with antes `mtt<seats>max-<bb>bb` (`-a<bb>` when they are not
+    /// the usual 1bb in all), and the rake's part
+    pub fn solution_id(&self) -> String {
+        let game = if self.ante > 0.0 { "mtt" } else { "cash" };
+        let ante = if self.ante > 0.0 && self.ante != 1.0 { format!("-a{}", self.ante) } else { String::new() };
+        format!("{}{}max-{}bb{}{}", game, self.seats, self.stack.round() as i64, ante, crate::rake::id_suffix(self.rake_pct, self.rake_cap))
+    }
+
     /// the defaults of an n-seat table: heads-up the small blind (the button) opens 2.5bb and the realisation is
     /// `Realization::heads_up` (REFACTOR_PLAN 3-6, the owner's decision of 2026-12-16/17); any other size is `default()`
     /// with `seats = n`, so the 6 and 9 seat solutions are unchanged
@@ -165,6 +187,12 @@ impl Config {
         } else {
             Config { seats: n, ..Config::default() }
         }
+    }
+
+    /// the defaults of a tournament hand at `n` seats with `ante` bb of antes in all and `stack` bb behind (REFACTOR_PLAN
+    /// 5-13): opens to 2bb up to 40bb deep and 2.3bb deeper (the small blind to 3bb), `Realization::tournament`
+    pub fn tournament(n: usize, stack: f32, ante: f32) -> Self {
+        Config { seats: n, stack, ante, open: if stack <= 40.0 { 2.0 } else { 2.3 }, real: Realization::tournament(), ..Config::default() }
     }
 }
 
@@ -187,6 +215,7 @@ impl Default for Config {
             real: Realization::default(),
             rake_pct: 0.0,
             rake_cap: crate::rake::NO_CAP,
+            ante: 0.0,
         }
     }
 }
@@ -256,6 +285,11 @@ fn round_half(x: f32) -> f32 {
 }
 
 impl<'a> Builder<'a> {
+    /// the pot: what everybody has put in, and the antes (`x + 0.0 == x`, so without them nothing changes)
+    fn pot(&self, st: &St) -> f32 {
+        st.inv.iter().sum::<f32>() + self.cfg.ante
+    }
+
     fn raise_to(&self, st: &St, p: usize) -> Option<f32> {
         let c = self.cfg;
         if st.level >= 4 || st.cur >= c.stack - 1e-3 {
@@ -273,7 +307,10 @@ impl<'a> Builder<'a> {
             2 => c.four_bet_mult * st.cur,
             _ => c.stack,
         };
-        size = round_half(size);
+        // the first raise is the configured size (2.3bb stays 2.3bb, REFACTOR_PLAN 5-13); the computed ones go to the half bb
+        if st.level > 0 {
+            size = round_half(size);
+        }
         if size >= c.stack * c.jam_threshold && st.level >= 2 || size >= c.stack - 1e-3 {
             size = c.stack;
         }
@@ -298,8 +335,8 @@ impl<'a> Builder<'a> {
     fn terminal(&mut self, kind: Kind, st: &St, tt: u8) -> usize {
         // no flop, no drop: a hand everybody folds to pays no rake; a flop (even one valued by the EQR model) or an
         // all-in pays it on the whole pot (the folded players' dead money included)
-        let rake = if tt == 0 { 0.0 } else { crate::rake::amount(st.inv.iter().sum(), self.cfg.rake_pct, self.cfg.rake_cap) };
-        self.nodes.push(Node { kind, inv: st.inv, aggressor: None, rake });
+        let rake = if tt == 0 { 0.0 } else { crate::rake::amount(self.pot(st), self.cfg.rake_pct, self.cfg.rake_cap) };
+        self.nodes.push(Node { kind, inv: st.inv, aggressor: None, rake, dead: self.cfg.ante });
         self.meta.push(NodeMeta::default());
         self.term_type.push(tt);
         self.nodes.len() - 1
@@ -320,7 +357,7 @@ impl<'a> Builder<'a> {
             });
             return (live, id, 2);
         }
-        let pot: f32 = st.inv.iter().sum();
+        let pot = self.pot(st);
         let spr = (self.cfg.stack - st.cur) / pot;
         let kq = (self.cfg.real.k(spr) * 32.0).round() as i32;
         let kind: u8 = if self.cfg.real.table.is_none() {
@@ -398,7 +435,7 @@ impl<'a> Builder<'a> {
                 // the call closes the action -> remember which realisation applies
                 let live2: Vec<usize> = (0..self.n).filter(|&q| !n.folded[q]).collect();
                 if n.cur < self.cfg.stack - 1e-3 {
-                    let pot: f32 = n.inv.iter().sum();
+                    let pot = self.pot(&n);
                     let spr = (self.cfg.stack - n.cur) / pot;
                     let kq = (self.cfg.real.k(spr) * 32.0).round() as i32;
                     let is_ip = live2.iter().all(|&q| q == p || post_rank(p, self.n) > post_rank(q, self.n));
@@ -429,7 +466,7 @@ impl<'a> Builder<'a> {
             acts.push((kind, size, n));
         }
         let idx = self.nodes.len();
-        self.nodes.push(Node { kind: Kind::Fold { winner: 0 }, inv: st.inv, aggressor: st.last_raiser, rake: 0.0 });
+        self.nodes.push(Node { kind: Kind::Fold { winner: 0 }, inv: st.inv, aggressor: st.last_raiser, rake: 0.0, dead: self.cfg.ante });
         self.meta.push(NodeMeta {
             actions: acts.iter().map(|(k, t, _)| (*k as u8, *t)).collect(),
             call_real,
@@ -599,26 +636,39 @@ pub fn act_name(k: u8) -> &'static str {
 }
 
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
-    // position keys (`find_key`): the 3-bets are named by their size; a line the tree does not have is left out.  Every
-    // table has the first-in lines; the lines after them are those of six seats.
+    // position keys (`find_key`) at the configured sizes (`f32` prints 3.0 as "3", like the position keys); a line the tree
+    // does not have is left out.  Every table has the first-in lines; the lines after them are those of the last six seats
+    // (at a bigger table once the seats in front of them have folded), and the big blind against the first seat's open.
     let n = pf.cfg.seats;
     let names = seat_names(n);
     let mut lines: Vec<(String, String)> =
         (0..n - 1).map(|i| (format!("{} RFI", names[i]), if i == 0 { "root".to_string() } else { vec!["F"; i].join("-") })).collect();
-    let six: [(&str, &str); 10] = [
-        ("BB vs SB limp", "F-F-F-F-C"),
-        ("BB vs SB open", "F-F-F-F-R3"),
-        ("BB vs BTN open", "F-F-F-R2.5-F"),
-        ("BB vs CO open", "F-F-R2.5-F-F"),
-        ("BB vs UTG open", "R2.5-F-F-F-F"),
-        ("BTN vs UTG open", "R2.5-F-F"),
-        ("BTN open vs SB 3bet", "F-F-F-R2.5-R11-F"),
-        ("BTN open vs SB 3bet 9", "F-F-F-R2.5-R9-F"),
-        ("BTN open vs BB 3bet", "F-F-F-R2.5-F-R11"),
-        ("BTN open vs BB 3bet 9", "F-F-F-R2.5-F-R9"),
-    ];
-    if n == 6 {
-        lines.extend(six.iter().map(|(a, b)| (a.to_string(), b.to_string())));
+    if n >= 6 {
+        let front = "F-".repeat(n - 6);
+        let first = &names[n - 6];
+        let (open, sb_open) = (format!("R{}", pf.cfg.open), format!("R{}", pf.cfg.sb_open));
+        for (name, key) in [
+            ("BB vs SB limp".to_string(), "F-F-F-F-C".to_string()),
+            ("BB vs SB open".to_string(), format!("F-F-F-F-{}", sb_open)),
+            ("BB vs BTN open".to_string(), format!("F-F-F-{}-F", open)),
+            ("BB vs CO open".to_string(), format!("F-F-{}-F-F", open)),
+            (format!("BB vs {} open", first), format!("{}-F-F-F-F", open)),
+            (format!("BTN vs {} open", first), format!("{}-F-F", open)),
+        ] {
+            lines.push((name, format!("{}{}", front, key)));
+        }
+        if n > 6 {
+            lines.push((format!("BB vs {} open", names[0]), format!("{}{}", open, "-F".repeat(n - 2))));
+        }
+        // the button's answers to the blinds' 3-bets, the normal (bigger) size first
+        for (who, line, after) in [("SB", format!("{}F-F-F-{}", front, open), "-F"), ("BB", format!("{}F-F-F-{}-F", front, open), "")] {
+            let Some(node) = find_key(pf, &line) else { continue };
+            let raises: Vec<f32> = pf.meta[node].actions.iter().filter(|a| a.0 == 2).map(|a| a.1).collect();
+            for (i, to) in raises.iter().rev().enumerate() {
+                let size = if i == 0 { String::new() } else { format!(" {}", to) };
+                lines.push((format!("BTN open vs {} 3bet{}", who, size), format!("{}-R{}{}", line, to, after)));
+            }
+        }
     }
     // heads-up (REFACTOR_PLAN 3-6): the small blind (the button) opens or limps; the big blind 3-bets out of position.
     // The keys follow the configured sizes (`f32` prints 3.0 as "3", like the position keys).
@@ -737,15 +787,18 @@ pub fn export(
         }
     }
 
-    // manifest (`rake` only with rake: without it, it is the manifest made before rake existed, docs/03)
+    // manifest (`rake` only with rake, `game` and `ante` only with antes: without them it is the manifest made before they
+    // existed, docs/03)
     let mut js = String::new();
     let rake = crate::rake::json(pf.cfg.rake_pct, pf.cfg.rake_cap).map(|r| format!(",\"rake\":{}", r)).unwrap_or_default();
+    let ante = if pf.cfg.ante > 0.0 { format!(",\"game\":\"mtt\",\"ante\":{}", pf.cfg.ante) } else { String::new() };
     let _ = write!(
         js,
-        "{{\"format\":1,\"id\":\"{}\",\"players\":[{}],\"stack\":{},\"blinds\":[0.5,1]{},\"info\":{},\"chunks\":[{}],\"nodes\":[",
+        "{{\"format\":1,\"id\":\"{}\",\"players\":[{}],\"stack\":{},\"blinds\":[0.5,1]{}{},\"info\":{},\"chunks\":[{}],\"nodes\":[",
         id,
         seat_names(pf.cfg.seats).iter().map(|p| format!("\"{}\"", p)).collect::<Vec<_>>().join(","),
         pf.cfg.stack,
+        ante,
         rake,
         info,
         chunk_names.iter().map(|c| format!("\"{}\"", c)).collect::<Vec<_>>().join(",")
@@ -1266,6 +1319,102 @@ mod tests {
             }
             assert!(seen.iter().all(|&n| n > 0), "every kind of terminal: {:?}", seen);
             assert!(below > 0 && (capped > 0 || !cap.is_finite()), "below the cap {}, at the cap {}", below, capped);
+        }
+    }
+
+    /// REFACTOR_PLAN 5-13: with antes every pot has them on top of what the players put in, the payouts add up to that pot
+    /// (so all the results together are the antes), the sizes stay, the stack-to-pot ratios shrink, and the manifest
+    /// says so; without antes nothing of it is there (the fingerprints above are those of a game without them)
+    #[test]
+    fn antes_are_dead_money_in_every_pot() {
+        let t = toy_tables();
+        for seats in [2usize, 6] {
+            let cash = build_preflop(&Config { stack: 40.0, ..Config::for_seats(seats) }, &t);
+            let pf = build_preflop(&Config { stack: 40.0, ante: 1.0, ..Config::for_seats(seats) }, &t);
+            let g = &pf.game;
+            assert_eq!(g.nodes.len(), cash.game.nodes.len(), "the same tree");
+            let s = Solver::new(g);
+            let mut flops = 0;
+            for (i, node) in g.nodes.iter().enumerate() {
+                assert_eq!((node.inv, node.dead, cash.game.nodes[i].dead), (cash.game.nodes[i].inv, 1.0, 0.0));
+                assert_eq!(pf.meta[i].actions, cash.meta[i].actions);
+                assert!((node.pot() - cash.game.nodes[i].pot() - 1.0).abs() < 1e-4);
+                if let (Some((with, ip, _)), Some((without, ip0, _))) = (pf.meta[i].call_real, cash.meta[i].call_real) {
+                    assert_eq!(ip, ip0);
+                    assert!(with <= without, "node {}: the realisation bucket {} against {} without antes", i, with, without);
+                    flops += 1;
+                }
+                if matches!(node.kind, Kind::Decision { .. }) {
+                    continue;
+                }
+                let out = s.terminal_values(i);
+                let results: f64 = (0..seats).map(|q| (0..g.k).map(|h| g.prior[q][h] as f64 * out[q * g.k + h] as f64).sum::<f64>()).sum();
+                assert!((results - 1.0).abs() < 1e-4 * node.pot() as f64, "{} seats, node {}: the results add up to {}", seats, i, results);
+            }
+            assert!(flops > 0);
+        }
+        let manifest = |cfg: &Config| {
+            let pf = build_preflop(cfg, &t);
+            let mut sv = Solver::new(&pf.game);
+            sv.iterate();
+            sv.finalize_avg();
+            let ev = sv.evaluate();
+            let dir = std::env::temp_dir().join(format!("tessera-preflop-ante-{}-{}", cfg.ante, std::process::id()));
+            let dir = dir.to_str().unwrap().to_string();
+            export(&pf, &ev, &dir, "test", "{}", 0.0).unwrap();
+            let m = std::fs::read_to_string(format!("{}/manifest.json", dir)).unwrap();
+            std::fs::remove_dir_all(&dir).ok();
+            m
+        };
+        let two = Config { stack: 40.0, ..Config::for_seats(2) };
+        assert_eq!(two.solution_id(), "cash2max-40bb");
+        assert_eq!(Config { ante: 1.0, ..two.clone() }.solution_id(), "mtt2max-40bb");
+        assert_eq!(Config { ante: 0.5, seats: 9, ..two.clone() }.solution_id(), "mtt9max-40bb-a0.5");
+        assert_eq!(Config { rake_pct: 5.0, rake_cap: 3.0, ..Config::default() }.solution_id(), "cash6max-100bb-r5c3");
+        assert!(manifest(&Config { ante: 1.0, ..two.clone() }).contains("\"blinds\":[0.5,1],\"game\":\"mtt\",\"ante\":1,\"info\""));
+        assert!(manifest(&two).contains("\"blinds\":[0.5,1],\"info\""));
+    }
+
+    /// REFACTOR_PLAN 5-13: antes make every hand more worth fighting for: heads-up, the small blind folds less and the big
+    /// blind gives up less often against his open
+    #[test]
+    fn antes_loosen_the_blinds() {
+        let t = toy_tables();
+        let folds = |ante: f32| {
+            let pf = build_preflop(&Config { stack: 40.0, ante, ..Config::for_seats(2) }, &t);
+            let mut sv = Solver::new(&pf.game);
+            for _ in 0..400 {
+                sv.iterate();
+            }
+            sv.finalize_avg();
+            let ev = sv.evaluate();
+            ["root", "R2.5"].map(|key| node_summary(&pf, &ev, find_key(&pf, key).unwrap()).unwrap().1[0])
+        };
+        let (cash, mtt) = (folds(0.0), folds(1.0));
+        assert!(mtt[0] < cash[0] && mtt[1] < cash[1], "folds without antes {:?}, with {:?}", cash, mtt);
+    }
+
+    /// REFACTOR_PLAN 5-13: a tournament hand has its own open sizes and realisation; nothing else differs from a cash game's
+    #[test]
+    fn a_tournament_has_its_own_opens_and_realisation() {
+        for (stack, open) in [(15.0, 2.0), (40.0, 2.0), (60.0, 2.3), (100.0, 2.3)] {
+            let c = Config::tournament(9, stack, 1.0);
+            assert_eq!((c.seats, c.stack, c.ante, c.open, c.sb_open), (9, stack, 1.0, open, 3.0));
+            let cash = Config { stack, ante: 1.0, open, real: c.real.clone(), ..Config::for_seats(9) };
+            assert_eq!(format!("{:?}", c), format!("{:?}", cash));
+        }
+        // out of position the weakest hands realise much less than with the hand-made line, the best about as much or more
+        let (t, d, h) = (Realization::tournament(), Realization::default(), Realization::heads_up());
+        let cls = |name: &str| (0..169).find(|&c| class_name(c) == name).unwrap();
+        for name in ["72o", "32o", "T2o", "J4o"] {
+            let (a, b) = (t.factor(cls(name), false, t.k(6.2)), d.factor(cls(name), false, d.k(6.2)));
+            assert!(a > 0.2 && a < b - 0.2, "{}: {} against {}", name, a, b);
+        }
+        assert!(t.factor(cls("AA"), false, t.k(6.2)) > d.factor(cls("AA"), false, d.k(6.2)));
+        // in position it is the line of `heads_up`, at the stack-to-pot ratio of a 2.3bb open called at 40bb
+        for c in 0..169 {
+            let (a, b) = (t.factor(c, true, t.k(6.2)), h.factor(c, true, h.k(6.2)));
+            assert!((a - b).abs() < 0.01, "{}: {} against {}", class_name(c), a, b);
         }
     }
 
