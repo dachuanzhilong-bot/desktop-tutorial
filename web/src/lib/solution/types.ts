@@ -49,6 +49,9 @@ export interface Manifest {
   blinds: [number, number];
   /** the rake it was solved with (REFACTOR_PLAN 3-2; manifests without the field: no rake) */
   rake: Rake;
+  /** the antes of all the seats together in bb, in the pot from the start (REFACTOR_PLAN 5-13; manifests without the
+   *  field: a cash game, no antes) */
+  ante?: number;
   info: Record<string, unknown>;
   chunks: string[];
   nodes: NodeMeta[];
@@ -73,7 +76,10 @@ export interface NodeSolution {
 export interface PublicState {
   inv: number[];
   folded: boolean[];
+  /** what everybody has put in, and the antes */
   pot: number;
+  /** the antes in the pot (bb), nobody's bet; absent in a cash game */
+  dead?: number;
   /** current bet to match */
   cur: number;
   /** number of raises so far (0 none, 1 open, 2 3-bet ...) */

@@ -22,6 +22,8 @@ function lineThrough(line: readonly LineStep[], seat: number): string | null {
 export function linkedScenario(m: Manifest, nodeId: number, actionIndex: number, scenarios: readonly PfScenario[]): PfScenario | null {
   const action = m.nodes[nodeId]?.actions[actionIndex];
   if (!action || action.child >= 0 || action.term !== Terminal.Flop) return null;
+  // the postflop solutions continue cash games: a tournament pot has the antes in it (REFACTOR_PLAN 5-13)
+  if (m.ante) return null;
   const line = preflopLine(m, nodeId, actionIndex);
   const end = line[line.length - 1].after;
   const live = end.folded.map((f, i) => (f ? -1 : i)).filter((i) => i >= 0);

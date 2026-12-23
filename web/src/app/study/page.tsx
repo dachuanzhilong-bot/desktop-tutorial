@@ -18,7 +18,7 @@ import { ApproxNote } from "@/components/ApproxNote";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useNodeSolution, useSolutionStore } from "@/lib/solution/context";
 import { DEFAULT_SOLUTION } from "@/lib/solution/loader";
-import { DEFAULT_PLAYERS, depthsFor, nearestDepth, TABLES } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, depthsFor, gameOfId, nearestDepth, tableOf } from "@/lib/solution/catalog";
 import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
 import { ActionKind, Terminal } from "@/lib/solution/types";
 import type { ActionMeta } from "@/lib/solution/types";
@@ -36,7 +36,7 @@ import { ChartExport } from "@/components/ChartExport";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
 import { withBase } from "@/lib/util/base";
-import { cashName, tableName } from "@/lib/i18n/tables";
+import { gameName, tableTag } from "@/lib/i18n/tables";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
 
@@ -83,12 +83,13 @@ function Study({ store }: { store: SolutionStore }) {
   const [peek, setPeek] = useState<number | null>(null);
   const [tab, setTab] = useState<"range" | "compare">("range");
 
-  // deep link: #d=40&p=F-F-R2.5 (depth, position key; lib/study/links.ts; `t=9` for a table other than 6 seats). The key
-  // is looked up in the loaded solution — a position it does not have opens the root. Another table or depth starts at
+  // deep link: #d=40&p=F-F-R2.5 (depth, position key; lib/study/links.ts; `t=9` for a table other than 6 seats,
+  // `g=mtt` for a tournament). The key is looked up in the loaded solution — a position it does not have opens the root. Another table or depth starts at
   // that position once its solution has loaded.
-  const { depth, players, setDepth, setPlayers } = useSolutionStore();
+  const { depth, players, game, setDepth, setTable } = useSolutionStore();
   const depthRef = useLatest(depth);
   const playersRef = useLatest(players);
+  const gameRef = useLatest(game);
   const wanted = useRef<PreflopTarget | null>(null);
   /** the address this view last applied or wrote: when the address is something else, a change from outside is on its way */
   const known = useRef("");
@@ -97,13 +98,14 @@ function Study({ store }: { store: SolutionStore }) {
     const apply = () => {
       known.current = location.hash;
       const want = parsePreflopHash(location.hash);
-      // the table and the depth the address asks for, where they are shipped; otherwise the ones in use
-      const toTable = want.players !== null && TABLES.includes(want.players) ? want.players : playersRef.current;
-      const asked = want.depth !== null && depthsFor(toTable).includes(want.depth) ? want.depth : null;
-      if (toTable !== playersRef.current || (asked !== null && asked !== depthRef.current)) {
-        const d = asked ?? nearestDepth(depthRef.current, toTable);
-        wanted.current = { ...want, depth: d, players: toTable }; // applied when the other solution is here
-        setPlayers(toTable);
+      // the game, the table and the depth the address asks for, where they are shipped; otherwise the ones in use
+      const toGame = want.game ?? gameRef.current;
+      const toTable = want.players !== null && tableOf(want.players, toGame) === want.players ? want.players : tableOf(playersRef.current, toGame);
+      const asked = want.depth !== null && depthsFor(toTable, toGame).includes(want.depth) ? want.depth : null;
+      if (toGame !== gameRef.current || toTable !== playersRef.current || (asked !== null && asked !== depthRef.current)) {
+        const d = asked ?? nearestDepth(depthRef.current, toTable, toGame);
+        wanted.current = { ...want, depth: d, players: toTable, game: toGame }; // applied when the other solution is here
+        setTable(toTable, toGame);
         setDepth(d);
       } else {
         const node = preflopTarget(manifest.current, want);
@@ -118,12 +120,13 @@ function Study({ store }: { store: SolutionStore }) {
   }, []);
   // the position being shown, as its key: what the address bar and a saved position hold (never the node number)
   const pos = useMemo(() => (m.nodes[nodeId] ? preflopKey(m, nodeId) : ROOT_KEY), [m, nodeId]);
+  const shownGame = gameOfId(m.id);
   const shownId = useRef<string | null>(null);
   useEffect(() => {
     const first = shownId.current === null;
     shownId.current = m.id;
     const w = wanted.current;
-    if (w && (w.depth === null || w.depth === m.stack) && (w.players === null || w.players === m.players.length)) {
+    if (w && (w.depth === null || w.depth === m.stack) && (w.players === null || w.players === m.players.length) && (w.game === null || w.game === shownGame)) {
       wanted.current = null;
       setNodeId(preflopTarget(manifest.current, w) ?? 0);
       setSelected(w.hand);
@@ -132,7 +135,7 @@ function Study({ store }: { store: SolutionStore }) {
       setSelected(null);
       setBlocker(null);
     }
-  }, [m.id, m.stack, m.players.length, m.nodes.length, manifest]);
+  }, [m.id, m.stack, m.players.length, m.nodes.length, shownGame, manifest]);
   // keep the deep link in the URL once the user moves (Next mirrors history.replaceState into its router state, so a
   // write right after load could cancel a navigation the user has already started: the default view writes nothing)
   const firstView = useRef(true);
@@ -141,14 +144,14 @@ function Study({ store }: { store: SolutionStore }) {
     firstView.current = false;
     // the first view never rewrites the address it was opened with: the link is applied by the effect above, and the
     // address follows once the view has moved
-    const want = preflopHash(m.stack, pos, selected, m.players.length);
+    const want = preflopHash(m.stack, pos, selected, m.players.length, shownGame);
     if (first || location.hash === want) return;
     // the address was changed from outside (a link, the back button) and its hashchange has not been handled yet:
     // writing now would undo that change
     if (location.hash !== known.current) return;
     replaceHash(want);
     known.current = want;
-  }, [pos, m.stack, m.players.length, selected]);
+  }, [pos, m.stack, m.players.length, shownGame, selected]);
 
   const node = m.nodes[nodeId];
   const state = useMemo(() => stateAt(m, nodeId), [m, nodeId]);
@@ -196,9 +199,10 @@ function Study({ store }: { store: SolutionStore }) {
 
   // the position being looked at (its link and its name), saved or shared
   const table = m.players.length;
-  const posHref = preflopLink(m.stack, pos, selected, table);
+  const posHref = preflopLink(m.stack, pos, selected, table, shownGame);
   const bar = barLayout(node.actions.length);
-  const posTitle = `${table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
+  const tag = tableTag(t, table, shownGame);
+  const posTitle = `${tag && `${tag} · `}${m.stack}bb · ${m.players[node.actor]}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}${selected === null ? "" : ` · ${classInfo(selected).name}`}`;
   // the chart as a picture (docs/17 G20): the strategy of this decision, whatever the chart shows on screen
   const chart = () =>
     sol &&
@@ -208,17 +212,17 @@ function Study({ store }: { store: SolutionStore }) {
       mix,
       {
         title: `${m.players[node.actor]} · ${t(`spot.${spot}` as Key)}`,
-        subtitle: `${cashName(t, table)} · ${t("format.stack", { n: m.stack })}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}`,
+        subtitle: `${gameName(t, table, shownGame)} · ${t("format.stack", { n: m.stack })}${steps.length ? ` · ${lineText(m, nodeId, t)}` : ""}`,
         footer: t("chart.footer", { iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) }),
       },
       settings.labels,
     );
-  const chartFile = `tessera-${table}max-${m.stack}bb-${pos.replace(/[^A-Za-z0-9.-]+/g, "_") || "root"}.png`;
+  const chartFile = `tessera-${shownGame === "mtt" ? "mtt-" : ""}${table}max-${m.stack}bb-${pos.replace(/[^A-Za-z0-9.-]+/g, "_") || "root"}.png`;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted" data-testid="study-sub">
-          {cashName(t, table)} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
+          {gameName(t, table, shownGame)} · {t("format.stack", { n: m.stack })} · {t(`spot.${spot}` as Key)}
         </p>
         <span className="flex flex-wrap items-center gap-2">
           <SaveButton href={posHref} title={posTitle} />
@@ -434,7 +438,7 @@ function Study({ store }: { store: SolutionStore }) {
       </div>
       </div>
       <ApproxNote>
-        {t(table === 2 ? (m.stack === 100 ? "approx.preflopHeadsUp" : "approx.preflopHeadsUpRough") : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+        {t(m.ante ? "approx.preflopMtt" : table === 2 ? (m.stack === 100 ? "approx.preflopHeadsUp" : "approx.preflopHeadsUpRough") : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, ante: m.ante ?? 0, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
       </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">

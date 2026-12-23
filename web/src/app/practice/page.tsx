@@ -15,7 +15,8 @@ import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
 import { solveSource } from "@/lib/postflop/solveSource";
 import type { PresetPre } from "@/lib/storage/presets";
-import { DEFAULT_PLAYERS, solutionEntry, TABLES } from "@/lib/solution/catalog";
+import { DEFAULT_PLAYERS, gameOf, solutionEntry, tableOf, tablesFor } from "@/lib/solution/catalog";
+import type { Game } from "@/lib/solution/catalog";
 import type { PracticeConfig } from "@/components/practice/types";
 import { useSolutionStore } from "@/lib/solution/context";
 import type { SolutionStore } from "@/lib/solution/loader";
@@ -29,8 +30,8 @@ interface Preset {
   /** `#set=<id>`: a question list prepared by Analyze */
   set?: string;
   filter: Partial<PracticeFilter>;
-  /** the table the seat is of */
-  table?: number;
+  /** the table the seat is of, and its game */
+  table?: { players: number; game: Game };
   mode?: "spot" | "hand" | "postSpot" | "post";
   scenario?: string;
   flop?: number;
@@ -45,7 +46,8 @@ function parseHash(): Preset {
   const p = new URLSearchParams(location.hash.replace(/^#/, ""));
   const out: Partial<PracticeFilter> = {};
   const t = Number(p.get("t"));
-  const table = TABLES.includes(t) ? t : DEFAULT_PLAYERS;
+  const game = gameOf(p.get("g"));
+  const table = tablesFor(game).includes(t) ? t : tableOf(DEFAULT_PLAYERS, game);
   const seat = p.get("seat");
   if (seat !== null && /^\d$/.test(seat) && Number(seat) < table) out.seats = [Number(seat)];
   const spot = p.get("spot");
@@ -55,7 +57,7 @@ function parseHash(): Preset {
   return {
     set: p.get("set") ?? undefined,
     filter: out,
-    table: out.seats ? table : undefined,
+    table: out.seats ? { players: table, game } : undefined,
     mode: mode && ["spot", "hand", "postSpot", "post"].includes(mode) ? (mode as Preset["mode"]) : undefined,
     scenario: p.get("scenario") ?? undefined,
     flop: flop !== null && /^\d+$/.test(flop) ? Number(flop) : undefined,
@@ -81,7 +83,7 @@ export default function PracticePage() {
   const source = useMemo(() => (solve ? solveSource(solve) : undefined), [solve]);
   /** a saved preflop setup waiting for the solution it was saved with */
   const [pendingPreset, setPendingPreset] = useState<{ solution: string; config: PracticeConfig } | null>(null);
-  const { setSolution, setPlayers } = useSolutionStore();
+  const { setSolution, setTable } = useSolutionStore();
   useImmersive(config !== null);
   useEffect(() => {
     // the URL hash (presets, question lists from Analyze) is only known in the browser, after hydration
@@ -99,7 +101,7 @@ export default function PracticePage() {
     }
     if (!preset.set) {
       // a seat of another table than the one selected: that table first (its seats are the ones shown)
-      if (preset.table !== undefined) setPlayers(preset.table);
+      if (preset.table !== undefined) setTable(preset.table.players, preset.table.game);
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
       return setInitial(preset);
     }
@@ -113,7 +115,7 @@ export default function PracticePage() {
         } else setInitial({ ...preset, set: undefined });
       })
       .catch(() => setInitial({ ...preset, set: undefined }));
-  }, [setSolution, setPlayers]);
+  }, [setSolution, setTable]);
 
   // the setup screen needs no solution data: it is part of the static HTML and painted at once.
   // A preset from the URL (read after hydration) remounts it with those values.

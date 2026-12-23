@@ -2,8 +2,9 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { en } from "../i18n/en";
 import { ja, Key } from "../i18n/ja";
-import { DEFAULT_PLAYERS, tableOf } from "../solution/catalog";
-import { DEPTHS, nearestDepth } from "../solution/loader";
+import { DEFAULT_GAME, DEFAULT_PLAYERS, depthsFor, gameOf, nearestDepth, tableOf } from "../solution/catalog";
+import type { Game } from "../solution/catalog";
+import { DEPTHS } from "../solution/loader";
 import { NO_RAKE_KEY } from "../solution/rake";
 import { bool, int, LocalSchema, num, pick, readLocal, str, upgrade, writeLocal } from "../storage/local";
 import { BASE } from "../util/base";
@@ -31,6 +32,9 @@ export interface Settings {
   /** number of seats of the preflop solution's table (REFACTOR_PLAN 3-6): 6, or another shipped table size (9). Settings
    *  stored before it existed have none, which reads as 6; a size that is not shipped reads as 6 too */
   players: number;
+  /** the game of the preflop solution (REFACTOR_PLAN 5-13): "cash", or "mtt" (a tournament hand with antes). Settings
+   *  stored before it existed have none, which reads as cash games; a game that is not shipped reads as cash games too */
+  game: Game;
   onboarded: boolean;
 }
 
@@ -47,6 +51,7 @@ export const DEFAULT_SETTINGS: Settings = {
   depth: 100,
   rake: NO_RAKE_KEY,
   players: DEFAULT_PLAYERS,
+  game: DEFAULT_GAME,
   onboarded: false,
 };
 
@@ -69,6 +74,10 @@ export const SETTINGS_SCHEMA: LocalSchema<Settings> = {
   sanitize: (d) => {
     const D = DEFAULT_SETTINGS;
     const depth = num(d.depth, D.depth, 1, 1000);
+    const game = gameOf(d.game);
+    const players = tableOf(int(d.players, D.players));
+    // a depth of the game and table in use, or one of the 6-seat cash table's
+    const shipped = (DEPTHS as readonly number[]).includes(depth) || depthsFor(players, game).includes(depth);
     return {
       lang: pick(d.lang, ["ja", "en"] as const, D.lang),
       theme: pick(d.theme, ["dark", "light", "system"] as const, D.theme),
@@ -79,11 +88,13 @@ export const SETTINGS_SCHEMA: LocalSchema<Settings> = {
       textScale: num(d.textScale, D.textScale, TEXT_SCALES[0], TEXT_SCALES[TEXT_SCALES.length - 1]),
       haptics: bool(d.haptics, D.haptics),
       dailyGoal: int(d.dailyGoal, D.dailyGoal, 1, 1000),
-      depth: (DEPTHS as readonly number[]).includes(depth) ? depth : nearestDepth(depth),
+      depth: shipped ? depth : nearestDepth(depth),
       // added with REFACTOR_PLAN 3-2 (no version bump: settings stored before have no `rake`, which reads as no rake)
       rake: str(d.rake, D.rake, 32),
       // added with REFACTOR_PLAN 3-6, also without a version bump: settings stored before have no `players` (6 seats)
-      players: tableOf(int(d.players, D.players)),
+      players,
+      // added with REFACTOR_PLAN 5-13, also without a version bump: settings stored before have no `game` (cash games)
+      game,
       onboarded: bool(d.onboarded, D.onboarded),
     };
   },
