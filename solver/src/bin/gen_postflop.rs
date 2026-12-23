@@ -64,10 +64,14 @@ fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-/// representative flops (rank/suit text) covering the main texture families
+/// Representative flops (rank/suit text).  A flop's place is its number in the shipped files, so flops are only added at
+/// the end.  The first 21 cover the main texture families; the 12 after them (REFACTOR_PLAN 5-14, `docs/14` §26) are
+/// all two-tone and bring the shares of the textures and the ranges' equities close to those of all 1,755 flops, in the
+/// order in which each brings them closest.
 const FLOPS: &[&str] = &[
     "As 7d 2c", "Kd 8s 3c", "Qs Jd 6s", "9s 6d 3c", "8c 7d 5s", "Ah Jh 5c", "Kh Qd Jc", "Ks Kd 5c", "Td 9d 8d", "6s 5d 4c",
     "Qc 7h 2d", "Ks 9h 5h", "8c 8d 3s", "Jc 8d 3h", "Ah 8h 3h", "Td 6h 2c", "9h 8h 4c", "7d 5h 4s", "5c 3d 2h", "5c 5d 2h", "Ac Kd 4h",
+    "As Qs 8h", "Ks Qh 4s", "Js 9h 2h", "Ts 3h 2h", "As 9s 4h", "Js Th 6s", "Qs Qh Ts", "Qs Jh 3s", "Ts 2s 2h", "As 7h 4s", "Ks Jh 7h", "Js 7s 6h",
 ];
 
 /// A preflop amount as the web app's position keys write it (`keyAmount` in web/src/lib/solution/positionKey.ts):
@@ -604,6 +608,47 @@ mod tests {
             assert_eq!(line_key(&s, 6, b, sc.oop).0, sc.oop, "{}", sc.id);
             assert_eq!(line_key(&s, 6, b, sc.ip).0, sc.ip, "{}", sc.id);
         }
+    }
+
+    /// The numbers of the shipped files are places in `FLOPS` (REFACTOR_PLAN 5-14): flops are only added at its end.
+    #[test]
+    fn the_shipped_flops_keep_their_numbers() {
+        let idx = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/public/postflop/index.json")).unwrap();
+        let list = idx.split("\"flops\":[").nth(1).unwrap().split(']').next().unwrap();
+        let shipped: Vec<&str> = list.split(',').map(|f| f.trim().trim_matches('"')).collect();
+        assert!(shipped.len() >= 21 && shipped.len() <= FLOPS.len(), "{} shipped, {} in the list", shipped.len(), FLOPS.len());
+        assert_eq!(shipped, FLOPS[..shipped.len()]);
+    }
+
+    /// No flop twice (also not with other suits: it would be the same solution), and the suits near those of all
+    /// flops, 55% two-tone, 40% rainbow, 5% monotone (docs/14 §26; the first 21 had 19 / 71 / 10%).
+    #[test]
+    fn the_flops_differ_and_have_the_suits_of_real_ones() {
+        let boards: Vec<Vec<u8>> = FLOPS.iter().map(|f| f.split_whitespace().map(card).collect()).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut suits = [0usize; 4];
+        for (f, b) in FLOPS.iter().zip(&boards) {
+            assert_eq!(b.len(), 3, "{}", f);
+            assert!(b.windows(2).all(|w| w[0] >> 2 >= w[1] >> 2 && w[0] != w[1]), "{}: high card first", f);
+            // the smallest of the 24 renamings of the suits
+            let mut same = Vec::new();
+            for p in 0..256u32 {
+                let q = [p & 3, (p >> 2) & 3, (p >> 4) & 3, p >> 6].map(|x| x as u8);
+                if (0..4).any(|i| (0..i).any(|j| q[i] == q[j])) {
+                    continue;
+                }
+                let mut x: Vec<u8> = b.iter().map(|&c| (c & !3) | q[(c & 3) as usize]).collect();
+                x.sort_unstable();
+                same.push(x);
+            }
+            assert_eq!(same.len(), 24);
+            assert!(seen.insert(same.into_iter().min().unwrap()), "{} is in the list twice", f);
+            suits[b.iter().map(|c| c & 3).collect::<std::collections::HashSet<_>>().len()] += 1;
+        }
+        let pct = |n: usize| 100.0 * n as f32 / FLOPS.len() as f32;
+        assert!((pct(suits[2]) - 55.0).abs() < 10.0, "two-tone {:.0}%", pct(suits[2]));
+        assert!((pct(suits[3]) - 40.0).abs() < 10.0, "rainbow {:.0}%", pct(suits[3]));
+        assert!((pct(suits[1]) - 5.0).abs() < 5.0, "monotone {:.0}%", pct(suits[1]));
     }
 
     #[test]

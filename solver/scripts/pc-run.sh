@@ -2,7 +2,7 @@
 # REFACTOR_PLAN 3-3-7: 量産の測定と本番を、この PC で回す（Linux / macOS / Windows は WSL2 の中で）。
 #
 #   bash solver/scripts/pc-run.sh measure   # As7d2c の 1 フロップだけ。秒/反復・反復数・G1 の推移を測る
-#   bash solver/scripts/pc-run.sh all       # 3 シナリオ × 21 フロップ（SCENARIOS で変えられる）。止まったら同じコマンドで続きから
+#   bash solver/scripts/pc-run.sh all       # 3 シナリオ × 全フロップ（SCENARIOS で変えられる）。止まったら同じコマンドで続きから
 #
 # 環境変数（どれも省略できる）:
 #   SOLVE_THREADS  1 フロップを解くスレッド数（既定: nproc）。12 コア 24 スレッドの CPU なら 12 と 24 を比べるとよい
