@@ -7,7 +7,7 @@
 #
 # 環境変数（どれも省略できる）:
 #   TAG      Release の名前（既定: pc-postflop-<日時>）
-#   EXPECT   そろっているはずのフロップの数（既定: 63 = 3 シナリオ × 21。REFACTOR_PLAN 3-5 の 12 シナリオなら 252）
+#   EXPECT   そろっているはずのフロップの数（既定: 63 = 3 シナリオ × 21。REFACTOR_PLAN 3-5 の 12 シナリオなら 252、5-14 の 33 フロップなら 396）
 #   FORCE=1  フロップが EXPECT 個そろっていなくても進む
 #   NO_PUSH=1  tar.gz を作るまで行い、上げない
 #   SRC      結果のディレクトリ（既定: solver/out/postflop-v3）
