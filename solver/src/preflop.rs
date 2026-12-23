@@ -76,6 +76,16 @@ impl Realization {
     pub fn heads_up() -> Self {
         Realization { ip_mean: -0.189, ip_slope: 1.29, oop_mean: -0.274, oop_slope: 0.30, ..Realization::default() }
     }
+
+    /// Pots with antes (REFACTOR_PLAN 5-13, `docs/07` §2 "トーナメントの係数"): in position the line fitted to solved flops
+    /// (`heads_up`); out of position a steeper line set by hand so that the big blind's folds come near published levels.
+    /// With either of the other two lines he never folded to a 2bb open: the antes make his price so good (18% of the pot)
+    /// that the weakest hands' realisation, which hardly matters without antes, decides everything.  The realisation also
+    /// falls away from 1 at smaller stack-to-pot ratios (`spr_scale` 2), for the shallow stacks tournaments are played at;
+    /// the in-position line is `heads_up`'s, rescaled to be the same as there at 40bb (stack-to-pot ratio 6).
+    pub fn tournament() -> Self {
+        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None }
+    }
 }
 
 /// "playability" of a hand class in [0,1]: suitedness, connectedness, high cards.
@@ -177,6 +187,12 @@ impl Config {
         } else {
             Config { seats: n, ..Config::default() }
         }
+    }
+
+    /// the defaults of a tournament hand at `n` seats with `ante` bb of antes in all and `stack` bb behind (REFACTOR_PLAN
+    /// 5-13): opens to 2bb up to 40bb deep and 2.3bb deeper (the small blind to 3bb), `Realization::tournament`
+    pub fn tournament(n: usize, stack: f32, ante: f32) -> Self {
+        Config { seats: n, stack, ante, open: if stack <= 40.0 { 2.0 } else { 2.3 }, real: Realization::tournament(), ..Config::default() }
     }
 }
 
@@ -622,7 +638,7 @@ pub fn act_name(k: u8) -> &'static str {
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
     // position keys (`find_key`) at the configured sizes (`f32` prints 3.0 as "3", like the position keys); a line the tree
     // does not have is left out.  Every table has the first-in lines; the lines after them are those of the last six seats
-    // (at a bigger table once the seats in front of them have folded).
+    // (at a bigger table once the seats in front of them have folded), and the big blind against the first seat's open.
     let n = pf.cfg.seats;
     let names = seat_names(n);
     let mut lines: Vec<(String, String)> =
@@ -640,6 +656,9 @@ pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
             (format!("BTN vs {} open", first), format!("{}-F-F", open)),
         ] {
             lines.push((name, format!("{}{}", front, key)));
+        }
+        if n > 6 {
+            lines.push((format!("BB vs {} open", names[0]), format!("{}{}", open, "-F".repeat(n - 2))));
         }
         // the button's answers to the blinds' 3-bets, the normal (bigger) size first
         for (who, line, after) in [("SB", format!("{}F-F-F-{}", front, open), "-F"), ("BB", format!("{}F-F-F-{}-F", front, open), "")] {
@@ -1373,6 +1392,30 @@ mod tests {
         };
         let (cash, mtt) = (folds(0.0), folds(1.0));
         assert!(mtt[0] < cash[0] && mtt[1] < cash[1], "folds without antes {:?}, with {:?}", cash, mtt);
+    }
+
+    /// REFACTOR_PLAN 5-13: a tournament hand has its own open sizes and realisation; nothing else differs from a cash game's
+    #[test]
+    fn a_tournament_has_its_own_opens_and_realisation() {
+        for (stack, open) in [(15.0, 2.0), (40.0, 2.0), (60.0, 2.3), (100.0, 2.3)] {
+            let c = Config::tournament(9, stack, 1.0);
+            assert_eq!((c.seats, c.stack, c.ante, c.open, c.sb_open), (9, stack, 1.0, open, 3.0));
+            let cash = Config { stack, ante: 1.0, open, real: c.real.clone(), ..Config::for_seats(9) };
+            assert_eq!(format!("{:?}", c), format!("{:?}", cash));
+        }
+        // out of position the weakest hands realise much less than with the hand-made line, the best about as much or more
+        let (t, d, h) = (Realization::tournament(), Realization::default(), Realization::heads_up());
+        let cls = |name: &str| (0..169).find(|&c| class_name(c) == name).unwrap();
+        for name in ["72o", "32o", "T2o", "J4o"] {
+            let (a, b) = (t.factor(cls(name), false, t.k(6.2)), d.factor(cls(name), false, d.k(6.2)));
+            assert!(a > 0.2 && a < b - 0.2, "{}: {} against {}", name, a, b);
+        }
+        assert!(t.factor(cls("AA"), false, t.k(6.2)) > d.factor(cls("AA"), false, d.k(6.2)));
+        // in position it is the line of `heads_up`, at the stack-to-pot ratio of a 2.3bb open called at 40bb
+        for c in 0..169 {
+            let (a, b) = (t.factor(c, true, t.k(6.2)), h.factor(c, true, h.k(6.2)));
+            assert!((a - b).abs() < 0.01, "{}: {} against {}", class_name(c), a, b);
+        }
     }
 
     /// without rake every node keeps rake 0.0 (the payoffs, hence the solution, are those made before rake existed)

@@ -7,8 +7,8 @@
 //!   cargo run --release --bin gen_preflop -- --seats 9 --checkpoint out/nine.ck   (saves the state every 500 iterations
 //!                                          and resumes from it: run the same line again after a restart)
 //!   cargo run --release --bin gen_preflop -- --rake-pct 5 --rake-cap 3      (-> out/cash6max-100bb-r5c3)
-//!   cargo run --release --bin gen_preflop -- --seats 9 --stack 30 --ante 1 --open 2   (a tournament hand: 1bb of antes in the
-//!                                          pot, chip EV; REFACTOR_PLAN 5-13 -> out/mtt9max-30bb)
+//!   cargo run --release --bin gen_preflop -- --seats 9 --stack 30 --ante 1   (a tournament hand: 1bb of antes in the pot, chip EV;
+//!                                          defaults: Config::tournament; REFACTOR_PLAN 5-13 -> out/mtt9max-30bb)
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
 //!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
@@ -53,9 +53,13 @@ fn main() {
     // heads-up has its own defaults (2.5bb open, the fitted realisation: Config::for_seats); the flags below override them
     let mut cfg = Config::for_seats(seats);
     cfg.stack = arg(&args, "--stack", cfg.stack);
-    // the antes in bb, all seats together (REFACTOR_PLAN 5-13); with them the solution is a tournament's: `mtt<seats>max-...`
-    cfg.ante = arg(&args, "--ante", cfg.ante);
-    assert!(cfg.ante >= 0.0, "--ante must not be negative");
+    // the antes in bb, all seats together (REFACTOR_PLAN 5-13); with them the solution is a tournament's, `mtt<seats>max-...`,
+    // with its own opens and realisation (Config::tournament)
+    let ante: f32 = arg(&args, "--ante", cfg.ante);
+    assert!(ante >= 0.0, "--ante must not be negative");
+    if ante > 0.0 {
+        cfg = Config::tournament(seats, cfg.stack, ante);
+    }
     cfg.open = arg(&args, "--open", cfg.open);
     // the small blind's open (default 3bb, as the shipped 6-seat solutions; heads-up 2.5bb, the button's open, REFACTOR_PLAN 3-6)
     cfg.sb_open = arg(&args, "--sb-open", cfg.sb_open);

@@ -130,7 +130,7 @@ export const en: Record<Key, string> = {
   "approx.preflopHeadsUp": "Approximate solution from Tessera's own solver (heads-up, {depth}bb, {iters} iterations). Heads-up uses a model fitted to measurements of solved flops, not the 6-max one.",
   "approx.preflopHeadsUpRough": "Approximate solution from Tessera's own solver (heads-up, {depth}bb, {iters} iterations). Heads-up uses a model fitted to measurements of solved flops at 100bb; other depths use it untuned and are rougher.",
   "approx.preflopRough": "Approximate solution from Tessera's own solver ({depth}bb, {iters} iterations). Depths other than 100bb use an untuned model and are rougher.",
-  "approx.preflopMtt": "Approximate solution from Tessera's own solver (tournament, {n}-max, {depth}bb, {ante}bb of antes in total, {iters} iterations). It counts chips only: the value of the prizes (ICM) is not in it. It uses the model tuned for 6-max 100bb without antes as it is, so it is a rough approximation.",
+  "approx.preflopMtt": "Approximate solution from Tessera's own solver (tournament, {n}-max, {depth}bb, {ante}bb of antes in total, {iters} iterations). It counts chips only: the value of the prizes (ICM) is not in it. Its model is tuned by hand to commonly published levels, so it is a rough approximation.",
   "approx.grading": "Graded against an approximate solution from Tessera's own solver ({depth}bb).",
   "approx.analyze": "Graded against an approximate solution from Tessera's own solver. When the real bet size differs from the solution's, the nearest size is used.",
   "gl.approx.t": "Approximate solutions (this app's)",
