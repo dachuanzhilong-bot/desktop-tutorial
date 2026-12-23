@@ -434,7 +434,7 @@ function Study({ store }: { store: SolutionStore }) {
       </div>
       </div>
       <ApproxNote>
-        {t(table === 2 ? (m.stack === 100 ? "approx.preflopHeadsUp" : "approx.preflopHeadsUpRough") : table !== DEFAULT_PLAYERS ? "approx.preflopTable" : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
+        {t(table === 2 ? (m.stack === 100 ? "approx.preflopHeadsUp" : "approx.preflopHeadsUpRough") : table !== DEFAULT_PLAYERS ? (m.stack === 100 ? "approx.preflopTable" : "approx.preflopTableRough") : m.stack === 100 ? "approx.preflop" : "approx.preflopRough", { n: table, depth: m.stack, iters: Number(info.iterations ?? 0) + Number(info.polish ?? 0) })}
       </ApproxNote>
       {loading && (
         <span className="sr-only-live" role="status">
