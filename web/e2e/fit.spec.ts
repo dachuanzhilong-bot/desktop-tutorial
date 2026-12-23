@@ -135,6 +135,43 @@ const coveredChips = (page: Page) =>
     return covered.map((c) => `${c.getAttribute("data-testid")}: ${c.textContent}`);
   });
 
+/**
+ * The bars of the answer whose name (with the best action's star) or numbers break over two lines or leave the card, on
+ * phones of 320 to 390px. A phone's own font can be wider than this machine's: the letters are also measured 5% further
+ * apart. At 390px a bar with a short name has its numbers beside the name.
+ */
+async function brokenBars(page: Page): Promise<string[]> {
+  const out: string[] = [];
+  for (const [width, spacing] of [[320, "0.05em"], [360, "0.05em"], [390, "0.05em"], [390, ""]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    const bad = await page.getByTestId("result").locator("li").evaluateAll((bars, spacing) => {
+      const tops = (e: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(e);
+        // (the star and the numbers are smaller or larger than the text beside them: one line = less than half a line apart)
+        return [...range.getClientRects()].map((r) => r.bottom);
+      };
+      return bars.flatMap((bar) => {
+        (bar as HTMLElement).style.letterSpacing = spacing;
+        const name = bar.querySelector('[data-testid="stat-name"]')!;
+        const ev = bar.querySelector('[data-testid="stat-ev"]')!;
+        const apart = (y: number[]) => Math.max(...y) - Math.min(...y) > 9;
+        const right = bar.getBoundingClientRect().right + 0.5;
+        const faults = [
+          apart(tops(name)) && "the name breaks",
+          apart(tops(ev.parentElement!)) && "the numbers break",
+          [name, ev].some((e) => e.getBoundingClientRect().right > right) && "leaves the card",
+          !spacing && /フォールド|コール/.test(name.textContent!) && apart([...tops(name), ...tops(ev)]) && "the numbers are not beside the name",
+        ].filter(Boolean);
+        (bar as HTMLElement).style.letterSpacing = "";
+        return faults.map((f) => `${name.textContent} ${ev.parentElement!.textContent}: ${f}`);
+      });
+    }, spacing);
+    out.push(...bad.map((x) => `${width}px${spacing && ", wide letters"}: ${x}`));
+  }
+  return out;
+}
+
 test("pre-flop practice: the chips are readable before and after the answer, and the numbers stay on one line", async ({ page }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -149,15 +186,46 @@ test("pre-flop practice: the chips are readable before and after the answer, and
     const result = page.getByTestId("result");
     await expect(result).toBeVisible();
     await expect.poll(() => coveredChips(page), { message: `answer ${i}`, timeout: 2_000 }).toEqual([]);
-    for (const n of await result.getByTestId("stat-ev").all()) expect(await lines(n), await n.innerText()).toBe(1);
-    // the best action's star stays beside its name
-    for (const n of await result.getByTestId("stat-name").filter({ hasText: /フォールド|コール|オールイン/ }).all()) expect(await lines(n), await n.innerText()).toBe(1);
+    expect(await brokenBars(page), `bars ${i}`).toEqual([]);
     await page.getByTestId("next-hand").click();
   }
   await page.goto("/stats/");
   const seats = page.getByTestId("heatmap").locator("tbody th");
   await expect(seats.first()).toHaveText("UTG");
   for (const s of await seats.all()) expect(await lines(s), await s.innerText()).toBe(1);
+});
+
+test("the counts above the practice table stay on one line, after many hands too", async ({ page }) => {
+  await page.goto("/practice/");
+  await page.getByTestId("start-practice").click();
+  const counts = page.getByTestId("hands-count").locator("..");
+  await expect(counts).toBeVisible();
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const faults = await counts.evaluate((row) => {
+      const before = row.innerHTML;
+      // 120 hands with a total of 9,876
+      const [hands, , total] = [...row.children];
+      hands.lastElementChild!.textContent = "120";
+      total.lastElementChild!.textContent = "9876";
+      const out = [...row.children].flatMap((e) => {
+        const r = document.createRange();
+        r.selectNodeContents(e);
+        const y = [...r.getClientRects()].map((x) => x.bottom);
+        return Math.max(...y) - Math.min(...y) > 9 ? [`${e.textContent} breaks`] : [];
+      });
+      const button = document.querySelector('[data-testid="finish"]')!.getBoundingClientRect();
+      const first = hands.getBoundingClientRect();
+      if (first.left < button.right || button.width < 44) out.push("the counts reach the button");
+      if (total.getBoundingClientRect().right > window.innerWidth - 8) out.push("the counts leave the screen");
+      row.innerHTML = before;
+      return out;
+    });
+    expect(faults, `at ${width}px`).toEqual([]);
+    await page.reload();
+    await page.getByTestId("start-practice").click();
+    await expect(counts).toBeVisible();
+  }
 });
 
 test("Solve: the lock panel shows the whole name of each action", async ({ page }) => {

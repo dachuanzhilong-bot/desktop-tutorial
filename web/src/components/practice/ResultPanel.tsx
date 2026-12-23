@@ -157,7 +157,8 @@ export function ResultPanel({
       </div>
 
       {pane === "result" ? (
-        <div className="mt-3 grid grid-cols-[1fr_8.5rem] items-start gap-3">
+        // the small range gives way to the bars: 11.75rem hold "フォールド ★ 100% −0.50" in one line
+        <div className="mt-3 grid grid-cols-[1fr_clamp(6rem,calc(100%-12.5rem),8.5rem)] items-start gap-3">
           <div className="min-w-0 space-y-2">
             <p className="text-sm">
               <span className="text-muted">{t("practice.youChose")}: </span>
