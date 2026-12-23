@@ -45,10 +45,12 @@ describe("the solution catalog (public/solutions/index.json, REFACTOR_PLAN 2-4)"
   it.each(index.solutions.map((s) => [s.id, s] as const))("%s: the catalog fields are those of its manifest", (id, s) => {
     const m = loadManifestById(id);
     expect(m.id).toBe(id);
-    expect(s).toMatchObject({ game: "cash", players: m.players.length, stack: m.stack });
-    expect(solutionEntry(id)).toMatchObject({ id, game: "cash", players: m.players.length, stack: m.stack, build: s.build });
-    expect(solutionIdWithRake(m.stack, rakeKey(m.rake), m.players.length)).toBe(id);
-    if (m.players.length === 6) expect(solutionId(m.stack)).toBe(id);
+    // a solution with antes is a tournament's, one without a cash game's (REFACTOR_PLAN 5-13)
+    const game = m.ante ? "mtt" : "cash";
+    expect(s).toMatchObject({ game, players: m.players.length, stack: m.stack });
+    expect(solutionEntry(id)).toMatchObject({ id, game, ante: m.ante ?? 0, players: m.players.length, stack: m.stack, build: s.build });
+    expect(solutionIdWithRake(m.stack, rakeKey(m.rake), m.players.length, game)).toBe(id);
+    if (m.players.length === 6 && game === "cash") expect(solutionId(m.stack)).toBe(id);
     expect(depthOf(id)).toBe(m.stack);
     expect(playersOf(id)).toBe(m.players.length);
     expect(solutionBuild(id)).toBe(s.build);

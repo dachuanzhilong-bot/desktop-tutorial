@@ -49,7 +49,7 @@ describe("the shipped catalog: every solution is without rake, under its old id"
     for (const s of index.solutions) expect("rake" in s, String(s.id)).toBe(false);
     for (const s of SOLUTIONS) {
       expect(s.rake).toEqual(NO_RAKE);
-      expect(s.id).toBe(`cash${s.players}max-${s.stack}bb`);
+      expect(s.id).toBe(`${s.game}${s.players}max-${s.stack}bb`);
       expect(rakeOf(s.id)).toBe(NO_RAKE_KEY);
     }
     expect(solutionEntry("cash6max-100bb")?.rake).toEqual(NO_RAKE);
