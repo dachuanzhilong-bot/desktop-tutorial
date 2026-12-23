@@ -117,16 +117,23 @@ test("the names of the practice modes break between words, not inside one", asyn
   }
 });
 
-/** the chips whose amount something else covers (what a tap on its left end, middle and right end would hit) */
+/**
+ * The chips whose amount something else covers (what a tap on its left end, middle and right end would hit). Every amount
+ * is measured as long as "13.5", so the answer does not depend on the hands that were dealt.
+ */
 const coveredChips = (page: Page) =>
-  page.locator('[data-testid^="bet-"]').evaluateAll((chips) =>
-    chips.filter((c) => {
+  page.locator('[data-testid^="bet-"]').evaluateAll((chips) => {
+    const amounts = chips.map((c) => c.lastChild!.textContent);
+    chips.forEach((c) => (c.lastChild!.textContent = "13.5"));
+    const covered = chips.filter((c) => {
       const range = document.createRange();
       range.selectNodeContents(c.lastChild!);
       const r = range.getBoundingClientRect();
       return [r.left + 1, (r.left + r.right) / 2, r.right - 1].some((x) => !c.contains(document.elementFromPoint(x, (r.top + r.bottom) / 2)));
-    }).map((c) => `${c.getAttribute("data-testid")}: ${c.textContent}`),
-  );
+    });
+    chips.forEach((c, i) => (c.lastChild!.textContent = amounts[i]));
+    return covered.map((c) => `${c.getAttribute("data-testid")}: ${c.textContent}`);
+  });
 
 test("pre-flop practice: the chips are readable before and after the answer, and the numbers stay on one line", async ({ page }) => {
   test.setTimeout(90_000);

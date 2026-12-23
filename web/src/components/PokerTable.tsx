@@ -61,13 +61,13 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
         const toCenter = { x: p.betX, y: p.betY };
         return (
           <div key={i}>
-            {/* bet chips */}
+            {/* bet chips, over the boxes: a long amount ("13.5") reaches the edge of the next seat */}
             <AnimatePresence>
               {bet > 0 && !folded && (
                 <motion.div
                   key={`bet-${i}-${bet}`}
                   data-testid={`bet-${i}`}
-                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "z-30 px-1.5 text-[0.65rem]" : "z-10 px-2 text-xs"}`}
+                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 z-30 items-center gap-1 rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "px-1.5 text-[0.65rem]" : "px-2 text-xs"}`}
                   initial={reduce ? false : { left: `${p.x}%`, top: `${p.y}%`, opacity: 0, scale: 0.6 }}
                   animate={{ left: `${toCenter.x}%`, top: `${toCenter.y}%`, opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.6 }}
