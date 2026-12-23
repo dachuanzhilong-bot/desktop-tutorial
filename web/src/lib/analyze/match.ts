@@ -21,9 +21,9 @@ export interface SolutionSource {
 export const MIN_STACK = 15;
 export const MAX_STACK = 250;
 /**
- * a hand is graded only when the solution's depth is within this ratio of its effective stack (REFACTOR_PLAN 3-6: the
- * 9-seat table has 100bb only, so it grades about 67-150bb). The tables with the five depths always have one within
- * √2 of any stack in MIN_STACK-MAX_STACK, so their hands are graded as before.
+ * a hand is graded only when the solution's depth is within this ratio of its effective stack (REFACTOR_PLAN 3-6). The
+ * tables have the same five depths (9 seats since 2026-12-23), which always have one within √2 of any stack in
+ * MIN_STACK-MAX_STACK; a table shipped with fewer depths would leave the hands far from them ungraded.
  */
 export const MAX_DEPTH_RATIO = 1.5;
 

@@ -5,8 +5,8 @@ import { useSettings } from "@/lib/settings";
 import { RakePicker } from "./RakePicker";
 import { TablePicker } from "./TablePicker";
 
-/** the table size of the preflop solution where there is a choice, its effective stack (6 seats: 20 / 40 / 60 / 100 /
- *  200 bb; 9 seats: 100 bb), and its rake where there is a choice */
+/** the table size of the preflop solution where there is a choice, its effective stack (20 / 40 / 60 / 100 / 200 bb
+ *  at every table), and its rake where there is a choice */
 export function DepthPicker({ className = "", onTable }: { className?: string; /** after the user picks another table */ onTable?: (players: number) => void }) {
   const { t } = useSettings();
   const { depth, players, setDepth, loading } = useSolutionStore();

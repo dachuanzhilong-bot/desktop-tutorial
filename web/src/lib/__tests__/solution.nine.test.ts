@@ -1,4 +1,4 @@
-/** the 9-seat table (REFACTOR_PLAN 3-6): one solution, 100bb without rake, shipped next to the 6-seat ones */
+/** the 9-seat table (REFACTOR_PLAN 3-6): the same five depths as 6 seats (20-200bb) without rake, shipped next to the 6-seat ones */
 import { describe, expect, it } from "vitest";
 import { NUM_CLASSES } from "../poker/hands";
 import { linkedScenario } from "../postflop/link";
@@ -21,15 +21,31 @@ import { loadManifestById, loadNodeById } from "./helpers";
 const ID = "cash9max-100bb";
 const m = loadManifestById(ID);
 
+/** % of hands each of `seats` seats opens (raise or jam) first in, everyone before having folded, from seat 0 on */
+function openShares(id: string, seats: number): number[] {
+  const man = loadManifestById(id);
+  return Array.from({ length: seats }, (_, seat) => {
+    const node = resolvePreflopKey(man, seat ? Array(seat).fill("F").join("-") : ROOT_KEY)!;
+    expect(man.nodes[node].actor, id).toBe(seat);
+    const sol = loadNodeById(id, man, node);
+    const r = new Float32Array(NUM_CLASSES);
+    man.nodes[node].actions.forEach((a, i) => {
+      if (a.kind === ActionKind.Raise || a.kind === ActionKind.AllIn) for (let h = 0; h < NUM_CLASSES; h++) r[h] += sol.freq[i * NUM_CLASSES + h];
+    });
+    return rangePercent(r);
+  });
+}
+
 describe("the shipped 9-seat solution", () => {
   it("is a table of its own in the catalog; the 6-seat one stays the default", () => {
     expect(TABLES).toEqual([2, 6, 9]);
-    expect(depthsFor(9)).toEqual([100]);
+    expect(depthsFor(9)).toEqual([20, 40, 60, 100, 200]);
     expect(tableOf(9)).toBe(9);
     expect(playersOf(ID)).toBe(9);
     expect(solutionIdWithRake(100, NO_RAKE_KEY, 9)).toBe(ID);
-    // a depth the table does not have: its only one
-    expect(solutionIdWithRake(40, NO_RAKE_KEY, 9)).toBe(ID);
+    expect(solutionIdWithRake(40, NO_RAKE_KEY, 9)).toBe("cash9max-40bb");
+    // a depth the table does not have: the nearest one
+    expect(solutionIdWithRake(130, NO_RAKE_KEY, 9)).toBe(ID);
     expect(DEPTHS).toEqual([20, 40, 60, 100, 200]);
     expect(DEFAULT_SOLUTION).toBe("cash6max-100bb");
     expect(DEFAULT_SETTINGS.players).toBe(6);
@@ -61,6 +77,22 @@ describe("the shipped 9-seat solution", () => {
     expect(opens[0]).toBeLessThan(12);
     expect(opens[6]).toBeGreaterThan(35);
     expect(opens[6]).toBeLessThan(55);
+  });
+
+  it("has the other depths with the same model; once the first three seats fold it is the 6-seat table", () => {
+    for (const depth of [20, 40, 60, 200]) {
+      const id = `cash9max-${depth}bb`;
+      const d = loadManifestById(id);
+      expect(d.players, id).toEqual(seatNames(9));
+      expect(d.stack, id).toBe(depth);
+      expect(d.info.real, id).toEqual(m.info.real);
+      const opens = openShares(id, 7);
+      // the front seats are tighter than the 6-seat UTG (= LJ), and the button is the widest
+      for (const front of opens.slice(0, 3)) expect(front, id).toBeLessThan(opens[3]);
+      expect(Math.max(...opens), id).toBe(opens[6]);
+      // LJ ... BTN open what UTG ... BTN open at the 6-seat table: the game left after three folds is the same one
+      openShares(`cash6max-${depth}bb`, 4).forEach((six, i) => expect(Math.abs(opens[3 + i] - six), `${id} ${d.players[3 + i]}: ${opens[3 + i]} against ${six}`).toBeLessThan(1.5));
+    }
   });
 
   it("joins no post-flop scenario: those are 6-seat lines", () => {
