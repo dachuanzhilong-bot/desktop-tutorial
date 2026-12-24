@@ -249,7 +249,7 @@ export default function StatsPage() {
                 <tbody>
                   {SEATS.map((seat, si) => (
                     <tr key={seat}>
-                      <th scope="row" className="sticky left-0 bg-surface pr-1 text-left font-bold">
+                      <th scope="row" className="sticky left-0 whitespace-nowrap bg-surface pr-1 text-left font-bold">
                         {seat}
                       </th>
                       {ALL_SPOT_COLUMNS.map((s) => {

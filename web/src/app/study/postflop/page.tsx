@@ -5,9 +5,13 @@ import { GridSkeleton, Skeleton } from "@/components/Skeleton";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
 import { StudyTabs } from "@/components/StudyTabs";
+import { useScrollRow } from "@/components/useScrollRow";
+import { BoardKindSelect } from "@/components/postflop/BoardKindSelect";
 import { PostflopViewer } from "@/components/postflop/PostflopViewer";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import type { RiverControls } from "@/components/postflop/PostflopViewer";
+import { flopsMatching } from "@/lib/postflop/boardFilter";
+import type { BoardFilter } from "@/lib/postflop/boardFilter";
 import { decodeFlop, PfFlop } from "@/lib/postflop/decode";
 import { loadFlop, PF_INDEX } from "@/lib/postflop/loader";
 import { openLine } from "@/lib/postflop/river";
@@ -84,6 +88,9 @@ function PostflopStudy() {
   const [error, setError] = useState<string | null>(null);
   const [scenario, setScenario] = useState<string>(PF_INDEX.scenarios[0]?.id ?? "");
   const [flopIdx, setFlopIdx] = useState(0);
+  /** the kind of board the row of flops shows (null: every flop); the chosen flop is always one of them */
+  const [kind, setKind] = useState<BoardFilter | null>(null);
+  const shownFlops = flopsMatching(PF_INDEX.flops, kind);
   /** the last flop that finished loading, with the request it answers */
   const [loaded, setLoaded] = useState<{ key: string; flop: PfFlop } | null>(null);
   const flopKey = `${scenario}#${flopIdx}`;
@@ -114,17 +121,8 @@ function PostflopStudy() {
     if (target.number !== null) setNodeId(target.number);
   }, []);
 
-  // the row of flops is wider than the screen: a flop chosen by a link or a saved position (or cut off by the edge) is
-  // brought to its middle. Only the row moves (scrollIntoView could move the page too)
-  const flopRow = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const row = flopRow.current;
-    const chosen = row?.querySelector('[aria-selected="true"]');
-    if (!row || !chosen) return;
-    const r = row.getBoundingClientRect();
-    const c = chosen.getBoundingClientRect();
-    if (c.left < r.left || c.right > r.right) row.scrollLeft += c.left + c.width / 2 - (r.left + r.width / 2);
-  }, [flopIdx]);
+  // a flop chosen by a link or a saved position (or cut off by the edge) is brought into view
+  const flopRow = useScrollRow<HTMLDivElement>(`${flopIdx} of ${shownFlops.length}`);
 
   const haveFlop = loaded?.key === flopKey;
   useEffect(() => {
@@ -247,8 +245,25 @@ function PostflopStudy() {
             setNodeId(0);
           }}
         />
+        <label className="flex items-center gap-3">
+          <span className="shrink-0 text-xs font-bold text-muted">{t("practice.boardKind")}</span>
+          <BoardKindSelect
+            flops={index.flops}
+            value={kind}
+            testid="study-board"
+            className="min-w-0 flex-1"
+            onChange={(k) => {
+              setKind(k);
+              const flops = flopsMatching(index.flops, k);
+              if (flops.includes(flopIdx)) return;
+              setFlopIdx(flops[0]);
+              setNodeId(0);
+            }}
+          />
+        </label>
         <div ref={flopRow} className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1" role="listbox" aria-label={t("pf.flop")}>
-          {index.flops.map((f, i) => {
+          {shownFlops.map((i) => {
+            const f = index.flops[i];
             const cards = f.split(" ");
             return (
               <button
@@ -260,7 +275,7 @@ function PostflopStudy() {
                 onClick={() => {
                   setFlopIdx(i);
                   setNodeId(0);
-                  }}
+                }}
                 data-deck={settings.deck4 ? "4" : "2"}
                 className={`card relative flex min-h-tap shrink-0 items-center gap-1.5 rounded-control border-2 bg-white px-3 text-base font-extrabold leading-none ${i === flopIdx ? "border-accent" : "border-transparent"}`}
               >

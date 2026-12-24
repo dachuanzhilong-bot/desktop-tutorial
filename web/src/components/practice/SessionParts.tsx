@@ -14,10 +14,10 @@ export function SessionTopBar({ results, onFinish }: { results: Result[]; onFini
   const stats = sessionStats(results);
   return (
     <div className="flex items-center gap-2">
-      <button type="button" aria-label={t("practice.finish")} onClick={onFinish} data-testid="finish" className="grid h-11 w-11 place-items-center rounded-full border border-line bg-surface text-muted">
+      <button type="button" aria-label={t("practice.finish")} onClick={onFinish} data-testid="finish" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
         <IconX width={20} height={20} />
       </button>
-      <div className="flex flex-1 items-center justify-center gap-4 text-sm font-bold" aria-live="polite">
+      <div className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap text-xs font-bold min-[380px]:gap-4 min-[380px]:text-sm" aria-live="polite">
         <span data-testid="hands-count">
           {t("practice.hands")} <span className="text-base">{stats.n}</span>
         </span>
@@ -29,6 +29,7 @@ export function SessionTopBar({ results, onFinish }: { results: Result[]; onFini
           {t("practice.total")} <span className="text-base">{stats.totalScore}</span>
         </span>
       </div>
+      {/* as wide as the button, so that the counts are centred; gives way when they need the room */}
       <span className="w-11" />
     </div>
   );

@@ -185,7 +185,7 @@ export default function BuilderPage() {
             className="h-tap w-full accent-[var(--accent)]"
             aria-label={t("builder.brush")}
           />
-          <span className="w-10 shrink-0 text-right font-bold tabular-nums text-ink">{Math.round(brush * 100)}%</span>
+          <span data-testid="brush-value" className="w-12 shrink-0 whitespace-nowrap text-right font-bold tabular-nums text-ink">{Math.round(brush * 100)}%</span>
         </label>
       </section>
 

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useScrollRow } from "@/components/useScrollRow";
 import { useSettings } from "@/lib/settings";
 
 const TABS = [
@@ -15,9 +16,10 @@ const TABS = [
 export function SolveTabs() {
   const path = usePathname() ?? "";
   const { t } = useSettings();
+  const row = useScrollRow<HTMLElement>(path, 40);
   const norm = (p: string) => (p.endsWith("/") ? p : p + "/");
   return (
-    <nav aria-label="Solve" className="no-scrollbar mb-3 flex gap-1 overflow-x-auto rounded-card bg-surface p-1">
+    <nav ref={row} aria-label="Solve" className="no-scrollbar row-fade mb-3 flex gap-1 overflow-x-auto rounded-card bg-surface p-1">
       {TABS.map((tab) => {
         const active = norm(path) === tab.href;
         return (

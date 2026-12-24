@@ -249,7 +249,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
               <RangeGrid sol={sol} actions={actions} mode={gridMode} selected={selected} onSelect={(c) => { haptic.tap(); setSelected(c); }} filter={gridFilter} showNumbers={settings.labels} ariaLabel={`${seatName(node.actor)}`} />
               <div className="flex items-center justify-between gap-3">
                 <ActionLegend actions={actions} />
-                <span className="text-xs text-muted">{t("pf.exploit", { n: exploit.toFixed(1) })}</span>
+                <span className="shrink-0 whitespace-nowrap text-xs text-muted" data-testid="pf-exploit">{t("pf.exploit", { n: exploit.toFixed(1) })}</span>
               </div>
 
               {selected !== null ? <ComboPanel cls={selected} node={node} d={d} actions={actions} board={ctx.board} /> : <p className="rounded-card border border-dashed border-line p-4 text-center text-sm text-muted">{t("study.selectHand")}</p>}

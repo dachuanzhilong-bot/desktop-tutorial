@@ -26,16 +26,19 @@ interface Props {
   shown?: (readonly [Card, Card] | null)[];
   /** seats nobody sits on: not drawn */
   absent?: boolean[];
+  /** the table is drawn small (above the result of an answer) */
+  small?: boolean;
 }
 
-export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, shown, absent }: Props) {
+export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroCards, dealer, potLabel, stacks, shown, absent, small = false }: Props) {
   const reduce = useReducedMotion();
   const n = seats.length;
   // where each seat and its bet sit: from the number of seats, the hero at the bottom (lib/solution/seats.ts)
   const layout = tableLayout(n);
   const button = dealer ?? buttonSeat(n);
-  // eight or more seats (the 9-seat table, REFACTOR_PLAN 3-6) sit closer together: smaller boxes, card backs and labels
-  const compact = n >= 8;
+  // eight or more seats (the 9-seat table, REFACTOR_PLAN 3-6) and those of a small table sit closer together: smaller
+  // boxes, card backs and labels
+  const compact = n >= 8 || small;
   return (
     <div className="felt relative mx-auto aspect-[4/3.5] w-full max-w-md rounded-[2.8rem]" role="group" aria-label={`Table, ${potLabel} ${fmtBB(state.pot)}bb`}>
       {/* pot; a little lower at eight or more seats, so the chips of the two top seats do not cover its label, and
@@ -58,12 +61,13 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
         const toCenter = { x: p.betX, y: p.betY };
         return (
           <div key={i}>
-            {/* bet chips */}
+            {/* bet chips, over the boxes: a long amount ("13.5") reaches the edge of the next seat */}
             <AnimatePresence>
               {bet > 0 && !folded && (
                 <motion.div
                   key={`bet-${i}-${bet}`}
-                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "z-30 px-1.5 text-[0.65rem]" : "z-10 px-2 text-xs"}`}
+                  data-testid={`bet-${i}`}
+                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 z-30 items-center gap-1 rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "px-1.5 text-[0.65rem]" : "px-2 text-xs"}`}
                   initial={reduce ? false : { left: `${p.x}%`, top: `${p.y}%`, opacity: 0, scale: 0.6 }}
                   animate={{ left: `${toCenter.x}%`, top: `${toCenter.y}%`, opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.6 }}
@@ -92,8 +96,8 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
               )}
               {isHero && heroCards && (
                 <div className="mb-1 flex justify-center gap-1">
-                  <FlippingCard card={heroCards[0]} size="tbl" delay={0.05} />
-                  <FlippingCard card={heroCards[1]} size="tbl" delay={0.16} />
+                  <FlippingCard card={heroCards[0]} size={small ? "sm" : "tbl"} delay={0.05} />
+                  <FlippingCard card={heroCards[1]} size={small ? "sm" : "tbl"} delay={0.16} />
                 </div>
               )}
               <div

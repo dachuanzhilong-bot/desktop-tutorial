@@ -138,6 +138,38 @@ test.describe("postflop study", () => {
     expect(await x("flop-5")).toBe(before);
   });
 
+  test("the flops can be narrowed to a kind of board; the chosen flop is always one of those shown", async ({ page }) => {
+    await page.goto("/study/postflop/");
+    const kind = page.getByTestId("study-board");
+    const flops = page.getByRole("listbox").getByRole("option");
+    const all = await flops.count();
+    await expect(kind.locator("option").first()).toHaveText(`すべてのフロップ（${all}種）`);
+    // "As 7d 2c" (flop 0) is a rainbow board: it stays chosen, at the place it was opened
+    await page.getByTestId("pf-next-1").click();
+    await expect(page.getByTestId("pf-actor")).toContainText("BTN");
+    await kind.selectOption("suit.rainbow");
+    const rainbow = await flops.count();
+    expect(rainbow).toBeGreaterThan(1);
+    expect(rainbow).toBeLessThan(all);
+    await expect(kind.locator("option:checked")).toHaveText(`レインボー（${rainbow}種）`);
+    await expect(page.getByTestId("flop-0")).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("pf-actor")).toContainText("BTN");
+    // it is not a monotone board: the first monotone flop opens, from its start
+    await kind.selectOption("suit.monotone");
+    await expect(page.getByTestId("flop-0")).toHaveCount(0);
+    await expect(flops.first()).toHaveAttribute("aria-selected", "true");
+    await expect(flops.first()).toBeInViewport({ ratio: 1 });
+    const suits = await flops.evaluateAll((els) => els.map((e) => new Set([...e.querySelectorAll("[data-suit]")].map((x) => x.getAttribute("data-suit"))).size));
+    expect(suits.every((n) => n === 1)).toBe(true);
+    await expect(page.getByTestId("pf-actor")).toContainText("BB");
+    // back to every flop: the chosen one stays, in view in the longer row
+    const chosen = await flops.first().getAttribute("data-testid");
+    await kind.selectOption("");
+    await expect(flops).toHaveCount(all);
+    await expect(page.getByTestId(chosen!)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId(chosen!)).toBeInViewport({ ratio: 1 });
+  });
+
   test("every shipped scenario opens on its flop with its own player to act (REFACTOR_PLAN 3-5)", async ({ page }) => {
     test.setTimeout(240_000);
     const index = JSON.parse(readFileSync(path.resolve(__dirname, "../public/postflop/index.json"), "utf8")) as { flops: string[]; scenarios: { id: string; oop: string }[] };

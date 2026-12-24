@@ -385,6 +385,18 @@ dialog::backdrop {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+/* a row wider than the screen fades out on the sides with more items (data-more is set by components/useScrollRow.ts) */
+.row-fade {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+.row-fade[data-more~="left"] {
+  --fade-left: 2.5rem;
+}
+.row-fade[data-more~="right"] {
+  --fade-right: 2.5rem;
+}
 
 /* grade tones (text on surface, AA) */
 :root, :root[data-theme="dark"] {
