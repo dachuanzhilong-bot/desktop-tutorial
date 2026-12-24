@@ -33,7 +33,7 @@ solver/ (Rust, 依存なし)                    web/ (Next.js 16 静的書き出
 | 種類 | 生成 | 形式 | 読込 |
 |------|------|------|------|
 | プリフロップ（6-max、20/40/60/100/200bb） | `gen_preflop` | `manifest.json.gz`（木）+ `chunk-N.bin.gz`（169クラス、`TSR1`） | `lib/solution/loader.ts` → `SolutionProvider`（Context） |
-| ポストフロップ（3シナリオ × 21フロップ、100bb） | `gen_postflop`（プリフロップ解からレンジを切り出す） | `index.json` + `<scenario>/<n>.bin.gz`（1326コンボ、`TSP1` v2） | `lib/postflop/loader.ts`（Worker で展開） |
+| ポストフロップ（3シナリオ × 21フロップ、100bb） | `gen_postflop`（プリフロップ解からレンジを切り出す） | `index.json` + `<scenario>/<n>.bin.gz`（1326コンボ、`TSP1` v2） | `lib/postflop/loader.ts`（取得と展開は Worker、ノードの数字は見るときに読む） |
 | Solve の結果 | ブラウザ内 WASM | `TSP1`（同じ形式） | IndexedDB `solves` |
 | エクイティ表 169×169 | `export_equity` | `data/equity169.bin` | `lib/poker/equity.ts`, ICM |
 

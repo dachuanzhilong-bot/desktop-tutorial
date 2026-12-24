@@ -154,8 +154,10 @@ describe("postflop solution files", () => {
       for (const { scenario, flop } of files) {
         const f = load(scenario, flop);
         for (const n of f.nodes) {
+          // the reach first: a node's numbers are read from the file when they are asked for
+          if (n.reach < tier.minReach) continue;
           const d = n.data;
-          if (!d || n.reach < tier.minReach) continue;
+          if (!d) continue;
           const na = n.edges.length;
           for (let j = 0; j < d.n; j++) {
             if (d.weight[j] < 0.1) continue;

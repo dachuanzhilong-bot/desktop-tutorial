@@ -1,20 +1,17 @@
 /// <reference lib="webworker" />
-// Downloads, unzips and decodes one postflop solution file off the main thread.
-import { decodeFlop } from "../lib/postflop/decode";
+// Downloads and unzips one postflop solution file off the main thread. The page reads it (lib/postflop/decode.ts
+// `decodeFlop`, a few ms): the bytes are handed over, not copied.
+import { gunzip } from "../lib/solution/decode";
 
 self.onmessage = async (e: MessageEvent<{ id: number; url: string }>) => {
   const { id, url } = e.data;
+  const scope = self as unknown as Worker;
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`flop ${res.status}`);
-    let bytes = new Uint8Array(await res.arrayBuffer());
-    if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-      bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-    }
-    const flop = decodeFlop(bytes);
-    (self as unknown as Worker).postMessage({ id, flop });
+    const bytes = await gunzip(await res.arrayBuffer());
+    scope.postMessage({ id, bytes }, [bytes.buffer]);
   } catch (err) {
-    (self as unknown as Worker).postMessage({ id, error: err instanceof Error ? err.message : String(err) });
+    scope.postMessage({ id, error: err instanceof Error ? err.message : String(err) });
   }
 };

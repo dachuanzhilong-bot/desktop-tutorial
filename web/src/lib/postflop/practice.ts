@@ -109,7 +109,7 @@ export function pathSteps(flop: PfFlop, nodeId: number): PStep[] {
 
 /** candidate decision nodes for a spot drill */
 export function spotCandidates(flop: PfFlop, opts: { hero: number | null; streets: number[]; minReach?: number }): number[] {
-  return flop.nodes.filter((n) => n.type === "decision" && n.data && n.reach >= (opts.minReach ?? 0.01) && (opts.hero === null || n.actor === opts.hero) && opts.streets.includes(n.street)).map((n) => n.id);
+  return flop.nodes.filter((n) => n.type === "decision" && n.reach >= (opts.minReach ?? 0.01) && (opts.hero === null || n.actor === opts.hero) && opts.streets.includes(n.street)).map((n) => n.id);
 }
 
 export function pickSpotNode(flop: PfFlop, nodes: number[], flatten: number, rnd: () => number): number {
