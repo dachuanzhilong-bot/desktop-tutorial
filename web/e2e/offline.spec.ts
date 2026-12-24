@@ -5,12 +5,12 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 // The service worker's two caches (public/sw.js): the app (tessera-core-<VERSION>-<BUILD>, one per deploy) and the
 // solution data (tessera-data, kept across deploys). Both tests check the cache itself and do not depend on the
-// viewport, so they run in one project only.
+// viewport, so they run once per browser engine (desktop = Chromium, webkit).
 const ORIGIN = "http://localhost:3100";
 const OUT = resolve("out");
 
 test.beforeEach(async ({ context }, info) => {
-  test.skip(info.project.name !== "desktop", "the service worker and its caches do not depend on the viewport");
+  test.skip(info.project.name === "mobile", "the service worker and its caches do not depend on the viewport");
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
 });
 

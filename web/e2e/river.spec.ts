@@ -16,11 +16,11 @@ const FIXTURE = gzipSync(readFileSync(resolve("src/lib/__tests__/fixtures/tsp1-v
 const CARD = "Kh";
 /** the time limit of the plan: from the card to the river on screen, CPU 4x slower */
 const LIMIT_MS = 5000;
-/** RIVER_THROTTLE=1 measures the same without the slow-down (for docs/14 §12) */
-const THROTTLE = Number(process.env.RIVER_THROTTLE ?? 4);
+/** RIVER_THROTTLE=1 measures the same without the slow-down (for docs/14 §12); only Chromium can be slowed down */
+const CHROMIUM_THROTTLE = Number(process.env.RIVER_THROTTLE ?? 4);
 
 test.beforeEach(async ({ context }, info) => {
-  test.skip(info.project.name !== "desktop", "the solve and its cache do not depend on the viewport (the viewer's layout is checked by the v2 tests)");
+  test.skip(info.project.name === "mobile", "the solve and its cache do not depend on the viewport (the viewer's layout is checked by the v2 tests)");
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
   await context.route(/\/postflop\/srp-btn-bb\/0\.bin\.gz(\?|$)/, (route) => route.fulfill({ status: 200, contentType: "application/gzip", body: FIXTURE }));
 });
@@ -58,16 +58,17 @@ const riverCard = (page: Page) => page.locator(`[data-testid="river-deal"] [data
 /**
  * The page's CPU `rate` x slower (DevTools' CPU throttling). Chrome throttles pages only: sent to a worker target,
  * `Emulation.setCPUThrottlingRate` answers "Operation is only supported for pages, not workers", so the solver worker
- * runs at full speed and its time is scaled by hand below.
+ * runs at full speed and its time is scaled by hand below. Returns what ends it.
  */
 async function throttle(context: BrowserContext, page: Page, rate: number) {
   const cdp = await context.newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-  return cdp;
+  return () => cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 }
 
-test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", async ({ page, context }, info) => {
+test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", async ({ page, context, browserName }, info) => {
   test.setTimeout(120_000);
+  const slower = browserName === "chromium" ? CHROMIUM_THROTTLE : 1;
   await firstVisit(page);
   await page.goto("/study/postflop/");
   await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
@@ -83,22 +84,22 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
   await toRiverStart(page);
 
   // the first river: solved on the device (worker start, module, RIVER_ITERATIONS (1,000) iterations, export, the chart), timed with the CPU slowed
-  const cdp = await throttle(context, page, THROTTLE);
+  const fullSpeed = slower > 1 ? await throttle(context, page, slower) : null;
   const t0 = Date.now();
   await riverCard(page).click();
   await expect(page.getByTestId("river-status")).toHaveAttribute("data-source", "solved", { timeout: 30_000 });
   await expect(page.locator(".cell")).toHaveCount(169);
   const ms = Date.now() - t0;
-  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await fullSpeed?.();
   // the worker was not slowed: its time (worker start, module, iterations, export and the replies, as the layer
-  // measured it) counts THROTTLE times in the estimate of a device that is THROTTLE times slower
+  // measured it) counts `slower` times in the estimate of a device that is `slower` times slower
   const solveMs = Number(await page.getByTestId("river-status").getAttribute("data-solve-ms"));
   expect(solveMs).toBeGreaterThan(0);
-  const estimate = ms + (THROTTLE - 1) * solveMs;
+  const estimate = ms + (slower - 1) * solveMs;
   const shown = await page.getByTestId("river-status").innerText();
-  info.annotations.push({ type: "river-ms", description: `${ms} ms from the card to the chart (page CPU x${THROTTLE}), worker ${solveMs} ms, estimate ${estimate} ms; "${shown}"` });
-  if (process.env.RIVER_TIMING_OUT) writeFileSync(process.env.RIVER_TIMING_OUT, JSON.stringify({ ms, solveMs, estimate, throttle: THROTTLE, shown }) + "\n", { flag: "a" });
-  expect(estimate, `river shown after ${ms} ms, worker ${solveMs} ms: ${estimate} ms with the worker ${THROTTLE}x slower`).toBeLessThan(LIMIT_MS);
+  info.annotations.push({ type: "river-ms", description: `${ms} ms from the card to the chart (page CPU x${slower}), worker ${solveMs} ms, estimate ${estimate} ms; "${shown}"` });
+  if (process.env.RIVER_TIMING_OUT) writeFileSync(process.env.RIVER_TIMING_OUT, JSON.stringify({ ms, solveMs, estimate, throttle: slower, shown }) + "\n", { flag: "a" });
+  expect(estimate, `river shown after ${ms} ms, worker ${solveMs} ms: ${estimate} ms with the worker ${slower}x slower`).toBeLessThan(LIMIT_MS);
   await expect(page.getByTestId("river-status")).toHaveAttribute("data-computed", "1");
   await expect(page.getByTestId("pf-actor")).toContainText("BB");
   await expect(page.getByLabel("board").first().locator("[role=img]")).toHaveCount(5);
