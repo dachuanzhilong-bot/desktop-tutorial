@@ -35,6 +35,19 @@ export function SessionTopBar({ results, onFinish }: { results: Result[]; onFini
   );
 }
 
+/** in place of the table: the question's data could not be loaded (no connection, and not opened on this device before) */
+export function DrillFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useSettings();
+  return (
+    <div role="alert" className="rounded-card border border-line bg-surface p-5 text-center" data-testid="drill-failed">
+      <p className="mb-3 font-bold">{t("common.error")}</p>
+      <button type="button" onClick={onRetry} className="min-h-tap-lg rounded-control bg-accent px-6 font-bold text-accent-ink">
+        {t("common.retry")}
+      </button>
+    </div>
+  );
+}
+
 /** the time limit bar: runs down over `seconds`, from full again whenever `restart` changes */
 export function TimerBar({ seconds, restart }: { seconds: number; restart: string }) {
   const { t } = useSettings();

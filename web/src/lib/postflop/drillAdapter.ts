@@ -145,7 +145,7 @@ export function createPostflopDrill(opts: {
     const ids: number[] = [];
     const walk = (id: number) => {
       const n = f.nodes[id];
-      if (n.type === "decision" && n.data && (hero === null || n.actor === hero)) ids.push(id);
+      if (n.type === "decision" && (hero === null || n.actor === hero)) ids.push(id);
       for (const e of n.edges) if (e.code >= 0) walk(e.code);
     };
     walk(opened.root);
@@ -153,7 +153,12 @@ export function createPostflopDrill(opts: {
     return { flop: f, nodeId: ids[weightedPick(ids.map((id) => Math.sqrt(f.nodes[id].reach)), rnd)] };
   }
 
-  async function start(): Promise<PostflopRound | null> {
+  /**
+   * Draw a question and load what it needs (the flop's file, a river's solve); null when there is none. The round comes
+   * from the function returned: a spot's combo is drawn there, with the spaced repetition as it is by then. A flop that
+   * cannot be loaded is passed over (without a connection: for those opened before); with none left, it throws.
+   */
+  async function draw(): Promise<(() => PostflopRound) | null> {
     let index: DrillIndex;
     try {
       index = await opts.index();
@@ -162,11 +167,19 @@ export function createPostflopDrill(opts: {
     }
     sc = index.scenarios.find((s) => s.id === config.scenario);
     // the flops to deal from: the fixed one, or those of the chosen texture (every flop: the same draw as before)
-    const pool = config.flop !== null ? [config.flop] : flopsMatching(index.flops, config.board);
-    if (!pool.length) return null;
-    for (let tries = 0; tries < 10; tries++) {
+    let pool = config.flop !== null ? [config.flop] : flopsMatching(index.flops, config.board);
+    let failure: unknown = null;
+    for (let tries = 0; tries < 10 && pool.length; tries++) {
       const flopIdx = config.flop ?? pool[Math.floor(rnd() * pool.length)];
-      let flop = await opts.flop(config.scenario, flopIdx);
+      let flop: PfFlop;
+      try {
+        flop = await opts.flop(config.scenario, flopIdx);
+      } catch (e) {
+        failure = e;
+        pool = pool.filter((f) => f !== flopIdx);
+        tries--;
+        continue;
+      }
       const hero = (config.hero ?? (rnd() < 0.5 ? 0 : 1)) as 0 | 1;
       if (config.kind === "spot") {
         const nodes = spotCandidates(flop, { hero: config.hero === null ? null : hero, streets: config.streets });
@@ -179,23 +192,36 @@ export function createPostflopDrill(opts: {
           if (!spot) continue;
           ({ flop, nodeId } = spot);
         }
-        const node = flop.nodes[nodeId];
-        // spaced repetition by position: the item of (scenario, flop + line, combo)
-        const ref = postflopRef(config.scenario, flop, nodeId);
-        const combo = pickCombo(node, rnd, (c) => srs.find(ref.solution, ref.pos, c), now());
-        return { flop, flopIdx, hero: node.actor as 0 | 1, combo, steps: pathSteps(flop, nodeId), q: question(flop, nodeId, combo), ended: null, lastNode: nodeId };
+        return () => {
+          const node = flop.nodes[nodeId];
+          // spaced repetition by position: the item of (scenario, flop + line, combo)
+          const ref = postflopRef(config.scenario, flop, nodeId);
+          const combo = pickCombo(node, rnd, (c) => srs.find(ref.solution, ref.pos, c), now());
+          return { flop, flopIdx, hero: node.actor as 0 | 1, combo, steps: pathSteps(flop, nodeId), q: question(flop, nodeId, combo), ended: null, lastNode: nodeId };
+        };
       }
       // hero's hand from the range at the hero's first decision (on the street the file starts at: the flop, or the
       // turn or river of a saved solve)
-      const first = flop.nodes.find((n) => n.type === "decision" && n.actor === hero && n.street === flop.nodes[0].street && n.data);
+      const first = flop.nodes.find((n) => n.type === "decision" && n.actor === hero && n.street === flop.nodes[0].street);
       if (!first) continue;
       const combo = throughCombo(first, flop.board, config.heroClass, rnd);
       const used = [...flop.board, COMBOS[combo].c1, COMBOS[combo].c2];
       const played = await play(flop, 0, hero, used, combo);
       const out = played.out;
-      return { flop: played.flop, flopIdx, hero, combo, steps: out.steps, q: question(played.flop, out.heroNode, combo), ended: out.ended, lastNode: out.lastNode };
+      const round: PostflopRound = { flop: played.flop, flopIdx, hero, combo, steps: out.steps, q: question(played.flop, out.heroNode, combo), ended: out.ended, lastNode: out.lastNode };
+      return () => round;
     }
+    if (failure) throw failure;
     return null;
+  }
+
+  /** the question after the one on the table, drawn ahead */
+  let ahead: Promise<(() => PostflopRound) | null> | null = null;
+
+  async function start(): Promise<PostflopRound | null> {
+    const ready = await ahead?.catch(() => null); // without a connection then: once more now
+    ahead = null;
+    return (ready ?? (await draw()))?.() ?? null;
   }
 
   return {
@@ -203,6 +229,10 @@ export function createPostflopDrill(opts: {
       srs = new SrsIndex(items);
     },
     start,
+    prepare() {
+      ahead ??= draw();
+      ahead.catch(() => {}); // `start` tries again
+    },
     steps: (r) => r.steps,
     question: (r) => r.q,
 

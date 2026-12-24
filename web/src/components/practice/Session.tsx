@@ -24,7 +24,7 @@ import type { PostConfig } from "@/lib/postflop/types";
 import { loadIndex } from "@/lib/postflop/loader";
 import type { PfScenario } from "@/lib/postflop/loader";
 import { postflopLink } from "@/lib/postflop/link";
-import { RngPanel, SessionTopBar, TimerBar } from "./SessionParts";
+import { DrillFailed, RngPanel, SessionTopBar, TimerBar } from "./SessionParts";
 import { SessionSummary } from "./Summary";
 import type { PracticeConfig } from "./types";
 import type { Result } from "@/lib/practice/session";
@@ -162,7 +162,9 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
       {config.timer > 0 && asking && <TimerBar seconds={config.timer} restart={round?.q?.nodeId + ":" + round?.hand + ":" + results.length} />}
 
       {/* table */}
-      {phase === "loading" || !round ? (
+      {phase === "failed" ? (
+        <DrillFailed onRetry={ses.next} />
+      ) : phase === "loading" || !round ? (
         <Skeleton className="mx-auto aspect-[4/3.1] w-full max-w-md rounded-[2.8rem]" />
       ) : (
         <div className={answered ? "mx-auto w-full max-w-[17rem]" : "w-full"}>
