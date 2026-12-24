@@ -235,7 +235,8 @@ export function Setup({
             onClick={() => setMode(m)}
             className={`rounded-card border p-3.5 text-left transition-colors disabled:opacity-60 ${mode === m ? "border-accent bg-accent/15" : "border-line bg-surface"}`}
           >
-            <span className="block font-extrabold">{t(`practice.mode.${m}` as Key)}</span>
+            {/* a name of two words breaks at its space where the browser does not find phrases itself (Safari) */}
+            <span className="block font-extrabold not-supports-[word-break:auto-phrase]:break-keep">{t(`practice.mode.${m}` as Key)}</span>
             <span className="mt-0.5 block text-xs text-muted">{t(`practice.mode.${m}Desc` as Key)}</span>
           </button>
         ))}

@@ -24,7 +24,7 @@ test.describe("update notice", () => {
     expect(sw).toMatch(/const BUILD = "[0-9a-f]{10}";/);
   });
 
-  test("a first visit that the worker claims is not an update", async ({ page }) => {
+  test("a first visit that the worker claims is not an update", { tag: "@sw" }, async ({ page }) => {
     await page.goto("/settings/");
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
@@ -34,7 +34,7 @@ test.describe("update notice", () => {
     await expect(page.getByTestId("update-banner")).toHaveCount(0);
   });
 
-  test("a new version taking over a running page shows the banner; Reload loads it", async ({ page }) => {
+  test("a new version taking over a running page shows the banner; Reload loads it", { tag: "@sw" }, async ({ page }) => {
     await controlled(page);
     await expect(page.getByTestId("update-banner")).toHaveCount(0);
     await swapIn(page);
@@ -50,7 +50,7 @@ test.describe("update notice", () => {
     await expect(page.getByTestId("update-banner")).toHaveCount(0);
   });
 
-  test("Later hides it and it does not come back for the same page", async ({ page }) => {
+  test("Later hides it and it does not come back for the same page", { tag: "@sw" }, async ({ page }) => {
     await controlled(page);
     await swapIn(page);
     await page.getByTestId("update-later").click();

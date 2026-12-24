@@ -1,28 +1,24 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
+import { setOffline, smallFlop } from "./network";
 
 /**
- * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. The shipped data is still v2 (v3 comes with
- * 3-3-7), so these tests hand the browser a small v3 file in place of srp-btn-bb's As7d2c: the fixture written by the
- * solver's test `v3_e2e_fixture_for_the_web_tests` (src/lib/__tests__/fixtures, not part of the export). It is served
- * through the route below, the service worker caches it as it caches any flop file, and the solver worker, the
- * WebAssembly module and the solved rivers come from the app itself.
+ * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. The first test hands the browser a small v3
+ * file in place of srp-btn-bb's As7d2c (`smallFlop`): the service worker caches it as it caches any flop file, and the
+ * solver worker, the WebAssembly module and the solved rivers come from the app itself. The practice test uses the
+ * shipped file.
  */
-const FIXTURE = gzipSync(readFileSync(resolve("src/lib/__tests__/fixtures/tsp1-v3-e2e.bin")));
 /** the river card the tests pick (not on the board of any turn of the fixture) */
 const CARD = "Kh";
 /** the time limit of the plan: from the card to the river on screen, CPU 4x slower */
 const LIMIT_MS = 5000;
-/** RIVER_THROTTLE=1 measures the same without the slow-down (for docs/14 §12) */
-const THROTTLE = Number(process.env.RIVER_THROTTLE ?? 4);
+/** RIVER_THROTTLE=1 measures the same without the slow-down (for docs/14 §12); only Chromium can be slowed down */
+const CHROMIUM_THROTTLE = Number(process.env.RIVER_THROTTLE ?? 4);
 
 test.beforeEach(async ({ context }, info) => {
-  test.skip(info.project.name !== "desktop", "the solve and its cache do not depend on the viewport (the viewer's layout is checked by the v2 tests)");
+  test.skip(info.project.name === "mobile", "the solve and its cache do not depend on the viewport (the viewer's layout is checked by the v2 tests)");
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
-  await context.route(/\/postflop\/srp-btn-bb\/0\.bin\.gz(\?|$)/, (route) => route.fulfill({ status: 200, contentType: "application/gzip", body: FIXTURE }));
 });
 
 /** a first visit: the service worker has installed and controls the page */
@@ -58,16 +54,18 @@ const riverCard = (page: Page) => page.locator(`[data-testid="river-deal"] [data
 /**
  * The page's CPU `rate` x slower (DevTools' CPU throttling). Chrome throttles pages only: sent to a worker target,
  * `Emulation.setCPUThrottlingRate` answers "Operation is only supported for pages, not workers", so the solver worker
- * runs at full speed and its time is scaled by hand below.
+ * runs at full speed and its time is scaled by hand below. Returns what ends it.
  */
 async function throttle(context: BrowserContext, page: Page, rate: number) {
   const cdp = await context.newCDPSession(page);
   await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-  return cdp;
+  return () => cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 }
 
-test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", async ({ page, context }, info) => {
+test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", { tag: "@sw" }, async ({ page, context, browserName }, info) => {
   test.setTimeout(120_000);
+  const slower = browserName === "chromium" ? CHROMIUM_THROTTLE : 1;
+  await smallFlop(context);
   await firstVisit(page);
   await page.goto("/study/postflop/");
   await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
@@ -78,27 +76,27 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
   await page.getByTestId("flop-0").click();
   await expect(page.getByTestId("pf-actor")).toContainText("BB");
   // the v3 flop is in the service worker's data cache now: from here on there is no network
-  await context.setOffline(true);
+  await setOffline(context, true);
   await page.reload();
   await toRiverStart(page);
 
   // the first river: solved on the device (worker start, module, RIVER_ITERATIONS (1,000) iterations, export, the chart), timed with the CPU slowed
-  const cdp = await throttle(context, page, THROTTLE);
+  const fullSpeed = slower > 1 ? await throttle(context, page, slower) : null;
   const t0 = Date.now();
   await riverCard(page).click();
   await expect(page.getByTestId("river-status")).toHaveAttribute("data-source", "solved", { timeout: 30_000 });
   await expect(page.locator(".cell")).toHaveCount(169);
   const ms = Date.now() - t0;
-  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await fullSpeed?.();
   // the worker was not slowed: its time (worker start, module, iterations, export and the replies, as the layer
-  // measured it) counts THROTTLE times in the estimate of a device that is THROTTLE times slower
+  // measured it) counts `slower` times in the estimate of a device that is `slower` times slower
   const solveMs = Number(await page.getByTestId("river-status").getAttribute("data-solve-ms"));
   expect(solveMs).toBeGreaterThan(0);
-  const estimate = ms + (THROTTLE - 1) * solveMs;
+  const estimate = ms + (slower - 1) * solveMs;
   const shown = await page.getByTestId("river-status").innerText();
-  info.annotations.push({ type: "river-ms", description: `${ms} ms from the card to the chart (page CPU x${THROTTLE}), worker ${solveMs} ms, estimate ${estimate} ms; "${shown}"` });
-  if (process.env.RIVER_TIMING_OUT) writeFileSync(process.env.RIVER_TIMING_OUT, JSON.stringify({ ms, solveMs, estimate, throttle: THROTTLE, shown }) + "\n", { flag: "a" });
-  expect(estimate, `river shown after ${ms} ms, worker ${solveMs} ms: ${estimate} ms with the worker ${THROTTLE}x slower`).toBeLessThan(LIMIT_MS);
+  info.annotations.push({ type: "river-ms", description: `${ms} ms from the card to the chart (page CPU x${slower}), worker ${solveMs} ms, estimate ${estimate} ms; "${shown}"` });
+  if (process.env.RIVER_TIMING_OUT) writeFileSync(process.env.RIVER_TIMING_OUT, JSON.stringify({ ms, solveMs, estimate, throttle: slower, shown }) + "\n", { flag: "a" });
+  expect(estimate, `river shown after ${ms} ms, worker ${solveMs} ms: ${estimate} ms with the worker ${slower}x slower`).toBeLessThan(LIMIT_MS);
   await expect(page.getByTestId("river-status")).toHaveAttribute("data-computed", "1");
   await expect(page.getByTestId("pf-actor")).toContainText("BB");
   await expect(page.getByLabel("board").first().locator("[role=img]")).toHaveCount(5);
@@ -140,11 +138,12 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
       }),
   );
   expect(stored).toBe(1);
-  await context.setOffline(false);
+  await setOffline(context, false);
 });
 
 test("the practice drill plays a hand of a v3 flop on to the river", async ({ page }) => {
   test.setTimeout(120_000);
+  // the shipped flop, not the small one: with all 49 turn cards in the file no river spot was found (until 2026-12-24)
   await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb&flop=0");
   await expect(page.getByTestId("mode-postSpot")).toHaveAttribute("aria-pressed", "true");
   // river spots only: the drill picks a river start, solves its river and asks a river decision

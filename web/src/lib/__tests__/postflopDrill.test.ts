@@ -29,6 +29,8 @@ import type { EdgeLabel } from "../postflop/replay";
 import type { PostConfig } from "../postflop/types";
 import type { Answered, DrillPhase } from "../practice/drill";
 import { buildQuestion, judge } from "../practice/engine";
+import { postflopRef } from "../practice/position";
+import { updateSrs } from "../practice/srs";
 import { groupQuestion } from "../practice/sizeGroups";
 import type { Question } from "../practice/engine";
 import { classByName, NUM_CLASSES } from "../poker/hands";
@@ -368,6 +370,93 @@ describe("post-flop drill: dealing", () => {
     }
     expect(continued).toBeGreaterThan(10);
     expect(ended).toBeGreaterThan(0);
+  });
+});
+
+describe("post-flop drill: flops that cannot be loaded, and the next question made ready (REFACTOR_PLAN 6-3)", () => {
+  /** a drill that has only the flops of `have`; `asked` collects the flops it asks for */
+  const with_ = (have: number[], seed: number, config: Partial<PostConfig> = {}, asked: number[] = []) =>
+    createPostflopDrill({
+      config: { ...CONFIG, ...config },
+      repo: new MemoryRepo(),
+      rnd: mulberry32(seed),
+      now: () => NOW,
+      index: async () => PF_INDEX,
+      flop: async (s, f) => {
+        asked.push(f);
+        if (!have.includes(f)) throw new Error("no connection");
+        return load(s, f);
+      },
+    });
+
+  it("without a connection the questions come from the flops this device has", async () => {
+    for (const kind of ["spot", "through"] as const)
+      for (let seed = 1; seed <= 12; seed++) {
+        const asked: number[] = [];
+        const r = await with_([3, 7], seed, { kind }, asked).start();
+        expect([3, 7]).toContain(r!.flopIdx);
+        expect(new Set(asked).size, "none is asked for twice").toBe(asked.length);
+      }
+  });
+
+  it("with none to be had the start fails, so the screen can say so; the chosen flop is never replaced by another", async () => {
+    await expect(with_([], 1).start()).rejects.toThrow("no connection");
+    await expect(with_([3], 1, { flop: 5 }).start()).rejects.toThrow("no connection");
+  });
+
+  it("a question made ready ahead is the one that would have been dealt, and has nothing left to load", async () => {
+    for (const config of [{}, { hero: 1, rng: true }, { kind: "through" }] as Partial<PostConfig>[])
+      for (let seed = 1; seed <= 6; seed++) {
+        const plain = with_([...PF_INDEX.flops.keys()], seed, config);
+        const asked: number[] = [];
+        const ahead = with_([...PF_INDEX.flops.keys()], seed, config, asked);
+        expect(await ahead.start()).toEqual(await plain.start());
+        ahead.prepare!();
+        ahead.prepare!(); // asked again (the next street of the same hand): still that one
+        await new Promise((r) => setTimeout(r, 0));
+        const before = asked.length;
+        expect(await ahead.start()).toEqual(await plain.start());
+        expect(asked).toHaveLength(before);
+      }
+  });
+
+  it("the hand of a question made ready is drawn when it is asked: the answers given meanwhile count", async () => {
+    const config: Partial<PostConfig> = { flop: 0, streets: [0], hero: 0 };
+    let changed = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const first = (await with_([0], seed, config).start())!;
+      const at = postflopRef("srp-btn-bb", first.flop, first.q!.nodeId);
+      // half of the range was missed and is due again
+      const missed = first.flop.nodes[first.q!.nodeId].data!.hands.filter((h) => h % 2).values();
+      const items = [...missed].map((h) => ({ ...updateSrs(undefined, at, first.q!.nodeId, h, "blunder", NOW - 1000), lapses: 3 }));
+      const [known, later] = [with_([0], seed, config), with_([0], seed, config)];
+      known.setSrs(items);
+      later.prepare!();
+      await new Promise((r) => setTimeout(r, 0));
+      later.setSrs(items);
+      const want = await known.start();
+      expect(await later.start()).toEqual(want);
+      changed += want!.combo !== first.combo ? 1 : 0;
+    }
+    expect(changed).toBeGreaterThan(0);
+  });
+
+  it("a question that could not be made ready is dealt again when it is asked for", async () => {
+    let online = false;
+    const d = createPostflopDrill({
+      config: CONFIG,
+      repo: new MemoryRepo(),
+      rnd: mulberry32(4),
+      index: async () => PF_INDEX,
+      flop: async (s, f) => {
+        if (!online) throw new Error("no connection");
+        return load(s, f);
+      },
+    });
+    d.prepare!();
+    await new Promise((r) => setTimeout(r, 0));
+    online = true;
+    expect((await d.start())!.q).not.toBeNull();
   });
 });
 

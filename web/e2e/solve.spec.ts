@@ -1,4 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
+import { reportsFailedLoad } from "./network";
+import { hydrated } from "./ready";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -106,6 +108,7 @@ test.describe("range builder", () => {
 
   test("sends the range to the Solve screen", async ({ page }) => {
     await page.goto("/builder/");
+    await hydrated(page.getByTestId("range-text"));
     await page.getByTestId("range-text").fill("AA,KK");
     await page.getByTestId("range-import").click();
     await page.getByTestId("use-oop").click();
@@ -274,5 +277,36 @@ test.describe("solve", () => {
     await expect(page.getByTestId("range-ip-size")).not.toContainText("0コンボ");
     // the pot / stack of the 3-bet pot arrive once the postflop index has loaded
     await expect.poll(async () => Number(await page.getByTestId("pot-input").inputValue())).toBeGreaterThan(10);
+  });
+});
+
+test.describe("when the preset ranges do not load", () => {
+  // without the worker, so that the failing answers reach the page
+  test.use({ serviceWorkers: "block" });
+
+  test("the field stays empty, without an error, and choosing the range again loads it", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => {
+      const text = [e.name, e.message].filter(Boolean).join(": ");
+      if (!reportsFailedLoad(text)) errors.push(text);
+    });
+    let cut = true;
+    await page.route(/\/solutions\/.*\/chunk-/, (r) => (cut ? r.abort() : r.continue()));
+    await page.goto("/solve/");
+    const preset = page.getByTestId("range-oop-preset");
+    const size = page.getByTestId("range-oop-size");
+    await expect(page.locator("main[data-ready=true]")).toBeVisible();
+    await page.waitForLoadState("networkidle"); // the two ranges of a first visit have been asked for
+    await expect(size).toContainText("0コンボ");
+    await preset.selectOption("preset:bb-call-btn");
+    await expect(preset).toHaveValue(""); // nothing was loaded: not shown as chosen
+    await expect(size).toContainText("0コンボ");
+    expect(errors).toEqual([]);
+
+    cut = false;
+    await preset.selectOption("preset:bb-call-btn");
+    await expect(size).not.toContainText("0コンボ");
+    await expect(preset).toHaveValue("preset:bb-call-btn");
+    expect(errors).toEqual([]);
   });
 });

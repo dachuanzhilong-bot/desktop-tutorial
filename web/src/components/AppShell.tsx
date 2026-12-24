@@ -3,12 +3,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useEffect, useRef } from "react";
 import type { Key } from "@/lib/i18n/ja";
+import { keepData } from "@/lib/pwa/keepData";
 import { useSettings } from "@/lib/settings";
 import { withBase } from "@/lib/util/base";
+import { isInstalled } from "@/lib/util/install";
 import { IconBolt, IconChart, IconGear, IconGrid, IconHome, IconTarget } from "./icons";
 import { CrashProbe } from "./CrashProbe";
 import { OfflineBanner } from "./OfflineBanner";
 import { Onboarding } from "./Onboarding";
+import { SaveBanner } from "./SaveBanner";
 import { UpdateBanner } from "./UpdateBanner";
 import { useShell } from "./ShellContext";
 
@@ -35,6 +38,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     navigator.serviceWorker.register(withBase("/sw.js")).catch(() => {});
   }, []);
 
+  useEffect(() => void keepData(isInstalled(), navigator.storage), []);
+
   const isActive = (href: string, also: string[] = []) => (href === "/" ? path === "/" : [href, ...also].some((h) => path.startsWith(h.replace(/\/$/, ""))));
 
   return (
@@ -46,6 +51,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* readable width on large screens; the Study chart uses the full width for its two columns */}
         <div className={path === "/study/" ? "" : "mx-auto w-full max-w-3xl"}>
           <OfflineBanner />
+          <SaveBanner />
           <UpdateBanner />
           {children}
         </div>

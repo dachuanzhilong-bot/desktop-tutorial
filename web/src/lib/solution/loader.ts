@@ -13,6 +13,9 @@ export type { Depth } from "./catalog";
  */
 export const withBuild = (url: string, build: string): string => (build ? `${url}?b=${build}` : url);
 
+/** the address SolutionStore asks for a file of a shipped solution at (a page can start loading it early) */
+export const solutionFile = (id: string, file: string): string => withBuild(withBase(`/solutions/${id}/${file}`), solutionBuild(id));
+
 export class SolutionStore {
   manifest: Manifest;
   /** which generation of the data this is (see solutionBuild) */

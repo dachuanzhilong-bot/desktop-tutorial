@@ -103,8 +103,8 @@ for (const theme of ["dark", "light"] as const) {
       await page.locator('[data-testid^="action-"]').first().waitFor({ timeout: 30_000 });
       await audit(page, `${theme} postflop question`);
       await page.locator('[data-testid^="action-"]').first().click();
-      await page.getByTestId("result").waitFor();
-      await page.waitForTimeout(500);
+      // faded in all the way (on a busy machine that takes longer than any fixed wait)
+      await expect(page.getByTestId("result")).toHaveCSS("opacity", "1");
       await audit(page, `${theme} postflop result`);
     });
     test("practice question and result", async ({ page }) => {
@@ -113,8 +113,8 @@ for (const theme of ["dark", "light"] as const) {
       await page.locator('[data-testid^="action-"]').first().waitFor({ timeout: 20_000 });
       await audit(page, `${theme} practice question`);
       await page.locator('[data-testid^="action-"]').first().click();
-      await page.getByTestId("result").waitFor();
-      await page.waitForTimeout(500);
+      // faded in all the way (on a busy machine that takes longer than any fixed wait)
+      await expect(page.getByTestId("result")).toHaveCSS("opacity", "1");
       await audit(page, `${theme} practice result`);
     });
   });

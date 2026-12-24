@@ -1,7 +1,9 @@
 import { mergeMeta } from "./metaMerge";
 import { attemptKey, currentPart, isCurrentAttempt, isCurrentHand, isCurrentSrs, isObsoleteMetaKey } from "./obsolete";
 import type { SrsItem } from "../practice/srs";
+import { transactions } from "./connection";
 import { MemoryRepo } from "./memory";
+import { writeEnded } from "./saving";
 import { isDerivedMetaKey } from "./statsCache";
 import type { Attempt, ExportBlob, Repo, SavedRange, SavedSolve, StoredHand } from "./types";
 
@@ -65,27 +67,28 @@ const wrap = <T,>(r: IDBRequest<T>) =>
 
 /** IndexedDB-backed repository (local-first storage). */
 export class IdbRepo implements Repo {
-  private db: Promise<IDBDatabase>;
-  constructor() {
-    this.db = open();
-  }
+  private transaction = transactions(open);
   /** a store to read from (writes go through `write`) */
   private async store(name: string) {
-    const db = await this.db;
-    return db.transaction(name, "readonly").objectStore(name);
+    return (await this.transaction(name, "readonly")).objectStore(name);
   }
   /**
    * One write transaction on `name`, done when it is committed. A request that succeeded is not yet a save: with a
    * full disk the transaction is aborted afterwards (`abort`, without an `error` event of any request).
    */
   private async write(name: string, change: (store: IDBObjectStore) => void): Promise<void> {
-    const db = await this.db;
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(name, "readwrite");
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error ?? new Error("the write was aborted"));
-      change(tx.objectStore(name));
-    });
+    try {
+      const tx = await this.transaction(name, "readwrite");
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error ?? new Error("the write was aborted"));
+        change(tx.objectStore(name));
+      });
+    } catch (e) {
+      writeEnded(false);
+      throw e;
+    }
+    writeEnded(true);
   }
   async addAttempt(a: Attempt) {
     const { id: _ignore, ...rest } = a;

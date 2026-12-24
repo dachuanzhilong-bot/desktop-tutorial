@@ -40,22 +40,34 @@ async function fetchWithin(req, ms, init = {}) {
   }
 }
 
+/**
+ * The app itself into CORE: every page, and the JS/CSS its HTML names (the hashed files of /_next/static), so that a page
+ * opens offline whether or not it was visited. All of it or none: when a file does not arrive (the connection was lost on
+ * the way), the install fails, the worker and the cache that are there stay, and the browser tries again at its next check.
+ */
+async function cacheApp() {
+  const there = await caches.has(CORE);
+  try {
+    const core = await caches.open(CORE);
+    // 'reload': a new version must come from the server, not from the browser's own copy of the old pages
+    await core.addAll(PAGES.map((u) => new Request(u, { cache: "reload" })));
+    const assets = new Set();
+    for (const u of PAGES) {
+      const res = await core.match(u);
+      if (!(res.headers.get("content-type") || "").includes("text/html")) continue;
+      for (const m of (await res.text()).matchAll(/\/_next\/static\/[^"'\\\s)<>]+/g)) assets.add(BASE + m[0]);
+    }
+    await core.addAll([...assets]);
+  } catch (e) {
+    if (!there) await caches.delete(CORE);
+    throw e;
+  }
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
-      const core = await caches.open(CORE);
-      // 'reload': a new version must come from the server, not from the browser's own copy of the old pages
-      await Promise.all(PAGES.map((u) => core.add(new Request(u, { cache: "reload" })).catch(() => {})));
-      // every page's JS/CSS must be available offline, not only those of the pages visited so far:
-      // discover the hashed /_next/static assets referenced by the cached HTML and cache them too
-      const assets = new Set();
-      for (const u of PAGES) {
-        const res = await core.match(u);
-        if (!res || !(res.headers.get("content-type") || "").includes("text/html")) continue;
-        const html = await res.clone().text();
-        for (const m of html.matchAll(/\/_next\/static\/[^"'\\\s)<>]+/g)) assets.add(BASE + m[0]);
-      }
-      await Promise.all([...assets].map((u) => core.add(u).catch(() => {})));
+      await cacheApp();
       try {
         const res = await fetch(BASE + "/solutions/index.json", { cache: "no-store" });
         const idx = await res.json();

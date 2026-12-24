@@ -3,7 +3,7 @@ import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, BarAction } from "@/components/ActionBar";
 import { ResultPanel } from "@/components/practice/ResultPanel";
-import { SessionTopBar, TimerBar } from "@/components/practice/SessionParts";
+import { DrillFailed, SessionTopBar, TimerBar } from "@/components/practice/SessionParts";
 import { SessionSummary } from "@/components/practice/Summary";
 import { GridAction } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
@@ -115,7 +115,9 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
 
       {config.timer > 0 && asking && <TimerBar seconds={config.timer} restart={`${round?.q?.nodeId}:${round?.combo}:${results.length}`} />}
 
-      {phase === "loading" || !round || !view ? (
+      {phase === "failed" ? (
+        <DrillFailed onRetry={ses.next} />
+      ) : phase === "loading" || !round || !view ? (
         <Skeleton className="mx-auto aspect-[4/4.3] w-full max-w-md rounded-[2.8rem]" />
       ) : answered ? (
         <PostTableMini board={view.ctx.board} heroCards={heroCards} pot={view.pot} potLabel={potLabel} lastAction={view.last[round.hero]} hero={heroName} />

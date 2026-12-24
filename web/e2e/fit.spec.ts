@@ -1,6 +1,7 @@
 /** things that must fit a phone: the chosen tab in view, one-line numbers, chips not covered by cards */
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { hydrated } from "./ready";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -226,6 +227,30 @@ test("the counts above the practice table stay on one line, after many hands too
     await page.getByTestId("start-practice").click();
     await expect(counts).toBeVisible();
   }
+});
+
+/**
+ * `text-wrap: pretty` / `balance` on an element (globals.css) also sets it to wrap, over the `white-space: nowrap` of
+ * these two: the long name took several lines, and on an iPhone a chip of a scrolling row got one letter per line.
+ */
+test("one-line texts keep to one line: a long saved name is cut, the chips of a scrolling row are not wrapped", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/builder/");
+  await hydrated(page.getByTestId("range-text"));
+  await page.getByTestId("range-text").fill("AA,KK");
+  await page.getByTestId("range-import").click();
+  await page.getByLabel("名前").fill("UTGのオープンに対するBTNのコールレンジ（100bb・2026年12月の見直し）");
+  await page.getByTestId("range-save").click();
+  const name = page.getByTestId("saved-ranges").locator("p").first();
+  await expect(name).toContainText("UTGのオープンに対する");
+  expect(await lines(name)).toBe(1);
+  expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+
+  await page.goto("/study/");
+  const chips = page.getByRole("button", { name: "ペア", exact: true }).locator("xpath=..").getByRole("button");
+  await expect(chips.first()).toBeVisible();
+  expect(await chips.count()).toBeGreaterThan(5);
+  for (const chip of await chips.all()) expect(await lines(chip), (await chip.textContent()) ?? "").toBe(1);
 });
 
 test("Solve: the lock panel shows the whole name of each action", async ({ page }) => {
