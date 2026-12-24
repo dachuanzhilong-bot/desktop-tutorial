@@ -55,9 +55,14 @@ pub fn sum_seed(iter: u32, node: usize) -> u64 {
     mix(((iter as u64) << 32 ^ node as u64) ^ 0x5851_f42d_4c95_7f2d)
 }
 
-/// the random number in [0, 1) of value `i` (53 bits)
-fn uniform(seed: u64, i: usize) -> f64 {
-    (mix(seed.wrapping_add((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))) >> 11) as f64 * (1.0 / 9_007_199_254_740_992.0)
+/// The random number of value `i`, 0 to 65,535 (in 2^-16 of a step): the top bits of a Weyl sequence, `i` golden sections
+/// after a start that the seed gives.  A value's numbers are uniform and independent from one iteration to the next,
+/// because `sum_seed` hashes the iteration into the start; that is all an unbiased sum needs.  Within a row they are
+/// spread evenly instead of independent, and cost one addition instead of a hash of their own (a third of a training
+/// iteration's time was spent on those: `docs/14` §27).
+#[inline(always)]
+fn uniform(seed: u64, i: usize) -> i32 {
+    (((seed >> 32) as u32).wrapping_add((i as u32).wrapping_mul(0x9e37_79b9)) >> 16) as i32
 }
 
 /// 1.5 * 2^23: an f32 in [2^23, 2^24) is an integer, so adding it to a number of magnitude below 2^22 rounds that number to
@@ -220,12 +225,15 @@ fn encode(buf: &mut [f32], exp: &mut [i8], q: &mut [i16], round: Round) {
             }
         }
         Round::Stochastic(seed) => {
-            for (i, (d, (&x, &s))) in q.iter_mut().zip(vals.iter().zip(inv.iter().cycle())).enumerate() {
-                // floor(y + u), u uniform in [0, 1): y's lower step with the probability of the distance to the upper
-                // (exact in f64: y has 24 bits and |y| < 2^15)
-                let y = (x * s) as f64 + uniform(seed, i);
-                let t = y as i64;
-                *d = (t - ((t as f64) > y) as i64).clamp(-32767, 32767) as i16;
+            for (a, (dst, src)) in q.chunks_exact_mut(k).zip(vals.chunks_exact(k)).enumerate() {
+                for (j, ((d, &x), &s)) in dst.iter_mut().zip(src).zip(&*inv).enumerate() {
+                    // floor(y + u), u uniform in [0, 1): y's lower step with the probability of the distance to the upper.
+                    // The nearest step and what is left (exact), which is kept to 2^-16 of a step, as u is
+                    let y = steps(x, s);
+                    let whole = nearest(y);
+                    let part = nearest((y - whole as f32) * 65536.0);
+                    *d = (whole + ((part + uniform(seed, a * k + j)) >> 16)) as i16;
+                }
             }
         }
     }
@@ -421,7 +429,8 @@ mod tests {
         let p = (x as f64 - lo) / step;
         let sigma = step * (p * (1.0 - p) / n as f64).sqrt();
         assert!((sum / n as f64 - x as f64).abs() < 4.0 * sigma, "mean {} for {}", sum / n as f64, x);
-        // the same seed gives the same bits, another seed others
+        // the same seed gives the same bits, another iteration or node others (one seed in 200 starts so close to this one
+        // that it rounds this small row alike)
         let w: Vec<f32> = sample(na, k).iter().map(|y| y * 0.999).collect();
         let round = |seed: u64| {
             let mut row = Row::zeros(na, k, true);
@@ -429,8 +438,9 @@ mod tests {
             row
         };
         assert_eq!(round(sum_seed(3, 5)), round(sum_seed(3, 5)));
-        assert_ne!(round(sum_seed(3, 5)), round(sum_seed(4, 5)));
-        assert_ne!(round(sum_seed(3, 5)), round(sum_seed(3, 6)));
+        let alike = |seeds: &mut dyn Iterator<Item = u64>| seeds.filter(|&s| round(s) == round(sum_seed(3, 5))).count();
+        assert!(alike(&mut (4..204).map(|t| sum_seed(t, 5))) <= 4);
+        assert!(alike(&mut (6..206).map(|node| sum_seed(3, node))) <= 4);
         // a sum that grows by less than half a step an iteration (a rarely taken action next to a common one): to
         // nearest it stops early; stochastically it follows the exact sum (the mean of 1,000 hands within 10 %, 7 sigma)
         let (k, iters) = (1000, 2000u32);
