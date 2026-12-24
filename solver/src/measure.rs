@@ -11,6 +11,7 @@
 //! nodes with the file (`match_tree`) -> `shipped_strategy` (a full strategy for every decision node of
 //! the sampled tree, filling hands / lines the file left out) -> `FullBr::exploitability` (walk the
 //! sampled tree, dealing every real card and mapping it onto a sampled one).
+use crate::allin::AllIn;
 use crate::postflop::*;
 use std::collections::HashMap;
 
@@ -37,6 +38,8 @@ pub struct FileNode {
     /// decision nodes: per hand of the bitmap, the raw equity against the opponent's range at the node (x255), the EV of
     /// the best action (bb x64) and, per action, the loss against it (`postflop::decode_loss`; na x n)
     pub eq: Vec<u8>,
+    /// the place of `eq` in the file (bytes from its start)
+    pub eq_at: usize,
     pub best: Vec<i16>,
     pub loss: Vec<u8>,
     /// river starts (v3): both players' reach ranges (OOP, IP), quantized
@@ -112,6 +115,7 @@ pub fn parse_tsp1(bytes: &[u8]) -> Result<Tsp1, String> {
         }
         let (mut hands, mut weight, mut freq) = (Vec::new(), Vec::new(), Vec::new());
         let (mut eq, mut best, mut loss) = (Vec::new(), Vec::new(), Vec::new());
+        let mut eq_at = 0;
         let mut ranges = None;
         if kind == 2 {
             if ver < 3 || street != 1 || ne != 0 {
@@ -133,18 +137,74 @@ pub fn parse_tsp1(bytes: &[u8]) -> Result<Tsp1, String> {
             hands = (0..NC).filter(|&h| (bm[h / 8] >> (h % 8)) & 1 == 1).map(|h| h as u16).collect();
             let k = hands.len();
             weight = r.take(k)?.to_vec();
+            eq_at = r.o;
             eq = r.take(k)?.to_vec();
             freq = r.take(ne * k)?.to_vec();
             let bb = r.take(2 * k)?;
             best = (0..k).map(|j| i16::from_le_bytes([bb[2 * j], bb[2 * j + 1]])).collect();
             loss = r.take(ne * k)?.to_vec();
         }
-        nodes.push(FileNode { street, inv, kind, actor, reach, edges, hands, weight, freq, eq, best, loss, ranges });
+        nodes.push(FileNode { street, inv, kind, actor, reach, edges, hands, weight, freq, eq, eq_at, best, loss, ranges });
     }
     if r.o != bytes.len() {
         return Err(format!("{} trailing bytes", bytes.len() - r.o));
     }
     Ok(Tsp1 { version: ver, board, pot, stack, nodes })
+}
+
+/// What `flop_equities` finds.
+pub struct FlopEquities {
+    /// per decision node on the flop (its index in the file): its hands' equity, as `FileNode::eq` holds it
+    pub nodes: Vec<(usize, Vec<u8>)>,
+    /// the whole starting ranges against each other (OOP, IP): `eqOop` and `eqIp` of the flop's stats
+    pub range: [f32; 2],
+}
+
+/// The equities at the flop's decision nodes over every run-out (REFACTOR_PLAN 6-2), from the ranges and frequencies in the
+/// file: for the files solved before 2026-12-24, whose own (`FileNode::eq`) come from 80 sampled run-outs.
+pub fn flop_equities(f: &Tsp1) -> Result<FlopEquities, String> {
+    let decision = |i: usize, p: u8| f.nodes.get(i).filter(|n| n.kind == 0 && n.street == 0 && n.actor == p);
+    let root = decision(0, 0).ok_or("the first node is not OOP's decision on the flop")?;
+    // IP has not acted before its first node: its range is the same whatever OOP does
+    let ip = root.edges.iter().filter(|e| e.code > 0).find_map(|e| decision(e.code as usize, 1)).ok_or("no IP decision after OOP's first")?;
+    let prior = [root, ip].map(|n| {
+        let mut r = vec![0f32; NC];
+        n.hands.iter().zip(&n.weight).for_each(|(&h, &w)| r[h as usize] = w as f32 / 255.0);
+        r
+    });
+    let rest: Vec<u8> = (0..52).filter(|c| !f.board.contains(c)).collect();
+    let mut run_outs = Vec::with_capacity(AllIn::run_outs(&f.board));
+    for (i, &turn) in rest.iter().enumerate() {
+        for &river in &rest[i + 1..] {
+            let board = [&f.board[..], &[turn, river]].concat();
+            run_outs.push(Strength::new(&board.try_into().map_err(|_| "not a flop")?));
+        }
+    }
+    let every = AllIn::new(&f.board, &prior, &run_outs.iter().collect::<Vec<_>>());
+
+    let mut nodes = Vec::new();
+    let mut stack = vec![(0usize, prior.clone())];
+    while let Some((i, reach)) = stack.pop() {
+        let Some(n) = f.nodes.get(i).filter(|n| n.kind == 0 && n.street == 0) else { continue };
+        let (p, k) = (n.actor as usize, n.hands.len());
+        let eq = every.equities(p, &f.board, &reach[1 - p]);
+        nodes.push((i, n.hands.iter().map(|&h| (eq[h as usize] * 255.0).round() as u8).collect()));
+        for (a, e) in n.edges.iter().enumerate().filter(|(_, e)| e.code > 0) {
+            let mut next = reach.clone();
+            next[p].fill(0.0);
+            for (j, &h) in n.hands.iter().enumerate() {
+                next[p][h as usize] = reach[p][h as usize] * n.freq[a * k + j] as f32 / 255.0;
+            }
+            stack.push((e.code as usize, next));
+        }
+    }
+    nodes.sort_unstable_by_key(|x| x.0);
+    let range = [0, 1].map(|p: usize| {
+        let eq = every.equities(p, &f.board, &prior[1 - p]);
+        let (won, all) = prior[p].iter().zip(&eq).fold((0f64, 0f64), |(won, all), (&w, &e)| (won + w as f64 * e as f64, all + w as f64));
+        if all > 0.0 { (won / all) as f32 } else { 0.5 }
+    });
+    Ok(FlopEquities { nodes, range })
 }
 
 /// Pair every node of the rebuilt tree with its node in the file (`None` = not written: a rare line).
@@ -993,6 +1053,60 @@ mod tests {
         let full = FullBr::new(&tree, &s.avg, &s.prior, Assign::Nearest).exploitability();
         assert!(full.pct > want + 1.0, "full {} vs sampled {}", full.pct, want);
         assert!((full.base[0] + full.base[1] - cfg.pot).abs() < 1e-2, "constant sum {:?}", full.base);
+    }
+
+    /// a flop file (v3) of a small tree whose flop equities come from `flop_runouts` run-outs (1,176: every one; else 80
+    /// sampled ones, `postflop::equity_vs`), and the range equities of its stats
+    fn flop_file(flop_runouts: usize) -> (Vec<u8>, [f32; 2]) {
+        let cfg = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: true, raise_sizes: [true; 3], turn_cards: 3, river_cards: 2, flop_runouts, ..Config::default() };
+        let tree = build_tree(&cfg, &board("Ks 7d 2c"));
+        let mut s = solve(&tree, 60);
+        let ev = s.evaluate_upstream();
+        (export_v3(&tree, &ev, &s.river_starts().unwrap(), 0.002), [s.range_equity(0), s.range_equity(1)])
+    }
+
+    /// Where the file holds the equities over every run-out, what is read back from its ranges and frequencies is what it
+    /// holds: to the byte for the starting ranges, and closely down the lines (the frequencies are rounded to 1/255).
+    #[test]
+    fn flop_equities_are_those_of_every_run_out() {
+        let (bytes, range) = flop_file(1176);
+        let f = parse_tsp1(&bytes).unwrap();
+        let got = flop_equities(&f).unwrap();
+        let on_flop: Vec<usize> = (0..f.nodes.len()).filter(|&i| f.nodes[i].kind == 0 && f.nodes[i].street == 0).collect();
+        assert_eq!(got.nodes.iter().map(|x| x.0).collect::<Vec<_>>(), on_flop);
+        assert!(on_flop.len() > 6, "{} nodes on the flop", on_flop.len());
+        for (i, eq) in &got.nodes {
+            let n = &f.nodes[*i];
+            assert_eq!(eq.len(), n.hands.len());
+            let off = eq.iter().zip(&n.eq).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+            assert!(off <= if *i == 0 { 1 } else { 3 }, "node {} (reach {}): {} steps off", i, n.reach, off);
+        }
+        for p in 0..2 {
+            assert!((got.range[p] - range[p]).abs() < 5e-4, "player {}: {} and {}", p, got.range[p], range[p]);
+        }
+    }
+
+    /// The equities of a file made from sampled run-outs are points off; what is read back is not, and `eq_at` is the place
+    /// to put it: nothing else in the file changes.
+    #[test]
+    fn sampled_flop_equities_can_be_replaced_in_the_file() {
+        let (sampled, exact) = (flop_file(24).0, flop_file(1176).0);
+        let (f, want) = (parse_tsp1(&sampled).unwrap(), parse_tsp1(&exact).unwrap());
+        let worst = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+        // the root: both files have the same hands there, whatever the two solves play
+        assert!(worst(&f.nodes[0].eq, &want.nodes[0].eq) > 10, "the test needs sampled equities");
+        let got = flop_equities(&f).unwrap();
+        let mut fixed = sampled.clone();
+        for (i, eq) in &got.nodes {
+            let at = f.nodes[*i].eq_at;
+            fixed[at..at + eq.len()].copy_from_slice(eq);
+        }
+        let g = parse_tsp1(&fixed).unwrap();
+        assert!(worst(&g.nodes[0].eq, &want.nodes[0].eq) <= 1, "{} steps off", worst(&g.nodes[0].eq, &want.nodes[0].eq));
+        for (i, (a, b)) in f.nodes.iter().zip(&g.nodes).enumerate() {
+            assert_eq!((&a.hands, &a.weight, &a.freq, &a.best, &a.loss, a.eq_at), (&b.hands, &b.weight, &b.freq, &b.best, &b.loss, b.eq_at), "node {}", i);
+            assert!(a.street == 0 || a.eq == b.eq, "node {} is not on the flop", i);
+        }
     }
 
     #[test]

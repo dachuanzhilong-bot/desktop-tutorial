@@ -36,6 +36,11 @@ jobs:
           src=$(dirname "$(find "$RUNNER_TEMP/raw" -name index.json | head -n 1)")
           echo "SRC=$src" >> "$GITHUB_ENV"
           echo "raw files: $(find "$src" -name '*.bin' | wc -l)"
+      # flops solved before 2026-12-24 hold equities from sampled run-outs (REFACTOR_PLAN 6-2); the others stay as they are
+      - uses: dtolnay/rust-toolchain@stable
+      - name: exact equities on the flop
+        working-directory: solver
+        run: cargo run --release --bin flop_equity -- "$SRC"
       - name: pack
         working-directory: web
         # node built-ins only (scripts/pack-postflop.mjs, scripts/build-id.mjs): no npm ci

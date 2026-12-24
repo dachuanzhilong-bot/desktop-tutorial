@@ -3,7 +3,7 @@
 //! An all-in on the turn or the flop is worth the mean of the showdowns on its run-outs: the 48 river cards, or the 1,176
 //! pairs of a turn and a river.  Between two hands that mean never changes, so it is counted once per board; a terminal is
 //! then the product of these numbers with the opponent's reach, instead of a showdown per run-out.
-use crate::postflop::{blocked, ct, mask_of, Strength, NC};
+use crate::postflop::{blocked, compat_mass, ct, mask_of, Strength, NC};
 
 /// What the hands of player 0 get from those of player 1, all-in on a flop or turn, over every run-out.
 pub(crate) struct AllIn {
@@ -73,6 +73,15 @@ impl AllIn {
             self.sup[1].iter().zip(lost).for_each(|(&h, x)| out[h as usize] = mass[h as usize] - x);
         }
     }
+
+    /// All-in equity of every hand of player `p`'s support against the opponent's reach `r` on `board` (0.5 where it meets
+    /// nothing; 0 or 1 for hands outside the support, which nobody holds).
+    pub(crate) fn equities(&self, p: usize, board: &[u8], r: &[f32]) -> Vec<f32> {
+        let (mut mass, mut share) = (vec![0f32; NC], vec![0f32; NC]);
+        compat_mass(mask_of(board), r, &mut mass);
+        self.shares(p, r, &mass, &mut share);
+        share.iter().zip(&mass).map(|(&s, &m)| if m > 0.0 { s / m } else { 0.5 }).collect()
+    }
 }
 
 /// The sum of products, in 16 lanes whatever the machine's vectors are (the same bits everywhere).
@@ -90,7 +99,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::postflop::{compat_mass, showdown};
+    use crate::postflop::showdown;
     use crate::rng::Rng;
 
     fn cards(s: &str) -> Vec<u8> {

@@ -1320,13 +1320,11 @@ impl<'a> Solver<'a> {
 /// 80 sampled ones on another flop.  `extra` caches the hand strengths of the 5 card boards (a cache only: the result does
 /// not depend on what it holds).
 fn equity_vs(allins: &HashMap<u64, AllIn>, extra: &mut HashMap<u64, Strength>, p: usize, board: &[u8], r_opp: &[f32]) -> Vec<f32> {
+    if let Some(every) = allins.get(&mask_of(board)) {
+        return every.equities(p, board, r_opp);
+    }
     let mut share = vec![0f32; NC];
     let mut mass = vec![0f32; NC];
-    if let Some(every) = allins.get(&mask_of(board)) {
-        compat_mass(mask_of(board), r_opp, &mut mass);
-        every.shares(p, r_opp, &mass, &mut share);
-        return share.iter().zip(&mass).map(|(&s, &m)| if m > 0.0 { s / m } else { 0.5 }).collect();
-    }
     let mut s_acc = vec![0f64; NC];
     let mut m_acc = vec![0f64; NC];
     let bm = mask_of(board);
