@@ -1,5 +1,10 @@
 /** the share button of Study (REFACTOR_PLAN 5-7, docs/17 G8); the choice between the share sheet and copying is checked in share.test.ts */
 import { expect, test } from "@playwright/test";
+import type { BrowserContext } from "@playwright/test";
+
+/** (writing after a tap needs no permission on WebKit, and it does not know one) */
+const allowClipboard = (context: BrowserContext, origin?: string) =>
+  context.grantPermissions(context.browser()?.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"], { origin });
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -11,7 +16,7 @@ test.describe("share a position", () => {
   test("copies the link of the position with its hand; the link opens the same position", async ({ page, context, baseURL }) => {
     // no share sheet here: the link is copied
     await context.addInitScript(() => Object.defineProperty(navigator, "share", { value: undefined }));
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+    await allowClipboard(context, baseURL);
     await page.goto("/study/#d=100&p=F-F-F-R2.5-F");
     await expect(page.locator(".cell")).toHaveCount(169);
     // T9s (class 57)
@@ -48,7 +53,7 @@ test.describe("share a position", () => {
 
   test("works in English", async ({ page, context, baseURL }) => {
     await context.addInitScript(() => Object.defineProperty(navigator, "share", { value: undefined }));
-    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+    await allowClipboard(context, baseURL);
     await page.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true, lang: "en" })));
     await page.goto("/study/#d=100&p=F-F-F-R2.5-F");
     await expect(page.locator(".cell")).toHaveCount(169);

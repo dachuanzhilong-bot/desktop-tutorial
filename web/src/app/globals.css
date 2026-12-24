@@ -146,15 +146,23 @@ html:lang(ja) {
   line-break: strict;
   overflow-wrap: anywhere;
 }
-/* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported) */
+/* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported).
+   Only the style: `text-wrap: …` also says "wrap", and from here that beats `truncate` and `whitespace-nowrap`. */
 h1,
 h2,
 h3 {
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 p,
 li {
-  text-wrap: pretty;
+  text-wrap-style: pretty;
+}
+/* where phrases are not found (Safari, every browser on an iPhone): the name of a button that takes two lines gets
+   lines of even length, not one character alone on the second */
+@supports not (word-break: auto-phrase) {
+  html:lang(ja) button {
+    text-wrap-style: balance;
+  }
 }
 :focus-visible {
   outline: 3px solid var(--focus);

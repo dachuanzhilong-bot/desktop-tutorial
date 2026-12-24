@@ -1,17 +1,14 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
+import { setOffline, smallFlop } from "./network";
 
 /**
- * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. These tests hand the browser a small v3 file
- * in place of srp-btn-bb's As7d2c: the fixture written by the solver's test `v3_e2e_fixture_for_the_web_tests`
- * (src/lib/__tests__/fixtures, not part of the export). It is served through the route below, the service worker caches it
- * as it caches any flop file, and the solver worker, the WebAssembly module and the solved rivers come from the app itself.
- * (The practice test at the end uses the shipped file.)
+ * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. The first test hands the browser a small v3
+ * file in place of srp-btn-bb's As7d2c (`smallFlop`): the service worker caches it as it caches any flop file, and the
+ * solver worker, the WebAssembly module and the solved rivers come from the app itself. The practice test uses the
+ * shipped file.
  */
-const FIXTURE = gzipSync(readFileSync(resolve("src/lib/__tests__/fixtures/tsp1-v3-e2e.bin")));
 /** the river card the tests pick (not on the board of any turn of the fixture) */
 const CARD = "Kh";
 /** the time limit of the plan: from the card to the river on screen, CPU 4x slower */
@@ -22,7 +19,6 @@ const CHROMIUM_THROTTLE = Number(process.env.RIVER_THROTTLE ?? 4);
 test.beforeEach(async ({ context }, info) => {
   test.skip(info.project.name === "mobile", "the solve and its cache do not depend on the viewport (the viewer's layout is checked by the v2 tests)");
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
-  await context.route(/\/postflop\/srp-btn-bb\/0\.bin\.gz(\?|$)/, (route) => route.fulfill({ status: 200, contentType: "application/gzip", body: FIXTURE }));
 });
 
 /** a first visit: the service worker has installed and controls the page */
@@ -66,9 +62,10 @@ async function throttle(context: BrowserContext, page: Page, rate: number) {
   return () => cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
 }
 
-test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", async ({ page, context, browserName }, info) => {
+test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solved only once (memory, then IndexedDB)", { tag: "@sw" }, async ({ page, context, browserName }, info) => {
   test.setTimeout(120_000);
   const slower = browserName === "chromium" ? CHROMIUM_THROTTLE : 1;
+  await smallFlop(context);
   await firstVisit(page);
   await page.goto("/study/postflop/");
   await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
@@ -79,7 +76,7 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
   await page.getByTestId("flop-0").click();
   await expect(page.getByTestId("pf-actor")).toContainText("BB");
   // the v3 flop is in the service worker's data cache now: from here on there is no network
-  await context.setOffline(true);
+  await setOffline(context, true);
   await page.reload();
   await toRiverStart(page);
 
@@ -141,13 +138,12 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
       }),
   );
   expect(stored).toBe(1);
-  await context.setOffline(false);
+  await setOffline(context, false);
 });
 
-test("the practice drill plays a hand of a v3 flop on to the river", async ({ page, context }) => {
+test("the practice drill plays a hand of a v3 flop on to the river", async ({ page }) => {
   test.setTimeout(120_000);
   // the shipped flop, not the small one: with all 49 turn cards in the file no river spot was found (until 2026-12-24)
-  await context.unrouteAll();
   await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb&flop=0");
   await expect(page.getByTestId("mode-postSpot")).toHaveAttribute("aria-pressed", "true");
   // river spots only: the drill picks a river start, solves its river and asks a river decision

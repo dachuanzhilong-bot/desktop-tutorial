@@ -74,11 +74,13 @@ const subscribe = (cb: () => void) => {
   return () => void listeners.delete(cb);
 };
 
+/** running from the home screen (or added to it a moment ago) */
+export const isInstalled = () => installed || matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+
 /** a string snapshot: React compares snapshots by value, so the mode itself is the snapshot */
 function snapshot(): string {
-  const standalone = installed || matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
   return String(
-    installMode({ standalone, userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, hasPrompt: !!promptEvent, snoozed: isSnoozed(snoozedAt, Date.now()) }),
+    installMode({ standalone: isInstalled(), userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints, hasPrompt: !!promptEvent, snoozed: isSnoozed(snoozedAt, Date.now()) }),
   );
 }
 

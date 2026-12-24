@@ -29,6 +29,7 @@ npm run data:fetch                               # ポストフロップの解�
 npm run validate:data                            # 解データを触ったら
 npm run e2e                                      # 画面の動きを変えたら（ビルド込みで数分）
 npm run e2e:subpath                              # ルーティングや sw.js を触ったら
+npm run e2e:webkit                               # 同じ e2e を iPhone のブラウザのエンジンで（CI でも流れる。WebKit が要る）
 
 cd solver
 cargo clippy --release --all-targets -- -D warnings

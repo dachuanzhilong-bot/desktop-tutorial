@@ -17,7 +17,7 @@ import { preload } from "react-dom";
 import { ApproxNote } from "@/components/ApproxNote";
 import type { SolutionStore } from "@/lib/solution/loader";
 import { useNodeSolution, useSolutionStore } from "@/lib/solution/context";
-import { DEFAULT_SOLUTION } from "@/lib/solution/loader";
+import { DEFAULT_SOLUTION, solutionFile } from "@/lib/solution/loader";
 import { DEFAULT_PLAYERS, depthsFor, gameOfId, nearestDepth, tableOf } from "@/lib/solution/catalog";
 import { fmtBB, history, lineText, spotType, stateAt } from "@/lib/solution/tree";
 import { ActionKind, Terminal } from "@/lib/solution/types";
@@ -35,7 +35,6 @@ import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
 import { ChartExport } from "@/components/ChartExport";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
-import { withBase } from "@/lib/util/base";
 import { gameName, tableTag } from "@/lib/i18n/tables";
 
 const MODES: GridMode[] = ["strategy", "ev", "equity", "weight"];
@@ -479,8 +478,7 @@ function MiniRange({ title, range, combos, tone }: { title: string; range: Array
 export default function StudyPage() {
   const { t } = useSettings();
   // the default (100bb) solution starts downloading from the static HTML; other depths load when chosen
-  preload(withBase(`/solutions/${DEFAULT_SOLUTION}/manifest.json.gz`), { as: "fetch", crossOrigin: "anonymous" });
-  preload(withBase(`/solutions/${DEFAULT_SOLUTION}/chunk-0.bin.gz`), { as: "fetch", crossOrigin: "anonymous" });
+  for (const file of ["manifest.json.gz", "chunk-0.bin.gz"]) preload(solutionFile(DEFAULT_SOLUTION, file), { as: "fetch", crossOrigin: "anonymous" });
   return (
     <div className="space-y-4">
       <header>

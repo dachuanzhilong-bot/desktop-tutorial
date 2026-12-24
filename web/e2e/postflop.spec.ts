@@ -181,6 +181,8 @@ test.describe("postflop study", () => {
     await kind.selectOption("suit.monotone");
     await expect(page.getByTestId("flop-0")).toHaveCount(0);
     await expect(flops.first()).toHaveAttribute("aria-selected", "true");
+    // (in view in its row: the page itself may have been scrolled to the buttons)
+    await page.getByRole("listbox").scrollIntoViewIfNeeded();
     await expect(flops.first()).toBeInViewport({ ratio: 1 });
     const suits = await flops.evaluateAll((els) => els.map((e) => new Set([...e.querySelectorAll("[data-suit]")].map((x) => x.getAttribute("data-suit"))).size));
     expect(suits.every((n) => n === 1)).toBe(true);
@@ -190,6 +192,7 @@ test.describe("postflop study", () => {
     await kind.selectOption("");
     await expect(flops).toHaveCount(all);
     await expect(page.getByTestId(chosen!)).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("listbox").scrollIntoViewIfNeeded();
     await expect(page.getByTestId(chosen!)).toBeInViewport({ ratio: 1 });
   });
 

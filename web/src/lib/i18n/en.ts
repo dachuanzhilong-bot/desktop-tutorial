@@ -28,6 +28,7 @@ export const en: Record<Key, string> = {
   "nf.title": "Page not found",
   "nf.body": "The address may have changed or the page was removed. Use the menu below to continue.",
   "offline.banner": "You are offline. The app keeps working with the data on this device (cloud sync resumes when you reconnect).",
+  "save.failed": "Your last change was not saved on this device. Check the free space on the device.",
   "common.bb": "bb",
   "common.combos": "combos",
   "common.all": "All",

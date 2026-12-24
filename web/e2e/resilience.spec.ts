@@ -57,6 +57,51 @@ test("an offline notice appears and disappears with the connection", async ({ pa
   await expect(page.getByTestId("offline-banner")).toHaveCount(0);
 });
 
+test("a database connection the browser has dropped is opened again: what is saved next is kept", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test drop it; the same code on every engine: src/lib/__tests__/idb.connection.test.ts");
+  await page.goto("/builder/");
+  await page.getByTestId("range-text").fill("AA,KK");
+  await page.getByTestId("range-import").click();
+  await page.getByTestId("range-save").click();
+  await expect(page.getByTestId("saved-ranges").getByRole("listitem")).toHaveCount(1);
+  // clearing the site's data closes the open connections, as iOS does with an app that was in the background
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Storage.clearDataForOrigin", { origin: new URL(page.url()).origin, storageTypes: "indexeddb" });
+  await page.getByLabel("名前").fill("after the loss");
+  await page.getByTestId("range-save").click();
+  await expect(page.getByTestId("saved-ranges").getByText("after the loss")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("saved-ranges").getByText("after the loss")).toBeVisible();
+});
+
+test("a save that fails is told on the screen, until one succeeds", async ({ page }) => {
+  // a full disk: the request succeeds, and the browser aborts the transaction when it is to be written out
+  await page.addInitScript(() => {
+    const w = window as unknown as { diskFull?: boolean };
+    for (const name of ["add", "put"] as const) {
+      const real = IDBObjectStore.prototype[name];
+      IDBObjectStore.prototype[name] = function (this: IDBObjectStore, ...args: Parameters<typeof real>) {
+        const request = real.apply(this, args);
+        if (w.diskFull) request.addEventListener("success", () => this.transaction.abort());
+        return request;
+      };
+    }
+  });
+  await page.goto("/builder/");
+  await page.getByTestId("range-text").fill("AA,KK");
+  await page.getByTestId("range-import").click();
+  const banner = page.getByTestId("save-banner");
+  await page.evaluate(() => void ((window as unknown as { diskFull?: boolean }).diskFull = true));
+  await page.getByTestId("range-save").click();
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText("保存できませんでした");
+  await expect(page.getByTestId("saved-ranges").getByRole("listitem")).toHaveCount(0);
+  await page.evaluate(() => void ((window as unknown as { diskFull?: boolean }).diskFull = false));
+  await page.getByTestId("range-save").click();
+  await expect(page.getByTestId("saved-ranges").getByRole("listitem")).toHaveCount(1);
+  await expect(banner).toHaveCount(0);
+});
+
 const ROUTES = ["/", "/practice/", "/study/", "/study/postflop/", "/study/report/", "/analyze/", "/solve/", "/icm/", "/builder/", "/stats/", "/settings/", "/glossary/", "/roadmap/"];
 
 test("every screen renders without console errors (hydration, nesting, runtime)", async ({ page }) => {
