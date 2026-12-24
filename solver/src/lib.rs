@@ -35,3 +35,4 @@ mod river;
 pub mod rng;
 pub mod scenarios;
 pub mod solution_io;
+mod terminals;

@@ -12,7 +12,7 @@
 use crate::engine::regret_match;
 use crate::eval::eval7;
 use crate::half::{sum_seed, Round, Row};
-use crate::river::{self, RiverPlans, RiverWalk, SubScratch, SubTrain};
+use crate::river::{self, RiverPlans, RiverWalk, SubScratch, Training};
 use crate::rng::Rng;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -876,7 +876,7 @@ impl<'a> Solver<'a> {
         }
         let z0 = pair_mass(&tree.board, &prior[0], &prior[1]);
         let locks = vec![None; tree.nodes.len()];
-        let river = river::applies(tree).then(|| Box::new(RiverWalk::new(tree, &prior, |i| &supports[support_of[i] as usize][..])));
+        let river = river::applies(tree).then(|| Box::new(RiverWalk::new(tree, &prior)));
         let supports = Arc::new(supports);
         let subtree_end = subtree_ends(tree);
         let river_plans = RiverPlans::new(tree, &prior, &subtree_end).map(Arc::new);
@@ -1060,7 +1060,8 @@ impl<'a> Solver<'a> {
         let Some(river) = self.river.as_mut() else { return self.iterate_full_width() };
         self.iters += 1;
         let t = (self.iters - self.avg_start) as f32;
-        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, None, None);
+        let ctx = Training { tree: self.tree, has_avg: &self.has_avg, locks: &self.locks, t, train_only: None, dcfr: None, iter: self.iters };
+        river.train(&ctx, &mut self.regret, &mut self.ssum, &self.prior);
     }
 
     /// One iteration of an alternating update (`Update::AltCfrPlus` / `AltDcfr`): a walk that updates OOP, then one
@@ -1072,7 +1073,8 @@ impl<'a> Solver<'a> {
         self.dcfr = (self.update == Update::AltDcfr).then(|| dcfr_discounts(self.iters));
         if let Some(river) = self.river.as_mut() {
             for p in 0..2 {
-                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, Some(p), self.dcfr);
+                let ctx = Training { tree: self.tree, has_avg: &self.has_avg, locks: &self.locks, t, train_only: Some(p), dcfr: self.dcfr, iter: self.iters };
+                river.train(&ctx, &mut self.regret, &mut self.ssum, &self.prior);
             }
         } else {
             for p in 0..2 {
@@ -1433,20 +1435,20 @@ impl<'w> Part<'w> {
         out.into_iter().map(|r| r.expect("every child walked")).collect()
     }
 
-    /// Does a training walk take `river::train_subtree` at node `ni`: the root of a river subtree (`Shared::river_plans`)
-    /// with no locked node, values without masses.
+    /// Does a training walk take `river::train_subtree` at node `ni`: the root of a river subtree (`Shared::river_plans`),
+    /// values without masses.
     fn is_river_subtree(&self, ni: usize, mode: Mode, want_mass: bool) -> bool {
         let sh = self.sh;
-        matches!(mode, Mode::Train(_)) && !want_mass && sh.river_plans.is_some_and(|p| p.plan_of[ni] != u32::MAX) && sh.locks[ni..sh.subtree_end[ni] as usize].iter().all(|l| l.is_none())
+        matches!(mode, Mode::Train(_)) && !want_mass && sh.river_plans.is_some_and(|p| p.at(ni).is_some())
     }
 
     /// Train the river subtree of `ni` over the supports (REFACTOR_PLAN 4-2; `river::train_subtree`): the regrets and
     /// strategy sums of the general walk, bit for bit.  `r0` / `r1` may still hold the combos with the river card.
     fn river_subtree(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, out: &mut [Vec<f32>; 2], w: Option<f32>) {
         let sh = self.sh;
-        let (Mode::Train(t), Some(plans)) = (mode, sh.river_plans) else { unreachable!("a training walk with river plans") };
-        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter };
-        river::train_subtree(&ctx, ni, sh.subtree_end[ni] as usize, self.base, self.regret, self.ssum, [r0, r1], self.sub, out, w);
+        let (Mode::Train(t), Some(plan)) = (mode, sh.river_plans.and_then(|p| p.at(ni))) else { unreachable!("a training walk at the root of a river subtree") };
+        let ctx = Training { tree: sh.tree, has_avg: sh.has_avg, locks: sh.locks, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter };
+        river::train_subtree(&ctx, plan, ni, sh.subtree_end[ni] as usize, self.base, self.regret, self.ssum, [r0, r1], self.sub, out, w);
     }
 
     fn walk(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, want_mass: bool) -> Res {

@@ -122,19 +122,23 @@ pub fn matvec(mat: &[f32], x: &[f32], k: usize, out: &mut [f32]) {
     }
 }
 
+/// Regret matching: `sigma` (`na * k`, action-major) = every hand's positive regrets over their sum, even if it is about 0.
+/// Action by action in blocks of hands, so that the compiler can use vectors; a hand's sum adds its actions in order.
 pub fn regret_match(regret: &[f32], na: usize, k: usize, sigma: &mut [f32]) {
-    for h in 0..k {
-        let mut s = 0f32;
+    const BLOCK: usize = 64;
+    let even = 1.0 / na as f32;
+    for from in (0..k).step_by(BLOCK) {
+        let mut sum = [0f32; BLOCK];
+        let sum = &mut sum[..BLOCK.min(k - from)];
         for a in 0..na {
-            s += regret[a * k + h].max(0.0);
-        }
-        if s > 1e-12 {
-            for a in 0..na {
-                sigma[a * k + h] = regret[a * k + h].max(0.0) / s;
+            for (s, &r) in sum.iter_mut().zip(&regret[a * k + from..(a + 1) * k]) {
+                *s += r.max(0.0);
             }
-        } else {
-            for a in 0..na {
-                sigma[a * k + h] = 1.0 / na as f32;
+        }
+        for a in 0..na {
+            for ((x, &r), &s) in sigma[a * k + from..(a + 1) * k].iter_mut().zip(&regret[a * k + from..(a + 1) * k]).zip(&*sum) {
+                let share = r.max(0.0) / s;
+                *x = if s > 1e-12 { share } else { even };
             }
         }
     }
@@ -655,6 +659,50 @@ impl<'g> Solver<'g> {
                 }
             }
             Mode::Br(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::regret_match;
+    use crate::rng::Rng;
+
+    /// regret matching one hand at a time: the definition
+    fn by_hand(regret: &[f32], na: usize, k: usize) -> Vec<f32> {
+        let mut sigma = vec![0f32; na * k];
+        for h in 0..k {
+            let mut s = 0f32;
+            for a in 0..na {
+                s += regret[a * k + h].max(0.0);
+            }
+            for a in 0..na {
+                sigma[a * k + h] = if s > 1e-12 { regret[a * k + h].max(0.0) / s } else { 1.0 / na as f32 };
+            }
+        }
+        sigma
+    }
+
+    #[test]
+    fn regret_matching_is_the_definition_bit_for_bit() {
+        let mut rng = Rng::new(5);
+        for na in 1..=6 {
+            for k in [0, 1, 7, 63, 64, 65, 169, 700] {
+                let regret: Vec<f32> = (0..na * k)
+                    .map(|_| match rng.below(8) {
+                        0 => 0.0,
+                        1 => -0.0,
+                        2 => rng.unit() as f32 * 1e-12, // sums on both sides of the threshold
+                        3 => rng.unit() as f32 * 1e30,
+                        _ => (rng.unit() as f32 - 0.6) * 10f32.powi(rng.below(9) as i32 - 6),
+                    })
+                    .collect();
+                // what the buffer held does not matter
+                let mut sigma = vec![f32::NAN; na * k];
+                regret_match(&regret, na, k, &mut sigma);
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&sigma), bits(&by_hand(&regret, na, k)), "{} actions, {} hands", na, k);
+            }
         }
     }
 }
