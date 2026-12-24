@@ -616,6 +616,10 @@ pub enum Update {
     /// ((t-1)/t)^2; the strategy sums add the reach-weighted strategy with weight 1 (no linear weight).  Negative
     /// regrets are kept (regret matching uses the positive part).
     AltDcfr,
+    /// `AltDcfr` with beta 0.5 and gamma 4 (REFACTOR_PLAN 6-1, `docs/14` §27): a negative regret is multiplied by
+    /// (t-1)^0.5 / ((t-1)^0.5 + 1), so what was bad for long is not tried again after a few iterations, and the strategy
+    /// sums by ((t-1)/t)^4.
+    AltDcfrB05,
 }
 
 impl Update {
@@ -625,24 +629,42 @@ impl Update {
             Update::SimCfrPlus => "sim-cfr+",
             Update::AltCfrPlus => "alt-cfr+",
             Update::AltDcfr => "alt-dcfr",
+            Update::AltDcfrB05 => "alt-dcfr-b05",
         }
     }
 
     pub fn parse(s: &str) -> Option<Update> {
-        [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr].into_iter().find(|u| u.name() == s)
+        Update::ALL.into_iter().find(|u| u.name() == s)
+    }
+
+    pub const ALL: [Update; 4] = [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr, Update::AltDcfrB05];
+
+    /// The names of `ALL`, for a message about a name that is none of them
+    pub fn names() -> String {
+        Update::ALL.map(Update::name).join(", ")
+    }
+
+    /// Discounted CFR: it discounts the early iterations itself, so no restart of the average is needed
+    pub fn is_dcfr(self) -> bool {
+        self.discounts(1).is_some()
+    }
+
+    /// DCFR's discounts of iteration `t` (1, 2, ...): (positive regrets, negative regrets, strategy sums); none of CFR+
+    pub fn discounts(self, t: u32) -> Option<(f32, f32, f32)> {
+        let tm = (t - 1) as f32;
+        let ta = tm.powf(1.5);
+        let pos = ta / (ta + 1.0);
+        match self {
+            Update::SimCfrPlus | Update::AltCfrPlus => None,
+            Update::AltDcfr => Some((pos, 0.5, (tm / (tm + 1.0)).powi(2))),
+            Update::AltDcfrB05 => Some((pos, tm.sqrt() / (tm.sqrt() + 1.0), (tm / (tm + 1.0)).powi(4))),
+        }
     }
 
     /// walks of the tree per iteration
     pub fn walks(self) -> u32 {
         if self == Update::SimCfrPlus { 1 } else { 2 }
     }
-}
-
-/// The DCFR discounts of iteration `t` (1, 2, ...): (positive regrets, negative regrets, strategy sums).
-pub fn dcfr_discounts(t: u32) -> (f32, f32, f32) {
-    let tm = (t - 1) as f32;
-    let ta = tm.powf(1.5);
-    (ta / (ta + 1.0), 0.5, (tm / (tm + 1.0)).powi(2))
 }
 
 /// Options of a `Solver` that do not change the tree.
@@ -768,7 +790,7 @@ pub struct Solver<'a> {
     update: Update,
     /// during an alternating walk: the player whose regrets and strategy sums it updates
     train_only: Option<usize>,
-    /// during a DCFR walk: `dcfr_discounts` of the iteration
+    /// during a DCFR walk: `Update::discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
     /// the river subtrees of a tree with chance nodes and their boards (REFACTOR_PLAN 4-2); `None` for other trees
     river_plans: Option<Arc<RiverPlans>>,
@@ -1179,13 +1201,13 @@ impl<'a> Solver<'a> {
         self.river.as_mut().expect("a river tree").train(self.tree, training, &self.prior);
     }
 
-    /// One iteration of an alternating update (`Update::AltCfrPlus` / `AltDcfr`): a walk that updates OOP, then one
+    /// One iteration of an alternating update (all but `Update::SimCfrPlus`): a walk that updates OOP, then one
     /// that updates IP (against OOP's new strategy).  A river tree takes the river walk (the device's re-solve,
     /// REFACTOR_PLAN 3-3-4), any other tree the general walk; the same regrets and strategy sums, bit for bit.
     fn iterate_alternating(&mut self) {
         self.iters += 1;
         let t = (self.iters - self.avg_start) as f32;
-        self.dcfr = (self.update == Update::AltDcfr).then(|| dcfr_discounts(self.iters));
+        self.dcfr = self.update.discounts(self.iters);
         if self.river.is_some() {
             (0..2).for_each(|p| self.train_river(Some(p)));
         } else {
@@ -1415,7 +1437,7 @@ struct Shared<'w> {
     train_only: Option<usize>,
     /// tests: compute both players' values in an alternating walk anyway
     full_values: bool,
-    /// a DCFR walk: `dcfr_discounts` of the iteration
+    /// a DCFR walk: `Update::discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
     /// `Solver::iters`: with the node, the seed of the stochastic rounding of 16 bit strategy sums (`half::sum_seed`)
     iter: u32,
@@ -3098,7 +3120,7 @@ mod tests {
         let ip = (1..tree.nodes.len()).find(|&i| matches!(tree.nodes[i].kind, PKind::Decision { player: 1, .. })).unwrap();
         let locks = [(0, uneven_lock(actions(&tree, 0))), (ip, uneven_lock(actions(&tree, ip)))];
         let default_tree = build_tree(&Config::default(), &board("Kd Kh 9c 4s 4d"));
-        for update in [Update::AltCfrPlus, Update::AltDcfr] {
+        for update in ALTERNATING {
             let opts = SolverOptions { update, ..Default::default() };
             assert_river_walk_matches(&tree, &mixed_ranges(1), opts, 200, &[]);
             assert_river_walk_matches(&default_tree, &mixed_ranges(5), opts, 200, &[]);
@@ -3220,7 +3242,7 @@ mod tests {
 
     // ---- alternating updates and DCFR (REFACTOR_PLAN 4-1)
 
-    const ALTERNATING: [Update; 2] = [Update::AltCfrPlus, Update::AltDcfr];
+    const ALTERNATING: [Update; 3] = [Update::AltCfrPlus, Update::AltDcfr, Update::AltDcfrB05];
 
     /// the tree and ranges of `three_street_solve_converges`
     fn three_street_game() -> (Tree, [Vec<f32>; 2]) {
@@ -3256,16 +3278,40 @@ mod tests {
 
     #[test]
     fn update_names_round_trip_and_the_default_is_the_solver_as_it_was() {
-        for u in [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr] {
+        for u in Update::ALL {
             assert_eq!(Update::parse(u.name()), Some(u));
         }
         assert_eq!(Update::parse("cfr"), None);
         assert_eq!(SolverOptions::default().update, Update::SimCfrPlus);
         assert_eq!((Update::SimCfrPlus.walks(), Update::AltCfrPlus.walks()), (1, 2));
         // DCFR: nothing of iteration 0 is kept, the discounts approach 1
-        assert_eq!(dcfr_discounts(1), (0.0, 0.5, 0.0));
-        let (pos, neg, keep) = dcfr_discounts(1001);
+        assert_eq!(Update::AltDcfr.discounts(1), Some((0.0, 0.5, 0.0)));
+        let (pos, neg, keep) = Update::AltDcfr.discounts(1001).unwrap();
         assert!(pos > 0.9999 && neg == 0.5 && (keep - (1000f32 / 1001.0).powi(2)).abs() < 1e-6);
+        // b05: the negative regrets are forgotten ever more slowly, the early strategies sooner
+        assert_eq!(Update::AltDcfrB05.discounts(1), Some((0.0, 0.0, 0.0)));
+        let b05 = Update::AltDcfrB05.discounts(1025).unwrap();
+        assert_eq!((b05.0, b05.1), (Update::AltDcfr.discounts(1025).unwrap().0, 32.0 / 33.0));
+        assert!((b05.2 - (1024f32 / 1025.0).powi(4)).abs() < 1e-6);
+        assert_eq!(Update::ALL.map(Update::is_dcfr), [false, false, true, true]);
+        assert_eq!(Update::ALL.map(|u| u.discounts(7).is_some()), Update::ALL.map(Update::is_dcfr));
+    }
+
+    /// `alt-dcfr-b05` needs fewer iterations than `alt-dcfr` on a flop tree (`docs/14` §27-3)
+    #[test]
+    fn slower_forgetting_of_negative_regrets_gets_there_sooner_on_a_flop_tree() {
+        let (bets, raise_sizes) = size_set("plan").unwrap();
+        let cfg = Config { pot: 22.5, stack: 89.0, bets, raise_sizes, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&cfg, &board("Ks Qh 4s"));
+        let after_100 = |update: Update| {
+            let mut s = Solver::with_options(&tree, &mixed_ranges(3), SolverOptions { update, half_from: 2, threads: 2, ..Default::default() });
+            (0..100).for_each(|_| s.iterate());
+            s.finalize_avg();
+            100.0 * s.exploitability() / cfg.pot
+        };
+        let (old, new) = (after_100(Update::AltDcfr), after_100(Update::AltDcfrB05));
+        // 2.04% and 1.06%
+        assert!(new < 0.8 * old, "after 100 iterations {}% of the pot with alt-dcfr, {}% with b05", old, new);
     }
 
     /// the river game of `river_clairvoyant_game_matches_theory`, solved with alternating updates
@@ -3360,7 +3406,7 @@ mod tests {
                 s.lock_node(*n, l.clone()).unwrap();
             }
             for i in 0..iters {
-                if i == iters / 2 && opts.update != Update::AltDcfr {
+                if i == iters / 2 && !opts.update.is_dcfr() {
                     s.reset_average();
                 }
                 s.iterate();

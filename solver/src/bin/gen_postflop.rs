@@ -32,10 +32,11 @@
 //!
 //! How an iteration updates (REFACTOR_PLAN 4-1, `docs/15` §2): `--update sim-cfr+` (CFR+ updating both players in one
 //! walk, the solver as it always was; the default without `--all-cards`), `alt-cfr+` (CFR+ updating one player per walk,
-//! two walks per iteration) or `alt-dcfr` (discounted CFR, alternating; it restarts no average unless `--avg-restart` is
-//! given, and `--check-every` defaults to 125).  **With `--all-cards` the default is `alt-dcfr`** (2026-11-22,
-//! `docs/14` §18: with the device's `alt-dcfr` re-solve, G2' 0.098 / 0.260 / 0.383% against 0.303 / 0.334 / 0.405% for
-//! `sim-cfr+`, in about a fifth of the time); `--update sim-cfr+` makes the solve of 3-3-7.  The iteration counts
+//! two walks per iteration), `alt-dcfr` (discounted CFR, alternating; it restarts no average unless `--avg-restart` is
+//! given, and `--check-every` defaults to 125) or `alt-dcfr-b05` (the same with other discounts).  **With `--all-cards` the
+//! default is `alt-dcfr-b05`** (REFACTOR_PLAN 6-1, `docs/14` §27-3: about 30% fewer iterations to the same
+//! exploitability than `alt-dcfr`, the default since 2026-11-22 and what the first 252 flops are solved with, `docs/14`
+//! §18); `--update sim-cfr+` makes the solve of 3-3-7.  The iteration counts
 //! (`--iters`, `--check-every`, `--max-iters`, `.g1.json`) are iterations, so an alternating iteration costs about two
 //! of the default.  The checkpoints of another update are not continued (their tag names it).
 //!
@@ -305,16 +306,16 @@ fn main() {
     let half_from: u8 = if args.iter().any(|a| a == "--half") { 2 } else { SolverOptions::default().half_from };
     // one of the cards that are images of each other in the suits (REFACTOR_PLAN 6-1, see the top of the file)
     let fold_suits = all_cards && !args.iter().any(|a| a == "--no-fold");
-    // how an iteration updates (REFACTOR_PLAN 4-1): alt-dcfr for the all-card production (docs/14 §18), sim-cfr+
-    // otherwise (as before); alt-cfr+
-    let default_update = if all_cards { Update::AltDcfr } else { Update::SimCfrPlus };
+    // how an iteration updates (REFACTOR_PLAN 4-1, 6-1): alt-dcfr-b05 for the all-card production (docs/14 §27-3), sim-cfr+
+    // otherwise (as before)
+    let default_update = if all_cards { Update::AltDcfrB05 } else { Update::SimCfrPlus };
     let update_name: String = arg(&args, "--update", default_update.name().to_string());
-    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: sim-cfr+, alt-cfr+ or alt-dcfr", update_name));
+    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: one of {}", update_name, Update::names()));
     // DCFR gets there in a few hundred iterations (375 for As7d2c at 0.3%, docs/14 §15-3): look more often
-    let check_every: u32 = arg(&args, "--check-every", if update == Update::AltDcfr { 125 } else { 500 });
+    let check_every: u32 = arg(&args, "--check-every", if update.is_dcfr() { 125 } else { 500 });
     let max_iters: u32 = arg(&args, "--max-iters", 5000);
     // DCFR discounts the early iterations itself: no restart of the average unless asked for
-    let avg_restart: u32 = arg(&args, "--avg-restart", if update == Update::AltDcfr { 0 } else { 500 });
+    let avg_restart: u32 = arg(&args, "--avg-restart", if update.is_dcfr() { 0 } else { 500 });
     // in a checkpoint's tag only when not the default, so that the checkpoints of a run made before keep their tag
     let update_tag = if update == Update::SimCfrPlus { String::new() } else { format!(" update={}", update.name()) };
     assert!(g1_target == 0.0 || all_cards, "--g1-target needs --all-cards");

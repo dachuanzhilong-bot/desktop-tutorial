@@ -74,7 +74,7 @@ fn main() {
     // gen_postflop's seed of the first flop of index.json (As 7d 2c): 11 + flop index
     let seed: u64 = num(&args, "--seed", 11);
     let update_name = arg(&args, "--update").unwrap_or_else(|| "alt-dcfr".into());
-    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: sim-cfr+, alt-cfr+ or alt-dcfr", update_name));
+    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: one of {}", update_name, Update::names()));
     let iters: u32 = num(&args, "--iters", 2000);
     let every: u32 = num(&args, "--every", 250).max(1);
     let target: f64 = num(&args, "--target", 0.0);

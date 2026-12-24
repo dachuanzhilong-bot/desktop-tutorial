@@ -6,10 +6,10 @@
 #
 # 環境変数（どれも省略できる）:
 #   SOLVE_THREADS  1 フロップを解くスレッド数（既定: nproc）。12 コア 24 スレッドの CPU なら 12 と 24 を比べるとよい
-#   FLOPS_AT_ONCE  同時に解くフロップ数（既定: 1。メモリは 1 フロップ最大約 11 GB。REFACTOR_PLAN 6-1）
+#   FLOPS_AT_ONCE  同時に解くフロップ数（既定: 1。メモリは 1 フロップ最大約 14 GB。フロップの 3 枚のマークがばらばらなら約 20 GB。docs/14 §27）
 #   OUT_DIR        出力先（既定: out）
 #   POSTFLOP_DIR   結果を書くディレクトリの名前（OUT_DIR の下。既定: postflop-plan）
-#   G1_TARGET      G1 の目標（% of pot、既定: 0.3）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
+#   G1_TARGET      G1 の目標（% of pot、既定: 0.3）。解き方は gen_postflop --all-cards の既定（alt-dcfr-b05。REFACTOR_PLAN 6-1）
 #   EXTRA_ARGS     gen_postflop にそのまま渡す引数（既定: "--half"。サイズは gen_postflop の既定の plan。前のサイズなら
 #                  "--sizes current"。REFACTOR_PLAN 3-4 (4)、2026-12-13 に既定を出荷データに合わせた）
 #   CHECKPOINT_MINUTES  途中保存の間隔（分、既定 10）。精度を測る直前にだけ保存する。1 つ最大約 10 GB
@@ -41,8 +41,8 @@ mkdir -p "$out_dir" "$pre" "$out" "$out_dir/ck"
 mem_gb=""
 [ -r /proc/meminfo ] && mem_gb=$(awk '/MemAvailable/ { printf "%d", $2 / 1048576 }' /proc/meminfo)
 disk_gb=$(df -Pk . | awk 'NR == 2 { printf "%d", $4 / 1048576 }')
-echo "空きメモリ ${mem_gb:-?} GB（1 フロップあたり最大約 11 GB）、空きディスク ${disk_gb:-?} GB（途中保存に最大約 30 GB）、スレッド $threads、同時フロップ $at_once"
-[ -n "$mem_gb" ] && [ "$mem_gb" -lt $((11 * at_once + 2)) ] && echo "警告: メモリが足りないかもしれません（他のアプリを閉じるか、WSL2 なら .wslconfig の memory を増やす）"
+echo "空きメモリ ${mem_gb:-?} GB（1 フロップあたり最大約 14 GB、マークがばらばらのフロップは約 20 GB）、空きディスク ${disk_gb:-?} GB（途中保存に最大約 30 GB）、スレッド $threads、同時フロップ $at_once"
+[ -n "$mem_gb" ] && [ "$mem_gb" -lt $((14 * at_once + 2)) ] && echo "警告: メモリが足りないかもしれません（他のアプリを閉じるか、WSL2 なら .wslconfig の memory を増やす）"
 [ -n "$disk_gb" ] && [ "$disk_gb" -lt 30 ] && echo "警告: ディスクの空きが 30 GB 未満です"
 
 report() {

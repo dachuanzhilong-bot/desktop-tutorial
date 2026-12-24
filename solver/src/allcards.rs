@@ -692,8 +692,8 @@ pub struct UntilInfo {
 impl Looks {
     /// The iteration to look at after a look at iteration `at` that measured `value`: the next multiple of `check_every`, or
     /// sooner, where the value is due to have come down to the target.  Near the end of an alternating DCFR solve it falls
-    /// about with the power -2.5 of the iterations (`docs/14` §27).  At least a tenth of `check_every` further on: a look costs
-    /// about two iterations.
+    /// with a power of -1.7 to -2.5 of the iterations (`docs/14` §27): counted here with -2.5, so as not to look too late.  At
+    /// least a tenth of `check_every` further on: a look costs about two iterations.
     fn next(&self, at: u32, value: f32) -> u32 {
         let regular = (at / self.check_every + 1).saturating_mul(self.check_every);
         let due = (at as f32 * (value / self.target).powf(1.0 / 2.5)).ceil() as u32; // (a target of 0 is never due)

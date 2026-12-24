@@ -32,7 +32,7 @@ npm run e2e:subpath                              # ルーティングや sw.js �
 
 cd solver
 cargo clippy --release --all-targets -- -D warnings
-cargo test --release                             # 約 2〜3 分
+cargo test --release                             # 約 4〜6 分
 ```
 
 ## 作業のルール
