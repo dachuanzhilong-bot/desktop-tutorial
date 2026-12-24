@@ -5,11 +5,11 @@ import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
 
 /**
- * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. The shipped data is still v2 (v3 comes with
- * 3-3-7), so these tests hand the browser a small v3 file in place of srp-btn-bb's As7d2c: the fixture written by the
- * solver's test `v3_e2e_fixture_for_the_web_tests` (src/lib/__tests__/fixtures, not part of the export). It is served
- * through the route below, the service worker caches it as it caches any flop file, and the solver worker, the
- * WebAssembly module and the solved rivers come from the app itself.
+ * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. These tests hand the browser a small v3 file
+ * in place of srp-btn-bb's As7d2c: the fixture written by the solver's test `v3_e2e_fixture_for_the_web_tests`
+ * (src/lib/__tests__/fixtures, not part of the export). It is served through the route below, the service worker caches it
+ * as it caches any flop file, and the solver worker, the WebAssembly module and the solved rivers come from the app itself.
+ * (The practice test at the end uses the shipped file.)
  */
 const FIXTURE = gzipSync(readFileSync(resolve("src/lib/__tests__/fixtures/tsp1-v3-e2e.bin")));
 /** the river card the tests pick (not on the board of any turn of the fixture) */
@@ -143,8 +143,10 @@ test("a river of a v3 flop opens offline, CPU 4x slower within 5 s, and is solve
   await context.setOffline(false);
 });
 
-test("the practice drill plays a hand of a v3 flop on to the river", async ({ page }) => {
+test("the practice drill plays a hand of a v3 flop on to the river", async ({ page, context }) => {
   test.setTimeout(120_000);
+  // the shipped flop, not the small one: with all 49 turn cards in the file no river spot was found (until 2026-12-24)
+  await context.unrouteAll();
   await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb&flop=0");
   await expect(page.getByTestId("mode-postSpot")).toHaveAttribute("aria-pressed", "true");
   // river spots only: the drill picks a river start, solves its river and asks a river decision

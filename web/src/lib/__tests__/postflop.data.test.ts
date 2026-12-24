@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { decodeFlop, PfFlop } from "../postflop/decode";
 import { advance, buildPostQuestion, pathSteps, pickSpotNode, spotCandidates } from "../postflop/practice";
 import { COMBOS, NC } from "../postflop/combos";
-import { contextAt, labelEdge } from "../postflop/replay";
+import { contextAt, labelEdge, lineReach } from "../postflop/replay";
 import { metricOf } from "../postflop/report";
 import { judge } from "../practice/engine";
 import { mulberry32 } from "../util/rng";
@@ -174,6 +174,46 @@ describe("postflop solution files", () => {
     }
   });
 
+  it("the turn is close to an equilibrium too: tiered by how often the line is played on its board", async () => {
+    // The test above compares `reach`, which has the chance of the turn card in it (1/49): since every turn card is in
+    // the files (3-3-7) it looks at flop nodes only. Here the lines count as played on their board. Measured 2026-12-24
+    // on the 252 files, the worst hand of any turn, in % of the pot: 4.8 / 5.1 / 8.8 (mean 0.02); more than 2% of the
+    // pot: 59 of 7.9 M, 366 of 17 M, 1,977 of 28 M (hand, action) pairs. The limits leave about 30% room (the share: 3 times).
+    const tiers = [
+      { min: 0.2, max: 0.065, share: 2.5e-5 },
+      { min: 0.1, max: 0.07, share: 6e-5 },
+      { min: 0.05, max: 0.115, share: 2e-4 },
+    ].map((t) => ({ ...t, worst: 0, checked: 0, over: 0 }));
+    for (const { scenario, flop } of files) {
+      const f = load(scenario, flop);
+      for (const n of f.nodes) {
+        if (n.type !== "decision" || n.street !== 1) continue;
+        const line = lineReach(f, n.id);
+        const at = tiers.filter((t) => line >= t.min);
+        if (!at.length) continue;
+        const d = n.data!;
+        for (let j = 0; j < d.n; j++) {
+          if (d.weight[j] < 0.1) continue;
+          for (let a = 0; a < n.edges.length; a++) {
+            if (d.freq[a * d.n + j] < 0.3) continue;
+            const loss = d.loss[a * d.n + j] / f.pot;
+            for (const t of at) {
+              t.checked++;
+              if (loss > 0.02) t.over++;
+              if (loss > t.worst) t.worst = loss;
+            }
+          }
+        }
+      }
+      await yieldNow();
+    }
+    for (const t of tiers) {
+      expect(t.checked, `line >= ${t.min}`).toBeGreaterThan(1_000_000);
+      expect(t.worst, `line >= ${t.min}`).toBeLessThan(t.max);
+      expect(t.over / t.checked, `line >= ${t.min}`).toBeLessThan(t.share);
+    }
+  }, 120_000);
+
   it("solved flops converged (exploitability recorded per flop)", () => {
     for (const { scenario, flop } of files) {
       const s = index.stats[`${scenario}/${flop}`];
@@ -210,6 +250,54 @@ describe("postflop practice engine", () => {
       }
     }
     expect(reached).toBeGreaterThan(30);
+  });
+
+  it("every flop has spots to practise on every street, for either player (the reach counts once its cards are dealt)", async () => {
+    // `reach` includes the chance of the dealt cards: with all 49 turn cards it is 1/49 of the line's own probability, and
+    // compared with 1% it left no river spot in any of the 252 flops and a turn spot in 22 of them (found 2026-12-24)
+    for (const { scenario, flop } of files) {
+      const f = load(scenario, flop);
+      for (const hero of [0, 1]) {
+        for (const street of [0, 1]) expect(spotCandidates(f, { hero, streets: [street] }).length, `${scenario}/${flop} player ${hero} street ${street}`).toBeGreaterThan(0);
+      }
+      // the river is solved on the device: its river starts stand for it, where the caller can solve them
+      const starts = spotCandidates(f, { hero: null, streets: [2], riverStarts: true });
+      expect(starts.length, `${scenario}/${flop} river starts`).toBeGreaterThan(0);
+      expect(starts.every((id) => !!f.nodes[id].riverStart)).toBe(true);
+      expect(spotCandidates(f, { hero: null, streets: [2] })).toEqual([]);
+      await yieldNow();
+    }
+  }, 120_000);
+
+  it("the reach of a line on its board: the product of the frequencies played, whichever cards were dealt", () => {
+    for (const { scenario, flop } of [files[0], files[30], files[90]]) {
+      const f = load(scenario, flop);
+      const played = (id: number, e: number) => {
+        const d = f.nodes[id].data!;
+        let w = 0;
+        let x = 0;
+        for (let j = 0; j < d.n; j++) {
+          w += d.weight[j];
+          x += d.weight[j] * d.freq[e * d.n + j];
+        }
+        return x / w;
+      };
+      expect(lineReach(f, 0)).toBeCloseTo(1, 3);
+      const turns = f.nodes.filter((n) => n.type === "chance" && !n.riverStart);
+      let checked = 0;
+      for (const chance of turns) {
+        let line = 1;
+        for (let c = chance.id; f.nodes[c].parent >= 0; c = f.nodes[c].parent) line *= played(f.nodes[c].parent, f.nodes[c].parentEdge);
+        if (line < 0.05) continue;
+        const dealt = chance.edges.filter((e) => e.code >= 0).map((e) => lineReach(f, e.code));
+        if (dealt.length < chance.edges.length) continue;
+        checked++;
+        // a card changes how often the players got here (it takes hands away from both): the mean over the cards is the line's own number
+        const mean = dealt.reduce((a, b) => a + b) / dealt.length;
+        expect(Math.abs(mean / line - 1), `${scenario}/${flop} node ${chance.id}: ${mean} vs ${line}`).toBeLessThan(0.05);
+      }
+      expect(checked).toBeGreaterThan(0);
+    }
   });
 
   it("spot drills pick nodes of the requested street and replay the line", () => {

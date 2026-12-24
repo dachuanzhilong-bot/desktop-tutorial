@@ -132,25 +132,18 @@ export function createPostflopDrill(opts: {
     }
   }
 
-  /** a spot on the river of a v3 flop: a random live card at river start `start`, then a decision of its river by reach */
+  /** a spot on the river of a v3 flop: a random live card at river start `start`, then one of its river's spots */
   async function riverSpot(flop: PfFlop, start: number, hero: number | null): Promise<{ flop: PfFlop; nodeId: number } | null> {
     const cards = riverCards(flop, start);
-    let opened: { flop: PfFlop; root: number };
+    let f: PfFlop;
     try {
-      opened = await opts.river!(flop, start, cards[Math.floor(rnd() * cards.length)]);
+      f = (await opts.river!(flop, start, cards[Math.floor(rnd() * cards.length)])).flop;
     } catch {
       return null;
     }
-    const f = opened.flop;
-    const ids: number[] = [];
-    const walk = (id: number) => {
-      const n = f.nodes[id];
-      if (n.type === "decision" && (hero === null || n.actor === hero)) ids.push(id);
-      for (const e of n.edges) if (e.code >= 0) walk(e.code);
-    };
-    walk(opened.root);
-    if (!ids.length) return null;
-    return { flop: f, nodeId: ids[weightedPick(ids.map((id) => Math.sqrt(f.nodes[id].reach)), rnd)] };
+    // the one river opened here is the only one in the flop
+    const ids = spotCandidates(f, { hero, streets: [2] });
+    return ids.length ? { flop: f, nodeId: pickSpotNode(f, ids, 0.5, rnd) } : null;
   }
 
   /**
@@ -182,11 +175,10 @@ export function createPostflopDrill(opts: {
       }
       const hero = (config.hero ?? (rnd() < 0.5 ? 0 : 1)) as 0 | 1;
       if (config.kind === "spot") {
-        const nodes = spotCandidates(flop, { hero: config.hero === null ? null : hero, streets: config.streets });
         // a v3 flop has no river node: its river starts stand for the river spots (the river is solved once one is picked)
-        const starts = flop.version === 3 && opts.river && config.streets.includes(2) ? flop.nodes.filter((n) => n.riverStart && n.reach >= 0.01).map((n) => n.id) : [];
-        if (!nodes.length && !starts.length) continue;
-        let nodeId = pickSpotNode(flop, [...nodes, ...starts], 0.5, rnd);
+        const nodes = spotCandidates(flop, { hero: config.hero === null ? null : hero, streets: config.streets, riverStarts: !!opts.river });
+        if (!nodes.length) continue;
+        let nodeId = pickSpotNode(flop, nodes, 0.5, rnd);
         if (flop.nodes[nodeId].riverStart) {
           const spot = await riverSpot(flop, nodeId, config.hero === null ? null : hero);
           if (!spot) continue;
