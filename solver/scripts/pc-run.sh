@@ -6,13 +6,13 @@
 #
 # 環境変数（どれも省略できる）:
 #   SOLVE_THREADS  1 フロップを解くスレッド数（既定: nproc）。12 コア 24 スレッドの CPU なら 12 と 24 を比べるとよい
-#   FLOPS_AT_ONCE  同時に解くフロップ数（既定: 1。メモリは 1 フロップ約 8 GB）
+#   FLOPS_AT_ONCE  同時に解くフロップ数（既定: 1。メモリは 1 フロップ最大約 11 GB。REFACTOR_PLAN 6-1）
 #   OUT_DIR        出力先（既定: out）
 #   POSTFLOP_DIR   結果を書くディレクトリの名前（OUT_DIR の下。既定: postflop-plan）
 #   G1_TARGET      G1 の目標（% of pot、既定: 0.3）。解き方は gen_postflop --all-cards の既定（2026-11-22 から alt-dcfr）
 #   EXTRA_ARGS     gen_postflop にそのまま渡す引数（既定: "--half"。サイズは gen_postflop の既定の plan。前のサイズなら
 #                  "--sizes current"。REFACTOR_PLAN 3-4 (4)、2026-12-13 に既定を出荷データに合わせた）
-#   CHECKPOINT_EVERY  途中保存の間隔（反復、既定 250）。計画のサイズの途中保存は 1 つ約 17 GB
+#   CHECKPOINT_MINUTES  途中保存の間隔（分、既定 10）。精度を測る直前にだけ保存する。1 つ最大約 10 GB
 #   SCENARIOS      all で解くシナリオ（空白区切り。既定: 出荷中の 3 つ）。3-5 の候補（scenarios::CANDIDATES）も名前で解ける
 #   INDEX_SCENARIOS  最後に書く index.json に載せるシナリオ（カンマ区切り。既定: 出荷中の 3 つ）。候補を足した量産では、
 #                  出荷中の分と合わせて全部を書く（書いていないシナリオは載らない）
@@ -30,7 +30,9 @@ out="$out_dir/${POSTFLOP_DIR:-postflop-plan}"
 g1_target=${G1_TARGET:-0.3}
 report="$out_dir/pc-report.txt"
 extra=${EXTRA_ARGS-"--half"}
-ck_every=${CHECKPOINT_EVERY:-250}
+ck_minutes=${CHECKPOINT_MINUTES:-10}
+# この PC の CPU の命令で作る（答えは同じビットで、リバーの計算が速い。REFACTOR_PLAN 6-1）
+export RUSTFLAGS="${RUSTFLAGS--C target-cpu=native}"
 
 command -v cargo >/dev/null || { echo "Rust が見つかりません。次を実行してから、ターミナルを開き直してください:"; echo "  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh"; exit 1; }
 case "$mode" in measure | all) ;; *) echo "使い方: bash solver/scripts/pc-run.sh measure|all"; exit 1 ;; esac
@@ -39,9 +41,9 @@ mkdir -p "$out_dir" "$pre" "$out" "$out_dir/ck"
 mem_gb=""
 [ -r /proc/meminfo ] && mem_gb=$(awk '/MemAvailable/ { printf "%d", $2 / 1048576 }' /proc/meminfo)
 disk_gb=$(df -Pk . | awk 'NR == 2 { printf "%d", $4 / 1048576 }')
-echo "空きメモリ ${mem_gb:-?} GB（1 フロップあたり約 8 GB）、空きディスク ${disk_gb:-?} GB（途中保存に 16 GB 前後）、スレッド $threads、同時フロップ $at_once"
-[ -n "$mem_gb" ] && [ "$mem_gb" -lt $((8 * at_once + 2)) ] && echo "警告: メモリが足りないかもしれません（他のアプリを閉じるか、WSL2 なら .wslconfig の memory を増やす）"
-[ -n "$disk_gb" ] && [ "$disk_gb" -lt 20 ] && echo "警告: ディスクの空きが 20 GB 未満です"
+echo "空きメモリ ${mem_gb:-?} GB（1 フロップあたり最大約 11 GB）、空きディスク ${disk_gb:-?} GB（途中保存に最大約 30 GB）、スレッド $threads、同時フロップ $at_once"
+[ -n "$mem_gb" ] && [ "$mem_gb" -lt $((11 * at_once + 2)) ] && echo "警告: メモリが足りないかもしれません（他のアプリを閉じるか、WSL2 なら .wslconfig の memory を増やす）"
+[ -n "$disk_gb" ] && [ "$disk_gb" -lt 30 ] && echo "警告: ディスクの空きが 30 GB 未満です"
 
 report() {
   {
@@ -73,7 +75,7 @@ run() { # scenario [more gen_postflop arguments]
   shift
   # shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
   ./target/release/gen_postflop --all-cards --g1-target "$g1_target" --pre "$pre" --out "$out" --scenario "$sc" "$@" \
-    --threads "$at_once" --solve-threads "$threads" --checkpoint "$out_dir/ck" --checkpoint-every "$ck_every" $extra 2>&1 | tee -a "$out_dir/gen-$sc.log"
+    --threads "$at_once" --solve-threads "$threads" --checkpoint "$out_dir/ck" --checkpoint-minutes "$ck_minutes" $extra 2>&1 | tee -a "$out_dir/gen-$sc.log"
   return "${PIPESTATUS[0]}"
 }
 

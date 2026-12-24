@@ -48,6 +48,7 @@ report() {
 trap report EXIT
 
 echo "ビルド中..."
+export RUSTFLAGS="${RUSTFLAGS--C target-cpu=native}" # pc.sh と同じ
 cargo build --release --bin measure_exploit || exit 1
 # 出荷済みのプリフロップ解を展開する。--pre は 100bb。40bb のシナリオは、その隣の cash6max-40bb を読む
 bash scripts/pc-pre.sh "$out_dir" 100 40 || exit 1
@@ -60,7 +61,7 @@ while [ $# -ge 3 ]; do
   # shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
   ./target/release/measure_exploit --all-cards-solve --resolve-river "$n" --dealt \
     --pre "$pre" --scenario "$scenario" --only-flop "$fi" --iters "$it" --avg-restart "$avg_restart" --river-average \
-    --solve-threads "$threads" --checkpoint "$out_dir/g2/$scenario-$fi" --checkpoint-every 100 --out "$jsonl" $extra 2>&1 | tee -a "$out_dir/g2-$fi.log"
+    --solve-threads "$threads" --checkpoint "$out_dir/g2/$scenario-$fi" --checkpoint-every 500 --out "$jsonl" $extra 2>&1 | tee -a "$out_dir/g2-$fi.log"
   rc=${PIPESTATUS[0]}
   if [ "$rc" -ne 0 ]; then
     echo "flop #$fi が終了コード $rc で止まりました。同じコマンドをもう一度実行すると、続きから回します。"
