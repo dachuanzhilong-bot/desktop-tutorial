@@ -1333,7 +1333,7 @@ exploitability（% of pot）。レンジを 1e-6 だけ変えて、丸めの当�
 
 ### 27-5. 端末のリバー: SIMD
 
-`.wasm` を SIMD（`-C target-feature=+simd128`）で作る。リバー 1 つ（1,000 反復、As7d2c の SRP のレンジ、Node、このコンテナ）が 306 → 182 ms。答えはネイティブの固定ファイルとバイト一致（`postflop.river.test.ts`）。
+`.wasm` を SIMD（`-C target-feature=+simd128`）で作る。リバー 1 つ（1,000 反復、As7d2c の SRP のレンジ、Node、このコンテナ）が 306 → 182 ms。答えはネイティブの固定ファイルとバイト一致（`postflop.river.test.ts`）。ブラウザの中でも同じで、iPhone のエンジン（WebKit 26.6）は 325 → 176 ms、Chromium は 291 → 167 ms、答えは前のファイルと同じ。ソルバーを使う e2e（リバー・Solve・ICM・エクイティ・ポストフロップ・オフライン）は、新しいファイルでも WebKit で全部通る。
 
 §9-4 では、SIMD の無い端末のために 2 つ目のファイルが要るとして入れなかった（そのときの差は 11%）。今の Next.js 16 と Tailwind 4 は Safari 16.4・Chrome 111 以降のために作られていて、どれも SIMD がある（Safari は 16.4 から、Chrome は 91 から）。動く端末は減らないので、ファイルは 1 つのまま。
 
