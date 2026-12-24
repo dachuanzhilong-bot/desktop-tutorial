@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -113,6 +114,28 @@ test.describe("postflop study", () => {
     await open("#s=srp-btn-bb&p=AsAhAd@root");
     await expect(page.getByTestId("flop-0")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
+  });
+
+  test("a line's probability is the one on its own board: a dealt card does not make it 1/49", async ({ page }) => {
+    const percent = async (e: Locator) => Number((await e.textContent())!.match(/([\d.]+)%$/)![1]);
+    const reach = page.getByTestId("pf-reach");
+    await page.goto("/study/postflop/#s=srp-btn-bb&p=As7d2c@X");
+    await expect(page.getByTestId("pf-actor")).toContainText("BTN", { timeout: 20_000 });
+    // BTN bets small, BB calls, a turn card
+    const small = page.getByTestId("pf-next-2").first();
+    const bet = ((await percent(reach)) * (await percent(small))) / 100;
+    await small.click();
+    await expect(page.getByTestId("pf-actor")).toContainText("BB");
+    expect(await percent(reach)).toBeCloseTo(bet, -0.5);
+    const called = ((await percent(reach)) * (await percent(page.getByTestId("pf-next-1")))) / 100;
+    expect(called).toBeGreaterThan(20);
+    await page.getByTestId("pf-next-1").click();
+    await page.locator('[data-testid="deal-card"]:not([disabled])').nth(20).click();
+    await expect(page.getByTestId("pf-actor")).toContainText("BB");
+    // (a card takes hands away from both players, so not the very same number)
+    const turn = await percent(reach);
+    expect(turn / called).toBeGreaterThan(0.8);
+    expect(turn / called).toBeLessThan(1.2);
   });
 
   test("the chosen flop is in view in the row of flops", async ({ page }) => {

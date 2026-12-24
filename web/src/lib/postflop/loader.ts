@@ -58,6 +58,8 @@ export interface PfIndex {
 
 const base = withBase("/postflop");
 const flopCache = new Map<string, Promise<PfFlop>>();
+/** flops kept in memory (about 6 MB each); a practice goes through all the flops of a scenario, and an older one is soon read again from the service worker's cache */
+export const FLOPS_KEPT = 12;
 
 /**
  * The index of the solved scenarios and flops (13 KB) is part of the build, not fetched: screens can show the
@@ -70,10 +72,10 @@ export function loadIndex(): Promise<PfIndex> {
   return Promise.resolve(PF_INDEX);
 }
 
-// decoding a flop file (about 0.5 MB, thousands of tree nodes) runs in a Web Worker when one is available
+// a flop file (0.5-4 MB, 2-7 MB unzipped) is fetched and unzipped in a Web Worker when one is available
 let worker: Worker | null | undefined;
 let nextId = 1;
-const waiting = new Map<number, { resolve: (f: PfFlop) => void; reject: (e: Error) => void }>();
+const waiting = new Map<number, { resolve: (bytes: Uint8Array) => void; reject: (e: Error) => void }>();
 function flopWorker(): Worker | null {
   if (worker !== undefined) return worker;
   worker = null;
@@ -84,11 +86,11 @@ function flopWorker(): Worker | null {
     worker = null;
   }
   if (worker) {
-    worker.onmessage = (e: MessageEvent<{ id: number; flop?: PfFlop; error?: string }>) => {
+    worker.onmessage = (e: MessageEvent<{ id: number; bytes?: Uint8Array; error?: string }>) => {
       const w = waiting.get(e.data.id);
       if (!w) return;
       waiting.delete(e.data.id);
-      if (e.data.flop) w.resolve(e.data.flop);
+      if (e.data.bytes) w.resolve(e.data.bytes);
       else w.reject(new Error(e.data.error ?? "worker error"));
     };
     worker.onerror = () => {
@@ -99,14 +101,13 @@ function flopWorker(): Worker | null {
   return worker;
 }
 
-const fetchAndDecode = (url: string) =>
+const fetchFlop = (url: string) =>
   fetch(url)
     .then((r) => {
       if (!r.ok) throw new Error(`flop ${r.status}`);
       return r.arrayBuffer();
     })
-    .then(gunzip)
-    .then(decodeFlop);
+    .then(gunzip);
 
 /** the build ID of a flop file ("" when the index does not know it) */
 export const flopBuild = (scenario: string, flop: number): string => PF_INDEX.build[`${scenario}/${flop}`] ?? "";
@@ -119,18 +120,21 @@ export function loadFlop(scenario: string, flop: number): Promise<PfFlop> {
     // the worker and the fallback fetch the same address, ?b=<build> included
     const url = withBuild(`${base}/${scenario}/${flop}.bin.gz`, build);
     const w = flopWorker();
-    const decoded = w
-      ? new Promise<PfFlop>((resolve, reject) => {
+    const bytes = w
+      ? new Promise<Uint8Array>((resolve, reject) => {
           const id = nextId++;
           waiting.set(id, { resolve, reject });
           w.postMessage({ id, url: new URL(url, location.href).href });
-        }).catch(() => fetchAndDecode(url)) // a worker that cannot start or fetch: decode here
-      : fetchAndDecode(url);
+        }).catch(() => fetchFlop(url)) // a worker that cannot start or fetch: do it here
+      : fetchFlop(url);
     const bets = PF_INDEX.scenarios.find((s) => s.id === scenario)?.bets;
-    p = decoded.then((f) => ({ ...f, build, ...(bets ? { bets } : {}) }));
+    p = bytes.then((b) => ({ ...decodeFlop(b), build, ...(bets ? { bets } : {}) }));
     p.catch(() => flopCache.delete(key));
-    flopCache.set(key, p);
   }
+  // the last one opened goes to the end; the one opened longest ago is let go
+  flopCache.delete(key);
+  flopCache.set(key, p);
+  if (flopCache.size > FLOPS_KEPT) flopCache.delete(flopCache.keys().next().value!);
   return p;
 }
 

@@ -146,6 +146,36 @@ test("a flop opened once still opens offline after the app is updated; only data
   await context.setOffline(false);
 });
 
+test("practice without a connection asks from the flops this device has; with none it says so and can be tried again", async ({ page, context }) => {
+  const action = page.locator('[data-testid^="action-"]').first();
+  const flops = async () => (await dataUrls(page)).filter((u) => /\/postflop\/.*\.gz/.test(u));
+  await firstVisit(page);
+  expect(await flops()).toEqual([]); // not one was opened yet
+  await context.setOffline(true);
+  await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb");
+  await page.getByTestId("start-practice").click();
+  const failed = page.getByTestId("drill-failed");
+  await expect(failed).toContainText("読み込みに失敗しました", { timeout: 20_000 });
+
+  // the connection is back: the same screen goes on
+  await context.setOffline(false);
+  await failed.getByRole("button", { name: "再試行" }).click();
+  await expect(action).toBeVisible({ timeout: 25_000 });
+  // the flop of the next question comes in while this one is on the table: this device has it before the answer
+  await expect.poll(async () => (await flops()).length, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+
+  // gone again: the session goes on with the flops at hand
+  await context.setOffline(true);
+  for (let i = 1; i <= 3; i++) {
+    await action.click();
+    await expect(page.getByTestId("result")).toBeVisible();
+    await page.getByTestId("next-hand").click();
+    await expect(action).toBeVisible({ timeout: 25_000 });
+    await expect(page.getByTestId("hands-count")).toContainText(String(i));
+  }
+  await context.setOffline(false);
+});
+
 test("a worker that takes over without reaching the index files drops no solution data", async ({ page, context }) => {
   await firstVisit(page);
   await page.goto("/study/postflop/");

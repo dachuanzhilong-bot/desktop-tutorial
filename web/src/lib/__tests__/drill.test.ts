@@ -8,6 +8,7 @@
  *                    ms from the moment of asking; the result is counted; the result pane is shown
  *   - next:          "loading" with the old table kept until the next round is in
  *   - finish:        "summary" when something was answered (the screen leaves otherwise); again: "loading", no results
+ * Added with REFACTOR_PLAN 6-3: "failed", when the next round could not be loaded (it stayed on "loading" for ever).
  */
 import { describe, expect, it } from "vitest";
 import { drillReducer, hintedScore, initDrill } from "../practice/drill";
@@ -83,6 +84,17 @@ describe("drill session: phases", () => {
 
   it("no round to deal: empty", () => {
     expect(run(initDrill(), { type: "empty" }).phase).toBe("empty");
+  });
+
+  it("a round that could not be loaded: failed, with all that is needed to try the same again or to finish", () => {
+    const before = run(asked(), answer(outcome("best", 100), 2000), { type: "load" });
+    const s = run(before, { type: "failed" });
+    expect(s).toEqual({ ...before, phase: "failed" });
+    expect(run(s, { type: "load" }, loaded(0)).phase).toBe("animating");
+    expect(run(s, { type: "finish" }).phase).toBe("summary");
+    // the session has moved on (finished while the load was under way): nothing happens
+    const done = run(asked(), answer(outcome("best", 100), 2000), { type: "finish" });
+    expect(run(done, { type: "failed" })).toBe(done);
   });
 });
 

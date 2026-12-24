@@ -21,7 +21,7 @@ import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
 import { EQ_BANDS, equityHistogram, evCurve, inEqBand } from "@/lib/postflop/distribution";
 import { comboStats } from "@/lib/postflop/practice";
-import { contextAt, EdgeLabel, labelEdge, stepsTo } from "@/lib/postflop/replay";
+import { contextAt, EdgeLabel, labelEdge, lineReach, stepsTo } from "@/lib/postflop/replay";
 import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
 import { fmtBB } from "@/lib/solution/tree";
@@ -95,6 +95,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   const node: PfNode = flop.nodes[Math.min(nodeId, flop.nodes.length - 1)];
   const ctx = useMemo(() => (flop && node ? contextAt(flop, node.id) : null), [flop, node]);
   const steps = useMemo(() => (flop && node ? stepsTo(flop, node.id) : []), [flop, node]);
+  const reach = lineReach(flop, node.id);
   const d: DenseNode | null = useMemo(() => (node ? dense(node) : null), [node]);
   const sol = useMemo(() => (node && d ? toClassSolution(node.id, d) : null), [node, d]);
 
@@ -209,8 +210,8 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   {seatName(node.actor)} · {t(node.actor === 0 ? "pf.oop" : "pf.ip")}
                   {ctx.toCall > 0 ? ` · ${t("pf.toCall", { n: fmtBB(ctx.toCall) })}` : ""}
                 </h2>
-                <span className="text-xs text-muted">
-                  {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
+                <span className="text-xs text-muted" data-testid="pf-reach">
+                  {t("study.reach")} {(reach * 100).toFixed(reach < 0.01 ? 2 : 1)}%
                 </span>
               </div>
               <div className="action-bar grid gap-2" {...barProps(bar)}>
