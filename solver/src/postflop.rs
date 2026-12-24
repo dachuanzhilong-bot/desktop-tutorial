@@ -784,7 +784,7 @@ pub struct Solver<'a> {
 /// A strategy over a support (`na * k`) in all the combos (`na * NC`): uniform for the others.
 fn spread(strategy: &[f32], na: usize, support: &[u16], sigma: &mut [f32]) {
     sigma.iter_mut().for_each(|x| *x = 1.0 / na as f32);
-    for (to, from) in sigma.chunks_exact_mut(NC).zip(strategy.chunks_exact(support.len().max(1))) {
+    for (to, from) in sigma.as_chunks_mut::<NC>().0.iter_mut().zip(strategy.chunks_exact(support.len().max(1))) {
         support.iter().zip(from).for_each(|(&h, &x)| to[h as usize] = x);
     }
 }
@@ -1088,7 +1088,7 @@ impl<'a> Solver<'a> {
             }
         });
         for (i, n) in self.tree.nodes.iter().enumerate().filter(|&(i, n)| n.street < 2 && !suits.is_image(i)) {
-            for v in locks[i].iter().flat_map(|l| l.chunks_exact(NC)) {
+            for v in locks[i].iter().flat_map(|l| l.as_chunks::<NC>().0) {
                 let mut w = v.to_vec();
                 suits.even_out(&n.board, &mut w);
                 alike &= w == v;
@@ -1543,7 +1543,7 @@ impl<'w> Part<'w> {
             PKind::Decision { player, children, .. } => {
                 let p = *player as usize;
                 let (sigma, _) = self.strategy(ni, mode);
-                for (&c, freq) in children.iter().zip(sigma.chunks_exact(NC)) {
+                for (&c, freq) in children.iter().zip(sigma.as_chunks::<NC>().0) {
                     let own = played(r[p], freq);
                     self.deals(c as usize, if p == 0 { [&own, r[1]] } else { [r[0], &own] }, mode, out);
                 }

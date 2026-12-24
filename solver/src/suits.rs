@@ -139,7 +139,7 @@ impl Suits {
     /// `v` (blocks of 1,326: a range, or a strategy action by action) with every hand's values moved to the hand it becomes
     pub(crate) fn moved(map: &[u16], v: &[f32]) -> Vec<f32> {
         let mut out = vec![0f32; v.len()];
-        for (dst, src) in out.chunks_exact_mut(NC).zip(v.chunks_exact(NC)) {
+        for (dst, src) in out.as_chunks_mut::<NC>().0.iter_mut().zip(v.as_chunks::<NC>().0) {
             map.iter().zip(src).for_each(|(&to, &x)| dst[to as usize] = x);
         }
         out

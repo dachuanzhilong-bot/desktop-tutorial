@@ -136,7 +136,7 @@ pub(crate) trait Task {
 
 /// the entries of the support `sup` of a strategy of all the combos (`na * NC`)
 fn on_support(all: &[f32], sup: &[u16], sigma: &mut [f32]) {
-    for (to, from) in sigma.chunks_exact_mut(sup.len().max(1)).zip(all.chunks_exact(NC)) {
+    for (to, from) in sigma.chunks_exact_mut(sup.len().max(1)).zip(all.as_chunks::<NC>().0) {
         to.iter_mut().zip(sup).for_each(|(x, &h)| *x = from[h as usize]);
     }
 }
