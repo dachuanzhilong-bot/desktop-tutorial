@@ -1,9 +1,9 @@
-//! The training walk of a river tree, and of the river subtrees of a bigger tree, on the supports (REFACTOR_PLAN
-//! 3-3-4, 4-2, 6-1).
+//! The walks of a river tree, and of the river subtrees of a bigger tree, on the supports (REFACTOR_PLAN 3-3-4, 4-2, 6-1).
 //!
 //! In plan B the device solves one river tree (a 5 card board, ~27 nodes) for every river card the user picks, and more
 //! than 99% of the nodes of a 49 x 48 flop tree are in the river subtrees under its river cards.  Both are trained here
-//! instead of by the general walk (`Part::walk`), several times faster:
+//! instead of by the general walk (`Part::walk`), several times faster, and the subtrees are valued here too (the
+//! strategies and the best responses, for the exploitability):
 //!
 //! * **Support-wide vectors.**  Every node of a river (sub)tree has the same board, so player p's reach is nonzero only
 //!   on one list of combos, the support (`Solver::support` of p's nodes: p's starting range off the board).  Reaches and
@@ -18,13 +18,15 @@
 //! The arithmetic is the general walk's (`Part::walk` with `Mode::Train`), in the same order, on the same values;
 //! terms the general walk adds for combos outside a support are exact zeros.  The regrets and strategy sums are
 //! therefore bit for bit those of the general walk (tests in `postflop.rs`: `river_walk_*`, `river_subtree_*`), and it
-//! keeps them in the same layout (`na * k` over the node's support), so everything else (`finalize_avg`,
-//! `exploitability`, `evaluate`, checkpoints) is unchanged and still uses the general walk.
+//! keeps them in the same layout (`na * k` over the node's support), so everything else (`finalize_avg`, `evaluate` of
+//! river nodes, checkpoints) is unchanged and still uses the general walk.
 use crate::engine::regret_match;
 use crate::half::{sum_seed, Round, Row};
-use crate::postflop::{blocked, mask_of, PKind, Tree, NC};
+use crate::postflop::{blocked, mask_of, normalize_sums, PKind, Tree, NC};
+use crate::suits::Suits;
 use crate::terminals::{self, Kind, Lanes, Side, Term};
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// The supports of the two players on one 5 card board of a tree (ascending combo indices), and what the terminals on
 /// it need.
@@ -71,13 +73,13 @@ impl RiverWalk {
         RiverWalk { plan: BoardPlan::new(tree, prior, board, tables_by_board(tree).get(&board).copied()), scratch: SubScratch::default() }
     }
 
-    /// One training walk from the starting ranges `prior`; `regret` / `ssum` are the solver's.
-    pub(crate) fn train(&mut self, ctx: &Training, regret: &mut [Row], ssum: &mut [Row], prior: &[Vec<f32>; 2]) {
-        train(ctx, &self.plan, 0, ctx.tree.nodes.len(), 0, regret, ssum, [&prior[0], &prior[1]], &mut self.scratch);
+    /// One training walk from the starting ranges `prior`.
+    pub(crate) fn train(&mut self, tree: &Tree, mut training: Training, prior: &[Vec<f32>; 2]) {
+        walk(tree, &mut training, &self.plan, 0..tree.nodes.len(), [&prior[0], &prior[1]], &mut self.scratch);
     }
 }
 
-/// The river subtrees of a tree with chance nodes that `train_subtree` can walk, and their boards' plans.
+/// The river subtrees of a tree with chance nodes that `subtree` can walk, and their boards' plans.
 pub(crate) struct RiverPlans {
     /// per node: the index in `plans` of a river subtree's root (the child of a river chance node), `u32::MAX` otherwise
     plan_of: Vec<u32>,
@@ -85,8 +87,9 @@ pub(crate) struct RiverPlans {
 }
 
 impl RiverPlans {
-    /// `None` for a tree with no river subtree under a chance node (e.g. a river tree, which `RiverWalk` trains).
-    pub(crate) fn new(tree: &Tree, prior: &[Vec<f32>; 2], subtree_end: &[u32]) -> Option<RiverPlans> {
+    /// `None` for a tree with no river subtree under a chance node (e.g. a river tree, which `RiverWalk` trains).  The
+    /// subtrees that `suits` leaves out (`Suits::is_image`) have no plan.
+    pub(crate) fn new(tree: &Tree, prior: &[Vec<f32>; 2], subtree_end: &[u32], suits: Option<&Suits>) -> Option<RiverPlans> {
         if tree.board.len() >= 5 {
             return None;
         }
@@ -97,7 +100,7 @@ impl RiverPlans {
         for node in &tree.nodes {
             let PKind::Chance { children, .. } = &node.kind else { continue };
             for c in children.iter().map(|&c| c as usize) {
-                if tree.nodes[c].board.len() != 5 || !plain(tree, c..subtree_end[c] as usize) {
+                if tree.nodes[c].board.len() != 5 || suits.is_some_and(|s| s.is_image(c)) || !plain(tree, c..subtree_end[c] as usize) {
                     continue;
                 }
                 let board = mask_of(&tree.nodes[c].board);
@@ -116,9 +119,30 @@ impl RiverPlans {
     }
 }
 
-/// What a training walk reads of the solver, and how it updates.
+/// What a walk is for: what the player who acts does at a decision node, and what the node learns from its values.
+pub(crate) trait Task {
+    /// the only player whose values are needed (`None`: both)
+    fn only(&self) -> Option<usize>;
+    /// the values teach the nodes something (`learn`); for that they need the reach of the player who acts
+    const LEARNS: bool;
+    /// player `p`, who acts at node `i`, takes the best action for every hand instead of playing a strategy
+    fn best_responds(&self, i: usize, p: usize) -> bool;
+    /// the strategy that is played at node `i`: `na * k` over the support `sup` of the player who acts
+    fn strategy(&self, i: usize, na: usize, sup: &[u16], sigma: &mut [f32], row: &mut [Vec<f32>; 2]);
+    /// The values at node `i` of the player who acts: `of(a)` after action `a`, `value` with the strategy `sigma`; `reach`
+    /// is their reach of the node.
+    fn learn<'v>(&mut self, i: usize, of: impl Fn(usize) -> &'v [f32], value: &[f32], sigma: &[f32], reach: &[f32], row: &mut Vec<f32>);
+}
+
+/// the entries of the support `sup` of a strategy of all the combos (`na * NC`)
+fn on_support(all: &[f32], sup: &[u16], sigma: &mut [f32]) {
+    for (to, from) in sigma.chunks_exact_mut(sup.len().max(1)).zip(all.chunks_exact(NC)) {
+        to.iter_mut().zip(sup).for_each(|(x, &h)| *x = from[h as usize]);
+    }
+}
+
+/// An iteration: what it reads of the solver, and the regrets and strategy sums that it updates.
 pub(crate) struct Training<'a> {
-    pub(crate) tree: &'a Tree,
     pub(crate) has_avg: &'a [bool],
     pub(crate) locks: &'a [Option<Vec<f32>>],
     /// the weight of this iteration in a CFR+ strategy average
@@ -129,6 +153,94 @@ pub(crate) struct Training<'a> {
     pub(crate) dcfr: Option<(f32, f32, f32)>,
     /// the iteration (`Solver::iters`): with the node, the seed of the stochastic rounding of 16 bit strategy sums
     pub(crate) iter: u32,
+    /// the rows of the nodes from `base` on (as a `Part` of the general walk has them)
+    pub(crate) base: usize,
+    pub(crate) regret: &'a mut [Row],
+    pub(crate) ssum: &'a mut [Row],
+}
+
+impl Task for Training<'_> {
+    const LEARNS: bool = true;
+    fn only(&self) -> Option<usize> {
+        self.train_only
+    }
+    fn best_responds(&self, _: usize, _: usize) -> bool {
+        false
+    }
+    fn strategy(&self, i: usize, na: usize, sup: &[u16], sigma: &mut [f32], [row, _]: &mut [Vec<f32>; 2]) {
+        let regret = &self.regret[i - self.base];
+        debug_assert_eq!(regret.len(), na * sup.len(), "node {} keeps its regrets over its actor's support", i);
+        match &self.locks[i] {
+            Some(l) => on_support(l, sup, sigma),
+            None => regret_match(regret.read(row), na, sup.len(), sigma),
+        }
+    }
+    fn learn<'v>(&mut self, i: usize, of: impl Fn(usize) -> &'v [f32], value: &[f32], sigma: &[f32], reach: &[f32], row: &mut Vec<f32>) {
+        if self.locks[i].is_some() {
+            return;
+        }
+        let k = value.len().max(1);
+        self.regret[i - self.base].update(row, Round::Nearest, |regret| {
+            for (a, regret) in regret.chunks_exact_mut(k).enumerate() {
+                let terms = regret.iter_mut().zip(of(a)).zip(value);
+                match self.dcfr {
+                    None => terms.for_each(|((r, &y), &x)| *r = (*r + y - x).max(0.0)),
+                    Some((pos, neg, _)) => terms.for_each(|((r, &y), &x)| *r = *r * if *r > 0.0 { pos } else { neg } + (y - x)),
+                }
+            }
+        });
+        if self.has_avg[i] {
+            self.ssum[i - self.base].update(row, Round::Stochastic(sum_seed(self.iter, i)), |ssum| {
+                for (ssum, sigma) in ssum.chunks_exact_mut(k).zip(sigma.chunks_exact(k)) {
+                    let terms = ssum.iter_mut().zip(reach).zip(sigma);
+                    match self.dcfr {
+                        None => terms.for_each(|((s, &r), &x)| *s += self.t * r * x),
+                        Some((_, _, keep)) => terms.for_each(|((s, &r), &x)| *s = *s * keep + r * x),
+                    }
+                }
+            });
+        }
+    }
+}
+
+/// An evaluation: what the strategies win, or what a player's best response to the opponent's strategy wins.
+pub(crate) struct Valuing<'a> {
+    pub(crate) has_avg: &'a [bool],
+    pub(crate) locks: &'a [Option<Vec<f32>>],
+    /// `Solver::avg`: the average strategies (an empty one is made from the strategy sums)
+    pub(crate) avg: &'a [Vec<f32>],
+    /// the river plays its current strategies (`Solver::set_current_strategy_from`)
+    pub(crate) current: bool,
+    /// the player who best-responds where they are not locked; only their values are computed
+    pub(crate) best: Option<usize>,
+    /// as in `Training`
+    pub(crate) base: usize,
+    pub(crate) regret: &'a [Row],
+    pub(crate) ssum: &'a [Row],
+}
+
+impl Task for Valuing<'_> {
+    const LEARNS: bool = false;
+    fn only(&self) -> Option<usize> {
+        self.best
+    }
+    fn best_responds(&self, i: usize, p: usize) -> bool {
+        self.best == Some(p) && self.locks[i].is_none()
+    }
+    fn strategy(&self, i: usize, na: usize, sup: &[u16], sigma: &mut [f32], [row, sums]: &mut [Vec<f32>; 2]) {
+        let average = self.has_avg[i] && !self.current;
+        match (&self.locks[i], self.avg.get(i)) {
+            (Some(l), _) => on_support(l, sup, sigma),
+            (None, Some(avg)) if average && !avg.is_empty() => on_support(avg, sup, sigma),
+            _ => {
+                regret_match(self.regret[i - self.base].read(row), na, sup.len(), sigma);
+                if average {
+                    normalize_sums(self.ssum[i - self.base].read(sums), na, sup.len(), sigma);
+                }
+            }
+        }
+    }
+    fn learn<'v>(&mut self, _: usize, _: impl Fn(usize) -> &'v [f32], _: &[f32], _: &[f32], _: &[f32], _: &mut Vec<f32>) {}
 }
 
 /// The buffers of a walk, kept from one (sub)tree to the next: they only grow, and hold what the last walk left.
@@ -146,8 +258,8 @@ pub(crate) struct SubScratch {
     /// the showdowns and the folds whose values each player needs
     terms: [[Vec<Term>; 2]; 2],
     lanes: Lanes,
-    /// a 16 bit row's values in f32 (`Row::read` / `Row::update`)
-    row: Vec<f32>,
+    /// the values of 16 bit rows in f32 (`Row::read` / `Row::update`)
+    row: [Vec<f32>; 2],
 }
 
 /// `v[..n]`, whatever it holds
@@ -158,35 +270,56 @@ fn room(v: &mut Vec<f32>, n: usize) -> &mut [f32] {
     &mut v[..n]
 }
 
-/// Train the river subtree of `root` (its nodes are `root..end`, its board's plan is `plan`) entered with the 1,326 wide
-/// reaches `r` (the combos with the river card may be in them: they are off the supports); `regret` / `ssum` hold the
-/// nodes from `base` on (as a `Part` of the general walk).  The values of both players at `root` (1,326 wide; nothing off
-/// the supports, nothing for the player an alternating walk does not update) go to `out`: `out[p][h] += w * value` with
-/// `Some(w)` (what a chance node's `add_scaled` adds, in the same expression), `out[p][h] = value` with `None`.  On the
-/// supports they are the values the general walk would return; one of a combo outside a player's support is either 0 there
-/// too (the combo is on the board) or of a combo outside the player's range, which no regret or strategy sum ever reads.
-#[allow(clippy::too_many_arguments)] // the subtree, where its regrets are, its reaches, its buffers and where its values go
-pub(crate) fn train_subtree(ctx: &Training, plan: &BoardPlan, root: usize, end: usize, base: usize, regret: &mut [Row], ssum: &mut [Row], r: [&[f32]; 2], sc: &mut SubScratch, out: &mut [Vec<f32>; 2], w: Option<f32>) {
-    train(ctx, plan, root, end, base, regret, ssum, r, sc);
-    for p in (0..2).filter(|&p| ctx.train_only.is_none_or(|o| o == p)) {
-        let values = plan.sup[p].iter().zip(&sc.val[0][p]);
-        match w {
-            Some(w) => values.for_each(|(&h, &v)| out[p][h as usize] += w * v),
-            None => values.for_each(|(&h, &v)| out[p][h as usize] = v),
+/// Where the values at the root of a river subtree go (1,326 wide): `weight` times each is added.
+pub(crate) struct Sink<'a> {
+    pub(crate) weight: f32,
+    /// they are added again for the hand that every hand becomes in each of these maps: the river cards whose subtrees are
+    /// images of this one (`suits.rs`)
+    pub(crate) images: &'a [&'a [u16]],
+    /// per player, what the hands win
+    pub(crate) v: &'a mut [Vec<f32>; 2],
+    /// per player, the mass of the opponent's hands that they meet, if that is wanted
+    pub(crate) m: Option<&'a mut [Vec<f32>; 2]>,
+}
+
+/// Walk the river subtree `nodes` (its board's plan is `plan`), entered with the 1,326 wide reaches `r` (the combos with the
+/// river card may be in them: they are off the supports).  Its values go to `sink`, for the hands of the supports, of the
+/// player(s) that `task` needs them of.  In training they are the general walk's, added in the expression of a chance
+/// node's `add_scaled`; the value of a combo outside a player's support is either 0 there too (the combo is on the board)
+/// or that of a combo outside the player's range, which nothing reads.
+pub(crate) fn subtree<T: Task>(tree: &Tree, task: &mut T, plan: &BoardPlan, nodes: Range<usize>, r: [&[f32]; 2], sc: &mut SubScratch, sink: Sink) {
+    let n = nodes.len();
+    walk(tree, task, plan, nodes, r, sc);
+    let Sink { weight, images, v, mut m } = sink;
+    for p in (0..2).filter(|&p| task.only().is_none_or(|o| o == p)) {
+        let add = |to: &mut [f32], values: &[f32]| {
+            let values = || plan.sup[p].iter().zip(values);
+            values().for_each(|(&h, &x)| to[h as usize] += weight * x);
+            for map in images {
+                values().for_each(|(&h, &x)| to[map[h as usize] as usize] += weight * x);
+            }
+        };
+        add(&mut v[p], &sc.val[0][p]);
+        if let Some(m) = &mut m {
+            // the mass that a hand meets is what it wins if the opponent folds a pot of 1 here (in the place after the nodes)
+            let fold = [Term { node: n as u32, reach: 1 - p as u32, a: 1.0, b: 0.0 }];
+            room(&mut sc.val[n][p], plan.sup[p].len());
+            terminals::values(Kind::Fold, &plan.side[p], &fold, &sc.reach, &mut sc.val, p, &mut sc.lanes);
+            add(&mut m[p], &sc.val[n][p]);
         }
     }
 }
 
-/// The walk of `train_subtree`; it leaves the values at `root` in `sc.val[0]`.
-#[allow(clippy::too_many_arguments)] // as `train_subtree`
-fn train(ctx: &Training, plan: &BoardPlan, root: usize, end: usize, base: usize, regret: &mut [Row], ssum: &mut [Row], r: [&[f32]; 2], sc: &mut SubScratch) {
-    let (tree, n) = (ctx.tree, end - root);
+/// Walk a river (sub)tree entered with the 1,326 wide reaches `r`; the values at its root are left in `sc.val[0]`.
+fn walk<T: Task>(tree: &Tree, task: &mut T, plan: &BoardPlan, nodes: Range<usize>, r: [&[f32]; 2], sc: &mut SubScratch) {
+    let (root, n) = (nodes.start, nodes.len());
     let k = [plan.sup[0].len(), plan.sup[1].len()];
-    let wants = |q: usize| ctx.train_only.is_none_or(|o| o == q);
+    let only = task.only();
+    let wants = |q: usize| only.is_none_or(|o| o == q);
     if sc.reach_of.len() < n {
         sc.reach.resize_with(n + 1, Vec::new);
         sc.reach_of.resize(n, [0; 2]);
-        sc.val.resize_with(n, Default::default);
+        sc.val.resize_with(n + 1, Default::default);
         sc.sigma.resize_with(n, Vec::new);
     }
     let SubScratch { reach, reach_of, val, sigma, terms, lanes, row } = sc;
@@ -207,20 +340,19 @@ fn train(ctx: &Training, plan: &BoardPlan, root: usize, end: usize, base: usize,
             PKind::Decision { player, children, .. } => {
                 let p = *player as usize;
                 let (kp, na) = (k[p], children.len());
-                debug_assert_eq!(regret[i - base].len(), na * kp, "node {} keeps its regrets over its actor's support", i);
+                let best = task.best_responds(i, p);
                 let sg = room(&mut sigma[li], na * kp);
-                match &ctx.locks[i] {
-                    // the support's entries of the locked strategy (na * NC)
-                    Some(l) => (0..na).for_each(|a| sg[a * kp..].iter_mut().zip(&plan.sup[p]).for_each(|(x, &h)| *x = l[a * NC + h as usize])),
-                    None => regret_match(regret[i - base].read(row), na, kp, sg),
+                if !best {
+                    task.strategy(i, na, &plan.sup[p], sg, row);
                 }
                 let from = reach_of[li];
                 for (a, &c) in children.iter().enumerate() {
                     let lc = c as usize - root;
                     reach_of[lc] = from;
                     reach_of[lc][p] = lc as u32 + 1;
-                    // at a terminal nothing reads the actor's reach but the opponent's values
-                    if !wants(1 - p) && !matches!(tree.nodes[c as usize].kind, PKind::Decision { .. }) {
+                    // what reads the actor's reach: the opponent's values, and what the actor learns further down
+                    let learns = T::LEARNS && matches!(tree.nodes[c as usize].kind, PKind::Decision { .. });
+                    if best || !(wants(1 - p) || learns) {
                         continue;
                     }
                     let mut to = std::mem::take(&mut reach[lc + 1]);
@@ -252,7 +384,7 @@ fn train(ctx: &Training, plan: &BoardPlan, root: usize, end: usize, base: usize,
             terminals::values(kind, &plan.side[p], &terms[p], reach, val, p, lanes);
         }
     }
-    // values and regrets, children first
+    // values, children first
     for li in (0..n).rev() {
         let i = root + li;
         let PKind::Decision { player, children, .. } = &tree.nodes[i].kind else { continue };
@@ -280,36 +412,27 @@ fn train(ctx: &Training, plan: &BoardPlan, root: usize, end: usize, base: usize,
         let (kp, sg) = (k[p], &sigma[li]);
         let mut v = std::mem::take(&mut val[li][p]);
         let v0 = room(&mut v, kp);
+        let best = task.best_responds(i, p);
         for (a, c) in children() {
-            let terms = v0.iter_mut().zip(&val[c][p][..kp]).zip(&sg[a * kp..(a + 1) * kp]);
+            let y = &val[c][p][..kp];
+            if best {
+                if a == 0 {
+                    v0.copy_from_slice(y);
+                } else {
+                    v0.iter_mut().zip(y).for_each(|(x, &y)| *x = x.max(y));
+                }
+                continue;
+            }
+            let terms = v0.iter_mut().zip(y).zip(&sg[a * kp..(a + 1) * kp]);
             if a == 0 {
                 terms.for_each(|((x, &y), &s)| *x = 0.0 + s * y);
             } else {
                 terms.for_each(|((x, &y), &s)| *x += s * y);
             }
         }
-        if ctx.locks[i].is_none() {
-            regret[i - base].update(row, Round::Nearest, |reg| {
-                for (a, c) in children() {
-                    let terms = reg[a * kp..(a + 1) * kp].iter_mut().zip(&val[c][p][..kp]).zip(&*v0);
-                    match ctx.dcfr {
-                        None => terms.for_each(|((r, &y), &x)| *r = (*r + y - x).max(0.0)),
-                        Some((pos, neg, _)) => terms.for_each(|((r, &y), &x)| *r = *r * if *r > 0.0 { pos } else { neg } + (y - x)),
-                    }
-                }
-            });
-            if ctx.has_avg[i] {
-                let rp = &reach[reach_of[li][p] as usize][..kp];
-                ssum[i - base].update(row, Round::Stochastic(sum_seed(ctx.iter, i)), |ss| {
-                    for a in 0..children().count() {
-                        let terms = ss[a * kp..(a + 1) * kp].iter_mut().zip(rp).zip(&sg[a * kp..(a + 1) * kp]);
-                        match ctx.dcfr {
-                            None => terms.for_each(|((s, &r), &x)| *s += ctx.t * r * x),
-                            Some((_, _, keep)) => terms.for_each(|((s, &r), &x)| *s = *s * keep + r * x),
-                        }
-                    }
-                });
-            }
+        if T::LEARNS {
+            let of = |a: usize| &val[children().nth(a).expect("an action").1][p][..kp];
+            task.learn(i, of, v0, &sg[..children().len() * kp], &reach[reach_of[li][p] as usize][..kp], &mut row[0]);
         }
         val[li][p] = v;
     }

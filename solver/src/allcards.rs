@@ -31,7 +31,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 // ------------------------------------------------------------------ CRC-32 (IEEE, slicing by 8)
 
@@ -382,13 +382,16 @@ pub struct SaveInfo {
 pub struct Checkpoints {
     pub dir: PathBuf,
     pub tag: String,
+    /// `run_until` saves only when the last save (or the start) is this long ago: an SRP flop's state is several GB, which
+    /// take as long to write as many iterations (default 0: always)
+    pub apart: Duration,
 }
 
 impl Checkpoints {
     pub fn new(dir: impl Into<PathBuf>, tag: impl Into<String>) -> std::io::Result<Checkpoints> {
         let dir = dir.into();
         std::fs::create_dir_all(&dir)?;
-        Ok(Checkpoints { dir, tag: tag.into() })
+        Ok(Checkpoints { dir, tag: tag.into(), apart: Duration::ZERO })
     }
 
     fn tmp(&self) -> PathBuf {
@@ -665,7 +668,7 @@ pub fn run_iterations(s: &mut Solver, plan: &Plan, ck: Option<&Checkpoints>, sto
 pub struct Looks {
     /// the strategy average restarts before iteration `reset_at + 1`
     pub reset_at: u32,
-    /// look every this many iterations (once past `reset_at`)
+    /// look at the multiples of this (once past `reset_at`), and where the target is due in between (`Looks::next`)
     pub check_every: u32,
     /// give up at this many iterations
     pub max_iters: u32,
@@ -686,30 +689,51 @@ pub struct UntilInfo {
     pub secs_per_iter: f32,
 }
 
-/// Iterate `s` until `measure` (the all-card exploitability, say) is at most `target`, looking every `check_every`
-/// iterations once the average has started (`reset_at`: the strategy average restarts before iteration `reset_at + 1`,
-/// so the first look is at the first multiple of `check_every` after it), and give up at `max_iters`
-/// (REFACTOR_PLAN 3-3-7: every 500 iterations, at most 5,000).  Saving to `ck` every `every` iterations (0 = none) and
-/// before each evaluation, and resuming from its newest checkpoint, as `run_iterations`; the arithmetic is the same
-/// as an uninterrupted run (`measure` must not change the solver's training state: `finalize_avg` and the
-/// exploitability do not), so the strategy at iteration `n` does not depend on when it was looked at or interrupted.
+impl Looks {
+    /// The iteration to look at after a look at iteration `at` that measured `value`: the next multiple of `check_every`, or
+    /// sooner, where the value is due to have come down to the target.  Near the end of an alternating DCFR solve it falls
+    /// about with the power -2.5 of the iterations (`docs/14` §27).  At least a tenth of `check_every` further on: a look costs
+    /// about two iterations.
+    fn next(&self, at: u32, value: f32) -> u32 {
+        let regular = (at / self.check_every + 1).saturating_mul(self.check_every);
+        let due = (at as f32 * (value / self.target).powf(1.0 / 2.5)).ceil() as u32; // (a target of 0 is never due)
+        due.min(regular).max(at + (self.check_every / 10).max(1)).min(self.max_iters)
+    }
+}
+
+/// Iterate `s` until `measure` (the all-card exploitability, say) is at most `target`, looking at the multiples of
+/// `check_every` once the average has started (`reset_at`: the strategy average restarts before iteration `reset_at + 1`)
+/// and, in between, where the target is due (`Looks::next`), and give up at `max_iters` (REFACTOR_PLAN 3-3-7).  Saving to
+/// `ck` before a look and every `every` iterations (0 = only before looks), if the last save is `Checkpoints::apart` ago,
+/// and resuming from its newest checkpoint; the arithmetic is the same as an uninterrupted run (`measure` must not change
+/// the solver's training state: `finalize_avg` and the exploitability do not), so the strategy at iteration `n` does not
+/// depend on when it was looked at or interrupted.  A run that is resumed looks first, so with `every` 0 it also stops
+/// where the uninterrupted one does.
 /// A checkpoint's tag must not name the iteration count (the count is open-ended here).  A value that is not finite
 /// (NaN or infinite: the numbers are broken) stops the run with an `InvalidData` error, after removing the checkpoint
 /// saved just before that look.
 pub fn run_until(s: &mut Solver, looks: &Looks, ck: Option<&Checkpoints>, every: u32, measure: &mut dyn FnMut(&mut Solver) -> f32, log: &mut dyn FnMut(&str)) -> std::io::Result<UntilInfo> {
     let Looks { reset_at, check_every, max_iters, target } = *looks;
     assert!(check_every > 0 && max_iters > 0);
+    let first_look = (reset_at / check_every + 1).saturating_mul(check_every).min(max_iters);
     let mut info = UntilInfo::default();
     if let Some(ck) = ck {
         info.resumed_from = ck.load_latest(s, log).unwrap_or(0);
     }
     let t0 = Instant::now();
     let (mut ran, mut t_other) = (0u32, 0f32);
-    let mut last_log = Instant::now();
-    let mut measured_at = 0u32;
+    let (mut last_log, mut last_save) = (Instant::now(), Instant::now());
+    let mut save = |s: &Solver, log: &mut dyn FnMut(&str)| -> std::io::Result<f32> {
+        let Some(ck) = ck.filter(|ck| last_save.elapsed() >= ck.apart && ck.generations().last().map(|g| g.0) != Some(s.iters)) else { return Ok(0.0) };
+        let si = ck.save(s)?;
+        last_save = Instant::now();
+        log(&format!("iteration {}: checkpoint {:.2} GB in {:.1} s", si.iters, si.bytes as f64 / 1e9, si.secs));
+        Ok(si.secs)
+    };
+    // where to look: a run that continues looks first
+    let mut stop = if s.iters > reset_at { s.iters } else { first_look };
     loop {
-        if s.iters > reset_at && s.iters.is_multiple_of(check_every) && measured_at != s.iters {
-            measured_at = s.iters;
+        if s.iters == stop && s.iters > reset_at {
             let t = Instant::now();
             let v = measure(s);
             t_other += t.elapsed().as_secs_f32();
@@ -733,37 +757,27 @@ pub fn run_until(s: &mut Solver, looks: &Looks, ck: Option<&Checkpoints>, every:
                 info.reached = true;
                 break;
             }
+            stop = looks.next(s.iters, v);
         }
         if s.iters >= max_iters {
             break;
         }
-        let stop = (s.iters / check_every + 1).saturating_mul(check_every).min(max_iters);
         while s.iters < stop {
             if s.iters == reset_at {
                 s.reset_average();
             }
             s.iterate();
             ran += 1;
-            if let Some(ck) = ck {
-                if every > 0 && s.iters.is_multiple_of(every) && s.iters < stop {
-                    let si = ck.save(s)?;
-                    t_other += si.secs;
-                    log(&format!("iteration {}: checkpoint {:.2} GB in {:.1} s", si.iters, si.bytes as f64 / 1e9, si.secs));
-                }
+            if every > 0 && s.iters.is_multiple_of(every) && s.iters < stop {
+                t_other += save(s, log)?;
             }
             if last_log.elapsed().as_secs() >= 60 {
                 last_log = Instant::now();
                 log(&format!("iteration {} / {}: {:.2} s/iteration, peak RSS {}", s.iters, max_iters, (t0.elapsed().as_secs_f32() - t_other) / ran as f32, fmt_gb(peak_rss_bytes())));
             }
         }
-        if let Some(ck) = ck {
-            // before the evaluation: a crash in it (it takes about a minute and a lot of memory) does not cost the iterations
-            if ck.generations().last().map(|g| g.0) != Some(s.iters) {
-                let si = ck.save(s)?;
-                t_other += si.secs;
-                log(&format!("iteration {}: checkpoint {:.2} GB in {:.1} s", si.iters, si.bytes as f64 / 1e9, si.secs));
-            }
-        }
+        // before the look, so that a run continued from here looks where this one does
+        t_other += save(s, log)?;
     }
     if ran > 0 {
         info.secs_per_iter = (t0.elapsed().as_secs_f32() - t_other) / ran as f32;
@@ -2459,6 +2473,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Between two regular looks `run_until` looks where the value, falling as it does near the end of a DCFR solve (with the
+    /// power -2.5 of the iterations), will have reached the target; a checkpoint is saved before a look only when the last
+    /// one is `Checkpoints::apart` old, and a run continued from it looks at the same iterations from there on.
+    #[test]
+    fn run_until_looks_where_the_target_is_due_and_saves_when_it_is_time() {
+        let tree = small_flop();
+        let ranges = mixed_ranges(3);
+        let opts = SolverOptions { update: crate::postflop::Update::AltDcfr, ..on_demand(1) };
+        // a value that reaches the target 1 at iteration 46.4
+        let mut value = |s: &mut Solver| (46.4 / s.iters as f32).powf(2.5);
+        let looks = |max_iters: u32, target: f32| Looks { reset_at: 0, check_every: 20, max_iters, target };
+        let at = |info: &UntilInfo| info.history.iter().map(|h| h.0).collect::<Vec<_>>();
+        let mut s = Solver::with_options(&tree, &ranges, opts);
+        let info = run_until(&mut s, &looks(100, 1.0), None, 0, &mut value, &mut |_| {}).unwrap();
+        assert!(info.reached);
+        assert_eq!(at(&info), [20, 40, 47], "not at 60, the next regular look");
+        // a value just above the target is not looked at again before a tenth of `check_every`
+        let mut stuck = |s: &mut Solver| if s.iters < 43 { 1.001 } else { 0.5 };
+        let mut s = Solver::with_options(&tree, &ranges, opts);
+        assert_eq!(at(&run_until(&mut s, &looks(100, 1.0), None, 0, &mut stuck, &mut |_| {}).unwrap()), [20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40, 42, 44]);
+
+        let dir = tmp_dir("run-until-due");
+        let mut saved = |apart: u64, max_iters: u32| {
+            let _ = std::fs::remove_dir_all(&dir);
+            let ck = Checkpoints { apart: std::time::Duration::from_secs(apart), ..Checkpoints::new(&dir, "due").unwrap() };
+            let mut s = Solver::with_options(&tree, &ranges, opts);
+            run_until(&mut s, &looks(max_iters, 1.0), Some(&ck), 0, &mut value, &mut |_| {}).unwrap();
+            ck.generations().iter().map(|g| g.0).collect::<Vec<_>>()
+        };
+        assert_eq!(saved(3600, 40), [0; 0], "nothing is an hour old");
+        assert_eq!(saved(0, 40), [20, 40], "before every look");
+        // cut after the look at 40, continued from its checkpoint: that look again, then where it is due
+        let ck = Checkpoints::new(&dir, "due").unwrap();
+        let mut s = Solver::with_options(&tree, &ranges, opts);
+        let info = run_until(&mut s, &looks(100, 1.0), Some(&ck), 0, &mut value, &mut |_| {}).unwrap();
+        assert_eq!((info.resumed_from, at(&info)), (40, vec![40, 47]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// `checked_exploitability` is `exploitability` bit for bit, but broken numbers (infinite strategy sums, whose
     /// average is NaN, as a memory error can leave them) show as NaN, where `exploitability` reads 0 (2026-12-06 on the
     /// PC: G1 0.0000)
@@ -2641,5 +2694,189 @@ mod tests {
         let mut d = Solver::with_options(&tree, &ranges, half);
         assert_eq!(ck.load_latest(&mut d, &mut |_| {}), None, "a 16 bit solver does not take an f32 checkpoint");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- suits that are alike, folded (REFACTOR_PLAN 6-1)
+
+    /// ranges of hand classes (so every suit is alike in them), about 45 % of the classes
+    fn class_ranges() -> [Vec<f32>; 2] {
+        let one = |seed: u64| {
+            let mut rng = Rng::new(seed);
+            crate::scenarios::expand(&(0..169).map(|_| [0.0, rng.below(20) as f32 / 19.0][usize::from(rng.below(20) > 10)]).collect::<Vec<_>>())
+        };
+        [one(3), one(8)]
+    }
+
+    /// trees with every card and suits that are alike: a two-tone flop with bets and all-ins on every street, and a turn
+    fn trees_with_suits_alike() -> Vec<(Tree, u32)> {
+        let cfg = Config { pot: 6.0, stack: 9.0, bets: [vec![0.5], vec![0.75], vec![0.5]], raise_sizes: [false; 3], allow_allin: true, turn_cards: 49, river_cards: 48, flop_runouts: 1176, ..Config::default() };
+        let deep = Config { stack: 30.0, bets: [vec![], vec![0.5], vec![0.5, 1.0]], ..cfg.clone() };
+        vec![(build_tree(&cfg, &board("Qs Jd 6s")), 16), (build_tree(&deep, &board("9s 4h 2s Js")), 60)]
+    }
+
+    fn folded(opts: SolverOptions) -> SolverOptions {
+        SolverOptions { fold_suits: true, update: Update::AltDcfr, ..opts }
+    }
+
+    /// The folded solver's iterations are those of the whole tree's solver up to rounding: the same strategies at every flop
+    /// and turn node (the images too), and the same way down of the exploitability, in 3/5 of the memory.  Alternating DCFR
+    /// is compared after two iterations: from the third on rounding decides ties between actions, and where it ends hangs
+    /// on them by a few %.  Simultaneous CFR+, which has no such ties, is compared at the end.
+    #[test]
+    fn a_solve_with_the_suits_folded_is_the_solve_of_the_whole_tree() {
+        for (tree, iters) in trees_with_suits_alike() {
+            let ranges = class_ranges();
+            let run = |opts: SolverOptions, update: Update, iters: u32| {
+                let mut s = solve(&tree, &ranges, SolverOptions { update, half_from: 2, ..opts }, iters);
+                let bytes = s.strategy_bytes();
+                s.finalize_avg();
+                (s, bytes)
+            };
+            let ((mut whole, a), (mut fold, b)) = (run(on_demand(3), Update::AltDcfr, 2), run(folded(on_demand(3)), Update::AltDcfr, 2));
+            assert!((b as f64) < 0.75 * a as f64, "{} of {} bytes", b, a);
+            for (i, (a, b)) in whole.evaluate_upstream().iter().zip(&fold.evaluate_upstream()).enumerate() {
+                let (Some(a), Some(b)) = (a, b) else {
+                    assert!(a.is_none() && b.is_none(), "node {}", i);
+                    continue;
+                };
+                // the lines' reach and what is played there, weighted by it
+                let (na, sum) = (a.freq.len() / NC, a.weight.iter().sum::<f32>().max(1e-9));
+                let apart: f32 = (0..na * NC).map(|j| (a.weight[j % NC] * a.freq[j] - b.weight[j % NC] * b.freq[j]).abs()).sum();
+                assert!((a.reach - b.reach).abs() < 1e-6 && apart / sum * a.reach < 1e-6, "node {}: reach {} and {}, strategies {} of {} apart", i, a.reach, b.reach, apart, sum);
+            }
+            let [x, y] = [on_demand(3), folded(on_demand(3))].map(|opts| run(opts, Update::SimCfrPlus, iters).0.exploitability());
+            assert!((x - y).abs() < 1e-4 * x, "exploitability {} and {}", x, y);
+        }
+    }
+
+    /// The images hold the solved nodes' strategies and values with the suits changed, bit for bit, and the hands that
+    /// are alike at a flop or turn node play alike.
+    #[test]
+    fn the_images_are_filled_in_from_the_solved_nodes() {
+        for (tree, iters) in trees_with_suits_alike() {
+            let mut s = solve(&tree, &class_ranges(), folded(on_demand(2)), iters);
+            s.finalize_avg();
+            let ev = s.evaluate_upstream();
+            let suits = s.suits().expect("suits that are alike");
+            let same = |a: &[f32], b: &[f32], map: &[u16]| a.len() == b.len() && a.iter().enumerate().all(|(i, x)| b[i / NC * NC + map[i % NC] as usize].to_bits() == x.to_bits());
+            let mut images = 0;
+            suits.each_image(&tree, 2, &mut |from, to, map| {
+                if !matches!(tree.nodes[from].kind, PKind::Decision { .. }) {
+                    return;
+                }
+                images += 1;
+                assert!(!s.avg[to].is_empty() && same(&s.avg[from], &s.avg[to], map), "node {} from {}", to, from);
+                let (a, b) = (ev[from].as_ref().unwrap(), ev[to].as_ref().unwrap());
+                assert!(same(&a.weight, &b.weight, map) && same(&a.freq, &b.freq, map) && same(&a.ev, &b.ev, map) && same(&a.eq, &b.eq, map));
+                assert_eq!((a.reach, a.player), (b.reach, b.player));
+            });
+            assert_eq!(images > 0, tree.board.len() == 3, "a turn tree's images are rivers");
+            for (i, n) in tree.nodes.iter().enumerate().filter(|(i, n)| n.street < 2 && !suits.is_image(*i) && matches!(n.kind, PKind::Decision { .. })) {
+                for v in s.avg[i].chunks(NC).chain(ev[i].as_ref().unwrap().ev.chunks(NC)) {
+                    let mut w = v.to_vec();
+                    suits.even_out(&n.board, &mut w);
+                    assert!(w.iter().zip(v).all(|(x, y)| x.to_bits() == y.to_bits()), "node {}: hands that are alike differ", i);
+                }
+            }
+        }
+    }
+
+    /// The value the folded solver measures is the value of its strategies, the images' included, on the whole tree.
+    #[test]
+    fn the_folded_value_is_the_value_on_the_whole_tree() {
+        for (tree, iters) in trees_with_suits_alike() {
+            let ranges = class_ranges();
+            // every node's average stored, so that the images' rivers are filled in too
+            let mut s = solve(&tree, &ranges, folded(SolverOptions { threads: 3, half_from: 2, ..Default::default() }), iters);
+            s.finalize_avg();
+            let (value, expl) = (s.root_values(), s.exploitability_by_player());
+            let mut whole = Solver::with_options(&tree, &ranges, SolverOptions { threads: 3, ..Default::default() });
+            whole.avg = s.avg.clone();
+            assert!(whole.avg.iter().zip(&tree.nodes).all(|(a, n)| a.is_empty() != matches!(n.kind, PKind::Decision { .. })));
+            let (v, e) = (whole.root_values(), whole.exploitability_by_player());
+            for p in 0..2 {
+                assert!((v[p] - value[p]).abs() < 2e-5 && (e[p] - expl[p]).abs() < 3e-5, "player {}: values {} and {}, gains {} and {}", p, v[p], value[p], e[p], expl[p]);
+                assert!(e[p] > 0.01, "not solved to the end: {}", e[p]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_folded_solve_does_not_depend_on_the_threads() {
+        for (tree, _) in trees_with_suits_alike() {
+            let run = |threads| state(&mut solve(&tree, &class_ranges(), folded(SolverOptions { half_from: 2, ..on_demand(threads) }), 4));
+            let one = run(1);
+            assert!(run(3) == one);
+        }
+    }
+
+    #[test]
+    fn ranges_that_tell_the_suits_apart_are_solved_on_the_whole_tree() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(1);
+        let run = |fold_suits| state(&mut solve(&tree, &mixed_ranges(3), SolverOptions { fold_suits, ..on_demand(2) }, 10));
+        assert!(run(true) == run(false), "nothing to fold: the bits of the whole tree's solver");
+    }
+
+    #[test]
+    fn a_folded_solve_resumes_from_its_checkpoint_and_not_from_the_whole_trees() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(1);
+        let ranges = class_ranges();
+        let plan = Plan::new(12, 0.5, 5);
+        let opts = SolverOptions { half_from: 2, ..on_demand(2) };
+        let want = state(&mut solve(&tree, &ranges, folded(opts), 12));
+        let dir = tmp_dir("resume-folded");
+        let ck = Checkpoints::new(&dir, plan.tag()).unwrap();
+        // the whole tree's solver of the same run stopped after its checkpoint at 10
+        let mut a = Solver::with_options(&tree, &ranges, SolverOptions { update: Update::AltDcfr, ..opts });
+        run_iterations(&mut a, &plan, Some(&ck), Some(11), &mut |_| {}).unwrap();
+        // the folded solver leaves its checkpoints and starts over
+        let mut b = Solver::with_options(&tree, &ranges, folded(opts));
+        let mut log = Vec::new();
+        let info = run_iterations(&mut b, &plan, Some(&ck), Some(7), &mut |m| log.push(m.to_string())).unwrap();
+        assert_eq!(info.resumed_from, 0);
+        assert!(log.iter().any(|m| m.contains("fingerprint")), "{:?}", log);
+        // and continues from its own, whatever else is there
+        let mut c = Solver::with_options(&tree, &ranges, folded(opts));
+        assert_eq!(run_iterations(&mut c, &plan, Some(&ck), None, &mut |_| {}).unwrap().resumed_from, 5);
+        assert!(state(&mut c) == want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The river solved again with the flop and turn locked (G2'): the folded solver measures what the whole tree's does.
+    #[test]
+    fn the_river_is_solved_again_with_the_suits_folded() {
+        // check or all-in on the turn and river: a small flop tree, so that the best responses do not take long
+        let cfg = Config { stack: 6.0, bets: [vec![], vec![1.0], vec![1.0]], ..trees_with_suits_alike().swap_remove(0).0.cfg };
+        let tree = build_tree(&cfg, &board("Qs Jd 6s"));
+        let ranges = class_ranges();
+        let mut s = solve(&tree, &ranges, folded(on_demand(3)), 20);
+        s.finalize_avg();
+        let up = Upstream { tree: tree_fingerprint(&s), tag: String::new(), nodes: upstream_of(&s), crc: 0 };
+        drop(s);
+        let plan = Plan::new(30, 0.0, 0);
+        let run = |opts: SolverOptions| {
+            let mut r = Solver::with_options(&tree, &ranges, SolverOptions { update: Update::AltDcfr, ..opts });
+            let v = resolve_river(&mut r, &up, &plan, None, None, &mut |_| {}).unwrap().0.unwrap();
+            let d = dealt_breakdown(&mut r, 0.004, &mut |_| {}).unwrap();
+            (v, d)
+        };
+        let (a, da) = run(on_demand(3));
+        let (b, db) = run(folded(on_demand(3)));
+        for (x, y) in [(a.river_only, b.river_only), (a.full, b.full), (da.full[0], db.full[0]), (da.full[1], db.full[1]), (da.river[0], db.river[0])] {
+            assert!((x - y).abs() < 1e-3 * x.max(0.05), "{} and {}", x, y);
+        }
+        assert_eq!((da.upstream_decisions, da.dealt_decisions), (db.upstream_decisions, db.dealt_decisions));
+    }
+
+    #[test]
+    #[should_panic(expected = "tells suits apart")]
+    fn a_lock_that_tells_the_suits_apart_is_refused() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(1);
+        let mut s = Solver::with_options(&tree, &class_ranges(), folded(on_demand(1)));
+        let PKind::Decision { children, .. } = &tree.nodes[0].kind else { unreachable!() };
+        let mut lock = vec![1.0 / children.len() as f32; children.len() * NC];
+        lock[crate::postflop::ct().index(card("Kd"), card("Qd"))] = 0.9;
+        s.lock_node(0, lock).unwrap();
+        s.iterate();
     }
 }
