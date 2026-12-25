@@ -20,9 +20,13 @@ export class IcmClient {
 
   private async init() {
     if (this.ready) return;
-    const res = await fetch(withBase("/data/equity169.bin"));
-    if (!res.ok) throw new Error(`equity table ${res.status}`);
-    const buf = await res.arrayBuffer();
+    const table = async () => {
+      const res = await fetch(withBase("/data/equity169.bin"));
+      if (!res.ok) throw new Error(`equity table ${res.status}`);
+      return res.arrayBuffer();
+    };
+    // (on a bad connection the table can take minutes; that the worker's script did not arrive is known at once)
+    const buf = await this.rpc.unlessEnded(table());
     await this.rpc.call({ type: "icmInit", eq: new Uint16Array(buf) });
     this.ready = true;
   }
