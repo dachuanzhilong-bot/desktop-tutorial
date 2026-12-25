@@ -218,10 +218,12 @@ const questionFaults = (page: Page) =>
       const r = b.getBoundingClientRect();
       if (r.top < 0 || r.bottom > window.innerHeight) out.push(`the answer ${b.textContent} is not on the screen`);
     }
-    // the cards (faces and backs) and the texts of the table; a text's box is taller than its letters: 3px do not count
+    // the cards (faces and backs), the boxes of the seats, the chips and the texts of the table; a text's box is taller than
+    // its letters: 3px do not count
     const table = document.querySelector(".felt")!;
     const edge = table.getBoundingClientRect();
-    const pieces: { name: string; el: Element; r: DOMRect }[] = [];
+    const pieces: { name: string; el: Element; r: DOMRect }[] = [...table.querySelectorAll(".rounded-control")].map((el) => ({ name: `the seat "${el.textContent}"`, el, r: el.getBoundingClientRect() }));
+    const chips = '[data-testid^="bet-"], [data-testid^="post-bet-"]';
     for (const el of table.querySelectorAll("*")) {
       const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
       const cardBack = el.matches("span[aria-hidden]") && getComputedStyle(el).backgroundImage.startsWith("repeating");
@@ -232,17 +234,19 @@ const questionFaults = (page: Page) =>
         range.setEndAfter(text[text.length - 1]);
         const r = range.getBoundingClientRect();
         if (r.height > 2 * parseFloat(getComputedStyle(el).fontSize)) out.push(`"${el.textContent}" is broken over two lines`);
-        pieces.push({ name: `"${el.textContent}"`, el, r });
+        pieces.push(el.matches(chips) ? { name: `the chips "${el.textContent}"`, el, r: el.getBoundingClientRect() } : { name: `"${el.textContent}"`, el, r });
       }
     }
     // (the card backs of the top seats stand out over the rail)
     for (const p of pieces) if (p.name !== "a card back" && p.r.width && (p.r.left < edge.left || p.r.right > edge.right || p.r.top < edge.top || p.r.bottom > edge.bottom)) out.push(`${p.name} leaves the table`);
+    // long chips may touch the edge of their own seat's box or cards, not its texts
+    const own = (a: Element, b: Element) => a.matches(chips) && a.parentElement !== table && a.parentElement!.contains(b) && b.matches(".rounded-control, [role=img], span[aria-hidden]");
     pieces.forEach((a, i) => {
       for (const b of pieces.slice(i + 1)) {
         if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
         const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
         const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
-        if (x > 3 && y > 3) out.push(`${a.name} and ${b.name} lie over each other`);
+        if (x > (own(a.el, b.el) || own(b.el, a.el) ? 8 : 3) && y > 3) out.push(`${a.name} and ${b.name} lie over each other`);
       }
     });
     return out;
@@ -280,11 +284,17 @@ for (const [phone, width, height] of PHONES) {
     test.setTimeout(120_000);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.setViewportSize({ width, height });
+    const answers = page.locator('[data-testid^="action-"]');
+    // the hero has raised before, and the seat beside it is taken
+    await page.goto("/practice/#spot=vs3bet");
+    await page.getByTestId("start-practice").click();
+    await expect(answers.first()).toBeVisible({ timeout: 25_000 });
+    await nothingWrong(() => questionFaults(page), "facing a 3-bet");
+    await page.goto("about:blank");
     for (const players of [2, 6, 9]) {
       await page.goto("/practice/");
       await page.getByTestId(`table-${players}`).click();
       await page.getByTestId("start-practice").click();
-      const answers = page.locator('[data-testid^="action-"]');
       let four = 0;
       for (let i = 0; i < 40 && four < 1; i++) {
         await expect(answers.first()).toBeVisible({ timeout: 25_000 });
