@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { sameDeals } from "./deals";
 import { hydrated } from "./ready";
-import { brokenTexts, tooWide } from "./layout";
+import { brokenTexts, numbersOutside, tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -420,7 +420,7 @@ test("the card of an answer holds a large loss and the note about the random num
   }
 });
 
-test("the summary of a practice holds a large average loss, large text too", async ({ page }) => {
+test("the summary of a practice and the statistics hold a large average loss, large text too", async ({ page }) => {
   await sameDeals(page);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 393, height: 780 });
@@ -440,16 +440,22 @@ test("the summary of a practice holds a large average loss, large text too", asy
   }
   await expect(large).toBeVisible();
   const faults: string[] = [];
-  for (const width of [360, 375, 393, 412])
-    for (const scale of [1, 1.15, 1.3]) {
-      await page.setViewportSize({ width, height: 780 });
-      await page.evaluate(async (x) => {
-        document.documentElement.style.setProperty("--text-scale", String(x));
-        await new Promise(requestAnimationFrame);
-      }, scale);
-      if ((await tooWide(page)) > 0) faults.push(`${width}px, text x${scale}: wider than the screen`);
-      faults.push(...(await brokenTexts(page)).map((x) => `${width}px, text x${scale}: ${x}`));
-    }
+  const look = async (where: string) => {
+    for (const width of [360, 375, 393, 412])
+      for (const scale of [1, 1.15, 1.3]) {
+        await page.setViewportSize({ width, height: 780 });
+        await page.evaluate(async (x) => {
+          document.documentElement.style.setProperty("--text-scale", String(x));
+          await new Promise(requestAnimationFrame);
+        }, scale);
+        if ((await tooWide(page)) > 0) faults.push(`${where}, ${width}px, text x${scale}: wider than the screen`);
+        faults.push(...[...(await brokenTexts(page)), ...(await numbersOutside(page))].map((x) => `${where}, ${width}px, text x${scale}: ${x}`));
+      }
+  };
+  await look("the summary");
+  await page.goto("/stats/");
+  await expect(page.locator("main").getByText(/^\d\d\.\d\dbb$/)).toBeVisible();
+  await look("the statistics");
   expect(faults).toEqual([]);
 });
 

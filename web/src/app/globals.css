@@ -128,6 +128,7 @@
 /* a large number in a box (`@container`): as large as --size, smaller where the box is too narrow for it (lib/util/emsOf.ts) */
 @utility fit-number {
   font-size: min(var(--size), 100cqi / var(--ems));
+  white-space: nowrap;
 }
 /* boxes side by side: at most this many, fewer where they would be narrower than --col-min (a small screen, large text) */
 @utility upto-cols-* {

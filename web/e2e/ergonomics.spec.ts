@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { H_BAD_3BET, H_CO_OPEN } from "../src/lib/__tests__/fixtures/hands";
-import { brokenTexts, tablesOutside, tooWide } from "./layout";
+import { brokenTexts, numbersOutside, tablesOutside, tooWide } from "./layout";
 
 // One-handed phone use: tap targets, practice within two taps, nothing hidden under the tab bar.
 
@@ -120,7 +120,7 @@ async function faultsOnNarrowPhones(page: Page, where: string) {
         return Math.round(Math.max(0, ...ends) - document.documentElement.clientWidth);
       }, scale);
       const wide = Math.max(tabs, await tooWide(page));
-      const faults = [...(wide > 1 ? [`${wide}px wider than the screen`] : []), ...(await brokenTexts(page)), ...(await tablesOutside(page))];
+      const faults = [...(wide > 1 ? [`${wide}px wider than the screen`] : []), ...(await brokenTexts(page)), ...(await numbersOutside(page)), ...(await tablesOutside(page))];
       all.push(...faults.map((x) => `${where}, ${width}px, text x${scale}: ${x}`));
     }
   }

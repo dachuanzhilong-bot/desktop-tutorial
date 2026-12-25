@@ -41,3 +41,14 @@ export const tablesOutside = (page: Page) =>
       return e.checkVisibility() && px > 1 && getComputedStyle(box).overflowX === "visible" ? [`the table "${e.textContent!.trim().slice(0, 20)}" sticks out of its box by ${px}px`] : [];
     }),
   );
+
+/** The large numbers that are wider than their box (globals.css `fit-number`: they get smaller to stay inside it) */
+export const numbersOutside = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".fit-number")].flatMap((e) => {
+      const r = document.createRange();
+      r.selectNodeContents(e);
+      const px = Math.ceil(r.getBoundingClientRect().width - e.getBoundingClientRect().width);
+      return e.checkVisibility() && px > 1 ? [`"${e.textContent}" sticks out of its box by ${px}px`] : [];
+    }),
+  );

@@ -212,9 +212,11 @@ export default function StatsPage() {
               [t("stats.avgLoss"), `${sum.avgLoss.toFixed(2)}bb`],
               [t("stats.avgScore"), sum.avgScore.toFixed(0)],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-card bg-surface p-3 text-center">
+              <div key={k} className="@container rounded-card bg-surface p-3 text-center">
                 <dt className="text-xs text-muted">{k}</dt>
-                <dd className="text-2xl font-black">{v}</dd>
+                <dd className="fit-number font-black leading-8 [--size:1.5rem]" style={emsOf(v)}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>
