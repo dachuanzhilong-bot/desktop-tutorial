@@ -13,7 +13,7 @@ import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { Term } from "@/components/Term";
 import { ALL_CLASSES, classInfo, HAND_FILTERS, HandFilterId, holdsRank, matchesFilter, RANK_CHARS } from "@/lib/poker/hands";
 import { useSettings } from "@/lib/settings";
-import { useLatest } from "@/lib/util/hooks";
+import { useAddress, useLatest, writeAddress } from "@/lib/util/hooks";
 import { preload } from "react-dom";
 import { ApproxNote } from "@/components/ApproxNote";
 import type { SolutionStore } from "@/lib/solution/loader";
@@ -62,14 +62,6 @@ function termKey(term: Terminal): Key {
   return term === Terminal.Fold ? "term.fold" : term === Terminal.Flop ? "term.flop" : term === Terminal.FlopMulti ? "term.flopMulti" : "term.allin";
 }
 
-function replaceHash(hash: string) {
-  try {
-    window.history.replaceState(null, "", `${location.pathname}${hash}`);
-  } catch {
-    /* ignore */
-  }
-}
-
 function Study({ store }: { store: SolutionStore }) {
   const { t, settings } = useSettings();
   const m = store.manifest;
@@ -90,42 +82,25 @@ function Study({ store }: { store: SolutionStore }) {
   // `g=mtt` for a tournament). The key is looked up in the loaded solution — a position it does not have opens the root. Another table or depth starts at
   // that position once its solution has loaded.
   const { depth, players, game, setDepth, setTable, error: missing, retry } = useSolutionStore();
-  const depthRef = useLatest(depth);
-  const playersRef = useLatest(players);
-  const gameRef = useLatest(game);
   const wanted = useRef<PreflopTarget | null>(null);
-  /** the address this view last applied or wrote: when the address is something else, a change from outside is on its way */
-  const known = useRef("");
   const manifest = useLatest(m);
-  useEffect(() => {
-    const apply = (e?: HashChangeEvent) => {
-      // A change from outside is read from its event and written again: Next copies each write of ours to the address once
-      // more a moment later, and that copy of the old address may have landed on the new one, or be about to (the last
-      // write wins). A page opened with its address has nothing on its way, and writes nothing (see below).
-      const hash = e ? new URL(e.newURL).hash : location.hash;
-      if (e) replaceHash(hash);
-      known.current = hash;
-      const want = parsePreflopHash(hash);
-      // the game, the table and the depth the address asks for, where they are shipped; otherwise the ones in use
-      const toGame = want.game ?? gameRef.current;
-      const toTable = want.players !== null && tableOf(want.players, toGame) === want.players ? want.players : tableOf(playersRef.current, toGame);
-      const asked = want.depth !== null && depthsFor(toTable, toGame).includes(want.depth) ? want.depth : null;
-      if (toGame !== gameRef.current || toTable !== playersRef.current || (asked !== null && asked !== depthRef.current)) {
-        const d = asked ?? nearestDepth(depthRef.current, toTable, toGame);
-        wanted.current = { ...want, depth: d, players: toTable, game: toGame }; // applied when the other solution is here
-        setTable(toTable, toGame);
-        setDepth(d);
-      } else {
-        const node = preflopTarget(manifest.current, want);
-        if (node !== null) setAt({ solution: manifest.current.id, node });
-        if (want.hand !== null) setSelected(want.hand);
-      }
-    };
-    apply();
-    window.addEventListener("hashchange", apply);
-    return () => window.removeEventListener("hashchange", apply);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useAddress((hash) => {
+    const want = parsePreflopHash(hash);
+    // the game, the table and the depth the address asks for, where they are shipped; otherwise the ones in use
+    const toGame = want.game ?? game;
+    const toTable = want.players !== null && tableOf(want.players, toGame) === want.players ? want.players : tableOf(players, toGame);
+    const asked = want.depth !== null && depthsFor(toTable, toGame).includes(want.depth) ? want.depth : null;
+    if (toGame !== game || toTable !== players || (asked !== null && asked !== depth)) {
+      const d = asked ?? nearestDepth(depth, toTable, toGame);
+      wanted.current = { ...want, depth: d, players: toTable, game: toGame }; // applied when the other solution is here
+      setTable(toTable, toGame);
+      setDepth(d);
+    } else {
+      const node = preflopTarget(m, want);
+      if (node !== null) setAt({ solution: m.id, node });
+      if (want.hand !== null) setSelected(want.hand);
+    }
+  });
   // the position being shown, as its key: what the address bar and a saved position hold (never the node number)
   const pos = useMemo(() => preflopKey(m, nodeId), [m, nodeId]);
   const shownGame = gameOfId(m.id);
@@ -144,21 +119,11 @@ function Study({ store }: { store: SolutionStore }) {
       setBlocker(null);
     }
   }, [m.id, m.stack, m.players.length, m.nodes.length, shownGame, manifest]);
-  // keep the deep link in the URL once the user moves (Next mirrors history.replaceState into its router state, so a
-  // write right after load could cancel a navigation the user has already started: the default view writes nothing)
+  // the address follows the view once it has moved: the first view leaves the one it was opened with as it is
   const firstView = useRef(true);
   useEffect(() => {
-    const first = firstView.current;
+    if (!firstView.current) writeAddress(preflopHash(m.stack, pos, selected, m.players.length, shownGame));
     firstView.current = false;
-    // the first view never rewrites the address it was opened with: the link is applied by the effect above, and the
-    // address follows once the view has moved
-    const want = preflopHash(m.stack, pos, selected, m.players.length, shownGame);
-    if (first || location.hash === want) return;
-    // the address was changed from outside (a link, the back button) and its hashchange has not been handled yet:
-    // writing now would undo that change
-    if (location.hash !== known.current) return;
-    replaceHash(want);
-    known.current = want;
   }, [pos, m.stack, m.players.length, shownGame, selected]);
 
   const node = m.nodes[nodeId];

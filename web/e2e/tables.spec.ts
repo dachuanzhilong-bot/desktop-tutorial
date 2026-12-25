@@ -61,8 +61,9 @@ test.describe("table sizes", () => {
     expect(wait).toBeLessThan(3_000);
   });
 
-  // Next writes the address Study has just written once more a moment later (its router's copy). An address followed in
-  // between was overwritten by it: the page stayed where it was, or showed the new position under the old address.
+  // Next wrote the address Study had just written once more a moment later (its router's copy). An address followed in
+  // between was overwritten by it: the page stayed where it was, or showed the new position under the old address. Study
+  // no longer makes Next do that (REFACTOR_PLAN 6-9); an address followed at that very moment must not be lost all the same.
   for (const order of ["after", "before"] as const) {
     test(`an address followed while Study's own is being written is not lost (Next writes ${order} the hashchange)`, async ({ page }) => {
       await page.goto("/study/#d=40&t=9&p=root");
@@ -72,8 +73,8 @@ test.describe("table sizes", () => {
         let done = false;
         history.replaceState = function (state: unknown, title: string, url?: string | URL | null) {
           write.call(history, state, title, url);
-          if (done || (state as { __NA?: boolean } | null)?.__NA || !String(url).endsWith("p=F")) return;
-          done = true; // Study has written the position it opened: the user goes elsewhere before Next's copy
+          if (done || !String(url).endsWith("p=F")) return;
+          done = true; // Study has written the address it was asked for: the user goes elsewhere before Next's copy
           const old = history.state as object | null;
           location.hash = "#d=40&p=root";
           if (early) write.call(history, { ...old, __NA: true }, "", url);
