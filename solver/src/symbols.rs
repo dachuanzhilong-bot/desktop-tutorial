@@ -313,8 +313,7 @@ impl Reader {
         if all > MOST || rest.len() < head.n.div_ceil(8) {
             return Err(SHORT);
         }
-        let words = rest[head.n.div_ceil(8)..].chunks_exact(4);
-        let mut words = words.map(|w| u32::from_le_bytes(w.try_into().expect("four bytes")) as u64);
+        let mut words = rest[head.n.div_ceil(8)..].as_chunks::<4>().0.iter().map(|&w| u32::from_le_bytes(w) as u64);
         let mut long = [(); TURNS].map(|_| words.next().unwrap_or(0) << 32 | words.next().unwrap_or(0));
 
         let mut r = Reader { list_of: list_of[1..].to_vec(), numbers: vec![0; all], next: [all as u32; 256] };
@@ -350,12 +349,12 @@ fn take_off(list: &mut [i16], shares: &Counts, long: &mut [u64; TURNS], words: &
         }
         (e >> 48) as i16 + (y & ((1 << n) - 1)) as i16
     };
-    let mut turns = list.chunks_exact_mut(TURNS);
-    for numbers in &mut turns {
+    let (turns, rest) = list.as_chunks_mut::<TURNS>();
+    for numbers in turns {
         numbers.iter_mut().zip(&mut *long).for_each(|(v, x)| *v = one(x));
     }
-    turns.into_remainder().iter_mut().zip(&mut *long).for_each(|(v, x)| *v = one(x));
-    long.rotate_left(list.len() % TURNS);
+    rest.iter_mut().zip(&mut *long).for_each(|(v, x)| *v = one(x));
+    long.rotate_left(rest.len());
 }
 
 impl Coder for Reader {

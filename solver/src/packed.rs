@@ -73,9 +73,8 @@ pub fn unpack(packed: &[u8]) -> Result<Vec<u8>, &'static str> {
 /// FNV-1a over 64 bits at a time
 fn check_sum(bytes: &[u8]) -> u32 {
     let step = |h: u64, w: u64| (h ^ w).wrapping_mul(0x0000_0100_0000_01b3);
-    let words = bytes.chunks_exact(8);
-    let rest = words.remainder();
-    let h = words.fold(0xcbf2_9ce4_8422_2325, |h, w| step(h, u64::from_le_bytes(w.try_into().expect("eight bytes"))));
+    let (words, rest) = bytes.as_chunks::<8>();
+    let h = words.iter().fold(0xcbf2_9ce4_8422_2325, |h, &w| step(h, u64::from_le_bytes(w)));
     let h = rest.iter().fold(h, |h, &b| step(h, b as u64));
     (h >> 32 ^ h) as u32
 }
@@ -767,8 +766,8 @@ impl<'f, C: Coder> Walk<'f, C> {
             // does every hand lose what it is guessed to?
             let paid = (f32_at(self.file, head + 1 + 4 * player) * 64.0 * 4096.0).clamp(0.0, 1e9) as i32;
             let (best, lost) = self.file[equity + (1 + actions) * n..].split_at(2 * n);
-            let as_guessed = |(b, &l): (&[u8], &u8)| l as i32 == by_fold(i16::from_le_bytes([b[0], b[1]]) as i32, paid);
-            (paid, self.c.flag(context::FOLD, C::WRITES && best.chunks_exact(2).zip(lost).all(as_guessed)))
+            let as_guessed = |(&b, &l): (&[u8; 2], &u8)| l as i32 == by_fold(i16::from_le_bytes(b) as i32, paid);
+            (paid, self.c.flag(context::FOLD, C::WRITES && best.as_chunks::<2>().0.iter().zip(lost).all(as_guessed)))
         });
         hands(&mut self.c, &self.sorted, &mut self.file[columns], fold, &mut now, &seen, &mut l.errors);
         l.seen.push(now);
