@@ -49,7 +49,7 @@ cp web/.env.example web/.env.local   # URLと anon キーを書き、再ビル�
 # ブラウザ内Solve用のWebAssembly（rustup target add wasm32-unknown-unknown が必要。ビルド済みの .wasm もリポジトリに入っています）
 cd web && npm run wasm               # solver/ → web/public/wasm/tessera_solver.wasm
 ```
-プリフロップの解（gzipで約1.5MB）はリポジトリに含まれています。ポストフロップの解（gzipで約450MB）は git に無く、GitHub の Release から `npm test`・`build` の前に自動で取ってきます（`web/data.lock.json`）。どちらもソルバーを動かさなくてもアプリは動きます。
+プリフロップの解（gzipで約1.5MB）はリポジトリに含まれています。ポストフロップの解（約220MB）は git に無く、GitHub の Release から `npm test`・`build` の前に自動で取ってきます（`web/data.lock.json`）。どちらもソルバーを動かさなくてもアプリは動きます。
 
 完成度の監査結果（作業前→作業後）は [docs/AUDIT.md](docs/AUDIT.md)、見た目の数値と画面の約束ごとは [docs/12](docs/12-design-tokens.md) にあります。
 
