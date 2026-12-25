@@ -1,229 +1,175 @@
-//! Symbols written with as few bits as their shares allow (REFACTOR_PLAN 6-4; the bytes are in `docs/03`, `TSPK`).
+//! Numbers written with as few bits as their shares allow (REFACTOR_PLAN 6-4; the bytes are in `docs/03`, `TSPK`).
 //!
-//! * A symbol comes with a context: what is known about it.  The writer counts the symbols of every context, lets
-//!   contexts that are alike share a table of shares, and puts the tables in front, so the reader has nothing to learn:
-//!   one look into a table and one multiplication a symbol (rANS: the symbols are one long number whose lowest digits
-//!   say which symbol comes next).
-//! * A number is a symbol for its size and, from 4 up, the bits below its first two as they are.
-//! * The reader has no jumps that depend on what it reads: a wrongly guessed jump would cost more than all the rest.
+//! * A number comes with a context: what is known about it.  Contexts that are alike share a list; every list has its own
+//!   table of shares: how often each size of number is in it.
+//! * A number is a symbol for its size and sign and, from 5 up, the bits below its first two as they are.
+//! * The symbols are digits of long numbers (rANS): the lowest digits say which symbol comes next, and taking it off is
+//!   one look into the table and one multiplication.  There are `TURNS` such long numbers that take turns, so a processor
+//!   can be at several symbols at a time.
+//! * The reader takes all lists apart before anything else.  What then guesses the numbers only picks up the next one of
+//!   the right list: mixed with the guessing, the same work took twice as long.
 
 /// One side of the work: the `Writer` notes what it is given, the `Reader` gives it back.  A routine written for both
-/// passes the true value when it writes and gets the true value back either way (`WRITES`: is there one to pass?).
+/// passes the true number when it writes and gets the true number back either way (`WRITES`: is there one to pass?).
 pub(crate) trait Coder {
     const WRITES: bool;
 
-    /// one of `SYMBOLS` symbols
-    fn symbol(&mut self, context: usize, symbol: usize) -> usize;
-
-    /// `n` bits (up to 32) that nothing is known about
-    fn bits(&mut self, n: u32, value: u32) -> u32;
+    /// a number of 16 bits with a sign; the lowest is `NOTHING`
+    fn number(&mut self, context: usize, number: i32) -> i32;
 
     #[inline(always)]
     fn flag(&mut self, context: usize, value: bool) -> bool {
-        self.symbol(context, value as usize) == 1
-    }
-
-    /// a number from 0 to 65,535
-    #[inline(always)]
-    fn number(&mut self, context: usize, value: u32) -> u32 {
-        let size = self.symbol(context, if Self::WRITES { size_of(value) } else { 0 });
-        self.rest(size, value)
-    }
-
-    /// a number whose `size_of` is known: the bits that are left
-    #[inline(always)]
-    fn rest(&mut self, size: usize, value: u32) -> u32 {
-        let (from, n) = SIZES[size % SIZES.len()];
-        from + self.bits(n, value.wrapping_sub(from))
-    }
-
-    /// a number of either sign, up to 65,535 away from 0
-    #[inline(always)]
-    fn signed(&mut self, context: usize, value: i32) -> i32 {
-        let size = self.symbol(context, if Self::WRITES { signed_size_of(value) } else { 0 });
-        self.signed_rest(size, value)
-    }
-
-    /// a number whose `signed_size_of` is known: the bits that are left (0 for `NO_SIZE`)
-    #[inline(always)]
-    fn signed_rest(&mut self, size: usize, value: i32) -> i32 {
-        let (from, n, minus) = SIGNED_SIZES[size % SIGNED_SIZES.len()];
-        let far = from + self.bits(n, value.unsigned_abs().wrapping_sub(from)) as i32 as u32;
-        (far as i32 ^ minus) - minus
-    }
-
-    /// a number below `m`, all of them equally likely
-    #[inline(always)]
-    fn below(&mut self, m: u32, value: u32) -> u32 {
-        if m < 2 {
-            return 0;
-        }
-        // the first `short` numbers take `n` bits, the others one more
-        let n = 31 - m.leading_zeros();
-        let short = (2 << n) - m;
-        if Self::WRITES {
-            if value < short {
-                self.bits(n, value);
-            } else {
-                self.bits(n, (value + short) >> 1);
-                self.bits(1, (value + short) & 1);
-            }
-            return value;
-        }
-        let x = self.bits(n, 0);
-        if x < short {
-            x
-        } else {
-            (x << 1 | self.bits(1, 0)) - short
-        }
+        self.number(context, value as i32) == 1
     }
 }
 
-/// symbols are below this
-pub(crate) const SYMBOLS: usize = 66;
-/// a symbol that no size of a signed number has: free for a meaning of its own
-pub(crate) const NO_SIZE: usize = 65;
+/// no number
+pub(crate) const NOTHING: i32 = i16::MIN as i32;
 
-/// Sizes of numbers: 0, 1, 2 and 3 have their own, then there are two for every doubling (4-5, 6-7, 8-11, 12-15 ...).
-/// Where each begins and how many bits it leaves open.
-const SIZES: [(u32, u32); 32] = {
-    let mut t = [(0, 0); 32];
-    let mut s = 0;
-    while s < 32 {
-        let n = if s < 4 { 0 } else { s as u32 / 2 - 1 };
-        t[s] = (if s < 4 { s as u32 } else { (2 | (s as u32 & 1)) << n }, n);
+/// Symbols: 0, `NOTHING`, then for every size of the distance from 0 up and down.  The distances 1 to 4 have a size of
+/// their own, then there are two for every doubling (5-6, 7-8, 9-12, 13-16 ...).
+const SYMBOLS: usize = 62;
+
+/// the lowest number of each symbol, and how many bits say which one it is
+const SIZES: [(i32, u32); SYMBOLS] = {
+    let mut t = [(0, 0); SYMBOLS];
+    t[1].0 = NOTHING;
+    let mut s = 2;
+    while s < SYMBOLS {
+        let size = s / 2 - 1;
+        let n = if size < 4 { 0 } else { size as u32 / 2 - 1 };
+        let least = 1 + if size < 4 { size as i32 } else { (2 | (size as i32 & 1)) << n };
+        t[s] = (if s % 2 == 0 { least } else { 1 - least - (1 << n) }, n);
         s += 1;
     }
     t
 };
 
-pub(crate) fn size_of(value: u32) -> usize {
-    if value < 4 {
-        return value as usize;
-    }
-    let top = 31 - value.leading_zeros();
-    (2 * top + (value >> (top - 1) & 1)) as usize
-}
-
-/// Sizes of signed numbers: 0, then for every size of the distance less one, up and down.  Distance at the beginning,
-/// bits left open, -1 for down.
-const SIGNED_SIZES: [(u32, u32, i32); SYMBOLS] = {
-    let mut t = [(0, 0, 0); SYMBOLS];
-    let mut s = 1;
-    while s < NO_SIZE {
-        let (from, n) = SIZES[(s - 1) / 2];
-        t[s] = (from + 1, n, if s % 2 == 0 { -1 } else { 0 });
-        s += 1;
-    }
-    t
-};
-
-pub(crate) fn signed_size_of(value: i32) -> usize {
-    if value == 0 {
-        0
-    } else {
-        2 * size_of(value.unsigned_abs() - 1) + 1 + (value < 0) as usize
+fn symbol_of(number: i32) -> usize {
+    match number {
+        0 => 0,
+        NOTHING => 1,
+        _ => {
+            let less = number.unsigned_abs() - 1;
+            let top = 31 - (less | 1).leading_zeros();
+            let size = if less < 4 { less } else { 2 * top + (less >> (top - 1) & 1) };
+            2 + 2 * size as usize + (number < 0) as usize
+        }
     }
 }
 
 /// the shares of a table are parts of 2^11
 const SHARE_BITS: u32 = 11;
 const WHOLE: u32 = 1 << SHARE_BITS;
-/// tables at most (a context's table is one byte in the file)
-const TABLES: usize = 128;
-/// bits: what a table takes in the file, and by how much a context may miss the nearest table before it starts its own
-const TABLE_COST: f64 = 200.0;
+/// how many long numbers take turns; they are at least `LEAST` and take in 32 bits when they are less
+const TURNS: usize = 4;
+const LEAST: u64 = 1 << 31;
+/// lists at most (a context's list is one byte in the file)
+const LISTS: usize = 128;
+/// bits: what a list takes in the file, and by how much a context may miss the nearest list before it starts its own
+const LIST_COST: f64 = 220.0;
 const MISFIT: f64 = 20.0;
 
 type Counts = [u32; SYMBOLS];
 
-/// Bits written one after the other, the lowest first
+/// Bits one after the other, the lowest first
 #[derive(Default)]
 struct Bits {
     bytes: Vec<u8>,
-    open: u64,
-    n: u32,
+    n: usize,
 }
 
 impl Bits {
     fn put(&mut self, n: u32, value: u32) {
-        self.open |= (value as u64 & ((1 << n) - 1)) << self.n;
-        self.n += n;
-        while self.n >= 8 {
-            self.bytes.push(self.open as u8);
-            self.open >>= 8;
-            self.n -= 8;
+        for i in 0..n {
+            if self.n.is_multiple_of(8) {
+                self.bytes.push(0);
+            }
+            self.bytes[self.n / 8] |= ((value >> i & 1) as u8) << (self.n % 8);
+            self.n += 1;
         }
     }
 
-    fn finish(mut self) -> Vec<u8> {
-        if self.n > 0 {
-            self.bytes.push(self.open as u8);
+    /// a number and how many bits it has
+    fn put_long(&mut self, value: u32) {
+        let n = 32 - value.leading_zeros();
+        self.put(5, n);
+        self.put(n.saturating_sub(1), value);
+    }
+
+    fn take(&mut self, n: u32) -> u32 {
+        (0..n).fold(0, |v, i| {
+            let bit = self.bytes.get(self.n / 8).map_or(0, |b| b >> (self.n % 8) & 1);
+            self.n += 1;
+            v | (bit as u32) << i
+        })
+    }
+
+    fn take_long(&mut self) -> u32 {
+        match self.take(5) {
+            0 => 0,
+            n => 1 << (n - 1) | self.take(n - 1),
         }
-        self.bytes
     }
 }
 
 pub(crate) struct Writer {
     contexts: usize,
-    symbols: Vec<(u16, u8)>,
-    bits: Bits,
+    numbers: Vec<(u16, i16)>,
 }
 
 impl Writer {
     pub(crate) fn new(contexts: usize) -> Writer {
-        Writer { contexts, symbols: Vec::new(), bits: Bits::default() }
+        Writer { contexts, numbers: Vec::new() }
     }
 
-    /// number of tables | the table of every context | bytes of symbols | the symbols | the tables' shares | the bits
+    /// how many lists | the list of every context | per list its shares and how many numbers it has | the long numbers
     pub(crate) fn finish(self) -> Vec<u8> {
         let mut counts = vec![[0; SYMBOLS]; self.contexts];
-        for &(c, s) in &self.symbols {
-            counts[c as usize][s as usize] += 1;
+        for &(c, v) in &self.numbers {
+            counts[c as usize][symbol_of(v as i32)] += 1;
         }
-        let (table_of, tables) = share_tables(&counts);
+        let (list_of, tables) = share_lists(&counts);
         let shares: Vec<Counts> = tables.iter().map(shares).collect();
+        let mut lists = vec![Vec::new(); tables.len()];
+        for &(c, v) in &self.numbers {
+            lists[list_of[c as usize] as usize].push(v as i32);
+        }
         let mut head = Bits::default();
-        for f in &shares {
-            let last = f.iter().rposition(|&x| x > 0).expect("a table that is used");
-            head.put(7, last as u32);
-            for &x in &f[..last] {
-                // the last one is what is left of the whole
-                let n = 32 - x.leading_zeros();
-                head.put(4, n);
-                head.put(n.saturating_sub(1), x);
-            }
+        for (f, list) in shares.iter().zip(&lists) {
+            let last = f.iter().rposition(|&x| x > 0).expect("a list that is used");
+            head.put(6, last as u32);
+            // the last one's share is what is left of the whole
+            f[..last].iter().for_each(|&x| head.put_long(x));
+            head.put_long(list.len() as u32);
         }
-        let before: Vec<Counts> = shares
-            .iter()
-            .map(|f| {
-                let mut at = 0;
-                f.map(|x| {
-                    at += x;
-                    at - x
-                })
-            })
-            .collect();
+
         // from the last symbol to the first: the reader takes them off in the other order
-        let mut x = 1u32 << 16;
-        let mut words: Vec<u16> = Vec::new();
-        for &(c, s) in self.symbols.iter().rev() {
-            let t = table_of[c as usize] as usize;
-            let (share, from) = (shares[t][s as usize], before[t][s as usize]);
-            if x as u64 >= (share as u64) << (32 - SHARE_BITS) {
-                words.push(x as u16);
-                x >>= 16;
+        let mut long = [LEAST; TURNS];
+        let mut words: Vec<u32> = Vec::new();
+        let mut turn = self.numbers.len();
+        for (f, list) in shares.iter().zip(&lists).rev() {
+            let mut before = [0; SYMBOLS];
+            (1..SYMBOLS).for_each(|s| before[s] = before[s - 1] + f[s - 1]);
+            for &v in list.iter().rev() {
+                turn -= 1;
+                let x = &mut long[turn % TURNS];
+                let s = symbol_of(v);
+                let (share, (least, n)) = (f[s] as u64, SIZES[s]);
+                if *x >= share << (63 - SHARE_BITS - n) {
+                    words.push(*x as u32);
+                    *x >>= 32;
+                }
+                let y = *x << n | (v - least) as u64;
+                *x = (y / share) << SHARE_BITS | (y % share + before[s] as u64);
             }
-            x = ((x / share) << SHARE_BITS) + x % share + from;
         }
-        words.extend([x as u16, (x >> 16) as u16]);
+        words.extend(long.iter().rev().flat_map(|&x| [x as u32, (x >> 32) as u32]));
 
         let mut out = vec![tables.len() as u8];
-        out.extend(table_of);
-        out.extend((2 * words.len() as u32).to_le_bytes());
+        out.extend(list_of);
+        out.extend(head.bytes);
         out.extend(words.iter().rev().flat_map(|w| w.to_le_bytes()));
-        out.extend(head.finish());
-        out.extend(self.bits.finish());
         out
     }
 }
@@ -231,15 +177,10 @@ impl Writer {
 impl Coder for Writer {
     const WRITES: bool = true;
 
-    fn symbol(&mut self, context: usize, symbol: usize) -> usize {
-        assert!(context < self.contexts && symbol < SYMBOLS, "context {context}, symbol {symbol}");
-        self.symbols.push((context as u16, symbol as u8));
-        symbol
-    }
-
-    fn bits(&mut self, n: u32, value: u32) -> u32 {
-        self.bits.put(n, value);
-        value
+    fn number(&mut self, context: usize, number: i32) -> i32 {
+        assert!(context < self.contexts && i16::try_from(number).is_ok(), "context {context}, number {number}");
+        self.numbers.push((context as u16, number as i16));
+        number
     }
 }
 
@@ -260,8 +201,8 @@ fn apart(a: &Counts, b: &Counts) -> f64 {
     cost(&both) - cost(a) - cost(b)
 }
 
-/// Contexts that are alike get one table: the table of every context, and the symbols of every table.
-fn share_tables(counts: &[Counts]) -> (Vec<u8>, Vec<Counts>) {
+/// Contexts that are alike get one list: the list of every context, and the symbols of every list.
+fn share_lists(counts: &[Counts]) -> (Vec<u8>, Vec<Counts>) {
     let used: Vec<usize> = (0..counts.len()).filter(|&i| counts[i].iter().any(|&x| x > 0)).collect();
     // start with the context used most, then always take the one that fits its nearest table worst
     let mut near = vec![(f64::INFINITY, 0); counts.len()];
@@ -276,7 +217,7 @@ fn share_tables(counts: &[Counts]) -> (Vec<u8>, Vec<Counts>) {
         }
         tables.push(counts[i]);
         let worst = used.iter().copied().max_by(|&a, &b| near[a].0.total_cmp(&near[b].0));
-        next = worst.filter(|&j| tables.len() < TABLES && near[j].0 > MISFIT);
+        next = worst.filter(|&j| tables.len() < LISTS && near[j].0 > MISFIT);
     }
     let sum_up = |tables: &mut Vec<Counts>, near: &[(f64, usize)]| {
         tables.iter_mut().for_each(|t| *t = [0; SYMBOLS]);
@@ -287,7 +228,7 @@ fn share_tables(counts: &[Counts]) -> (Vec<u8>, Vec<Counts>) {
         // tables that are not worth their place, into the one that is nearest
         if round == 2 {
             while let Some((bits, a, b)) = (0..tables.len()).flat_map(|b| (0..b).map(move |a| (a, b))).map(|(a, b)| (apart(&tables[a], &tables[b]), a, b)).min_by(|x, y| x.0.total_cmp(&y.0)) {
-                if bits > TABLE_COST {
+                if bits > LIST_COST {
                     break;
                 }
                 let t = tables.swap_remove(b);
@@ -317,9 +258,9 @@ fn share_tables(counts: &[Counts]) -> (Vec<u8>, Vec<Counts>) {
             kept.push(t);
         }
     }
-    let mut table_of = vec![0; counts.len()];
-    used.iter().for_each(|&i| table_of[i] = number[near[i].1]);
-    (table_of, kept)
+    let mut list_of = vec![0; counts.len()];
+    used.iter().for_each(|&i| list_of[i] = number[near[i].1]);
+    (list_of, kept)
 }
 
 /// the shares of the symbols counted, as parts of `WHOLE`; at least 1 for a symbol that occurs
@@ -339,79 +280,93 @@ fn shares(c: &Counts) -> Counts {
     }
 }
 
-pub(crate) struct Reader<'a> {
-    /// the table of every context
-    table_of: &'a [u8],
-    /// symbol << 23 | its share << 11 | how far into its share this one is
-    tables: Vec<[u32; WHOLE as usize]>,
-    x: u32,
-    words: Vec<u16>,
-    at: usize,
-    bits: &'a [u8],
-    bit: usize,
+/// more numbers than any flop file has
+const MOST: usize = 1 << 26;
+
+pub(crate) struct Reader {
+    /// the list of every context
+    list_of: Vec<u8>,
+    /// the lists one after the other, and where the next number of each is
+    numbers: Vec<i16>,
+    next: [u32; 256],
 }
 
-impl Reader<'_> {
-    pub(crate) fn new(contexts: usize, bytes: &[u8]) -> Result<Reader<'_>, &'static str> {
+impl Reader {
+    pub(crate) fn new(contexts: usize, bytes: &[u8]) -> Result<Reader, &'static str> {
         const SHORT: &str = "the file is cut short";
-        let (head, rest) = bytes.split_at_checked(1 + contexts + 4).ok_or(SHORT)?;
-        let size = u32::from_le_bytes(head[1 + contexts..].try_into().expect("four bytes")) as usize;
-        let (words, bits) = rest.split_at_checked(size).filter(|(w, _)| w.len() >= 4).ok_or(SHORT)?;
-        // no symbols, no table: the bits, all 0, then read as one that gives nothing but 0
-        let tables = head[0].max(1) as usize;
-        if head[1..=contexts].iter().any(|&t| t as usize >= tables) {
-            return Err("a table that is not there");
-        }
-        let words: Vec<u16> = words.chunks_exact(2).map(|w| u16::from_le_bytes([w[0], w[1]])).collect();
-        let x = (words[0] as u32) << 16 | words[1] as u32;
-        let mut r = Reader { table_of: &head[1..=contexts], tables: Vec::with_capacity(tables), x, words, at: 2, bits, bit: 0 };
-        for _ in 0..tables {
-            let last = r.bits(7, 0);
+        let (list_of, rest) = bytes.split_at_checked(1 + contexts).ok_or(SHORT)?;
+        // no head is longer than this
+        let mut head = Bits { bytes: rest[..rest.len().min(1 << 15)].to_vec(), n: 0 };
+        let mut lists = Vec::new();
+        for _ in 0..list_of[0] {
+            let last = head.take(6) as usize;
+            let mut shares = [0; SYMBOLS];
             let mut left = WHOLE;
-            let mut table = [0; WHOLE as usize];
-            for s in 0..=last {
-                let n = if s < last { r.bits(4, 0) } else { 0 };
-                let share = match n {
-                    _ if s == last => left,
-                    0 => 0,
-                    n => 1 << (n - 1) | r.bits(n - 1, 0),
-                };
-                let from = (WHOLE - left) as usize;
-                left = left.checked_sub(share).ok_or("the shares of a table do not add up")?;
-                (0..share).for_each(|i| table[from + i as usize] = s << 23 | share << SHARE_BITS | i);
+            for share in shares.get_mut(..last).ok_or("a symbol that does not exist")? {
+                *share = head.take_long();
+                left = left.checked_sub(*share).ok_or("the shares of a list do not add up")?;
             }
-            r.tables.push(table);
+            *shares.get_mut(last).ok_or("a symbol that does not exist")? = left;
+            lists.push((shares, head.take_long() as usize));
         }
-        r.bit = r.bit.next_multiple_of(8);
+        let all: usize = lists.iter().map(|l| l.1).sum();
+        if all > MOST || rest.len() < head.n.div_ceil(8) {
+            return Err(SHORT);
+        }
+        let words = rest[head.n.div_ceil(8)..].chunks_exact(4);
+        let mut words = words.map(|w| u32::from_le_bytes(w.try_into().expect("four bytes")) as u64);
+        let mut long = [(); TURNS].map(|_| words.next().unwrap_or(0) << 32 | words.next().unwrap_or(0));
+
+        let mut r = Reader { list_of: list_of[1..].to_vec(), numbers: vec![0; all], next: [all as u32; 256] };
+        let mut from = 0;
+        for (next, (shares, count)) in r.next.iter_mut().zip(lists) {
+            *next = from as u32;
+            take_off(&mut r.numbers[from..from + count], &shares, &mut long, &mut words);
+            from += count;
+        }
         Ok(r)
     }
 }
 
-impl Coder for Reader<'_> {
+/// The numbers of a list off the long numbers, which take in more words when they get short
+#[inline(never)]
+fn take_off(list: &mut [i16], shares: &Counts, long: &mut [u64; TURNS], words: &mut impl Iterator<Item = u64>) {
+    // least number << 48 | bits that say which << 24 | share << 11 | how far into its share this one is
+    let mut table = [0u64; WHOLE as usize];
+    let mut at = 0;
+    for (&share, &(least, n)) in shares.iter().zip(&SIZES) {
+        for i in 0..share {
+            table[at] = (least as u64) << 48 | (n as u64) << 24 | (share << SHARE_BITS | i) as u64;
+            at += 1;
+        }
+    }
+    let mut one = |x: &mut u64| {
+        let e = table[(*x % WHOLE as u64) as usize];
+        let y = (e >> SHARE_BITS & 0xfff) * (*x >> SHARE_BITS) + e % WHOLE as u64;
+        let n = e >> 24 & 15;
+        *x = y >> n;
+        if *x < LEAST {
+            *x = *x << 32 | words.next().unwrap_or(0);
+        }
+        (e >> 48) as i16 + (y & ((1 << n) - 1)) as i16
+    };
+    let mut turns = list.chunks_exact_mut(TURNS);
+    for numbers in &mut turns {
+        numbers.iter_mut().zip(&mut *long).for_each(|(v, x)| *v = one(x));
+    }
+    turns.into_remainder().iter_mut().zip(&mut *long).for_each(|(v, x)| *v = one(x));
+    long.rotate_left(list.len() % TURNS);
+}
+
+impl Coder for Reader {
     const WRITES: bool = false;
 
     #[inline(always)]
-    fn symbol(&mut self, context: usize, _: usize) -> usize {
-        let e = self.tables[self.table_of[context] as usize][(self.x % WHOLE) as usize];
-        let x = (e >> SHARE_BITS & 0xfff) * (self.x >> SHARE_BITS) + e % WHOLE;
-        // the next 16 bits when they are needed, without a jump
-        let more = (x >> 16 == 0) as u32;
-        let word = self.words.get(self.at).copied().unwrap_or(0) as u32;
-        self.x = x << (16 * more) | word & more.wrapping_neg();
-        self.at += more as usize;
-        (e >> 23) as usize
-    }
-
-    #[inline(always)]
-    fn bits(&mut self, n: u32, _: u32) -> u32 {
-        let at = self.bit / 8;
-        let eight = match self.bits.get(at..at + 8) {
-            Some(b) => u64::from_le_bytes(b.try_into().expect("eight bytes")),
-            None => (at..self.bits.len()).rev().fold(0, |x, i| x << 8 | self.bits[i] as u64),
-        };
-        let v = eight >> (self.bit % 8) & ((1 << n) - 1);
-        self.bit += n as usize;
-        v as u32
+    fn number(&mut self, context: usize, _: i32) -> i32 {
+        let next = &mut self.next[self.list_of[context] as usize];
+        let at = *next as usize;
+        *next += 1;
+        self.numbers.get(at).copied().unwrap_or(0) as i32
     }
 }
 
@@ -421,26 +376,26 @@ mod tests {
     use crate::rng::Rng;
 
     /// what the flop files are made of: small numbers of either sign whose size follows the ones before, counts, flags,
-    /// and numbers that are equally likely
-    fn mixed<C: Coder>(c: &mut C, want: &[(i32, u32, bool, u32)]) -> Vec<(i32, u32, bool, u32)> {
-        let mut near = 0usize;
+    /// and numbers that may be missing
+    fn mixed<C: Coder>(c: &mut C, want: &[(i32, i32, bool, i32)]) -> Vec<(i32, i32, bool, i32)> {
+        let mut near = 0;
         want.iter()
             .map(|&(a, b, f, u)| {
-                let a = c.signed(near, a);
+                let a = c.number(near, a);
                 near = (near + a.unsigned_abs() as usize) / 2 % 40;
                 let b = c.number(40 + near % 3, b);
-                (a, b, c.flag(50 + b.min(4) as usize, f), c.below(1 + b, u))
+                (a, b, c.flag(50 + b.clamp(0, 4) as usize, f), c.number(55 + near % 5, u))
             })
             .collect()
     }
 
-    fn sample(n: usize) -> Vec<(i32, u32, bool, u32)> {
+    fn sample(n: usize) -> Vec<(i32, i32, bool, i32)> {
         let mut r = Rng::new(7);
         (0..n)
             .map(|_| {
                 let size = 1 << (r.below(4) * r.below(5));
-                let b = r.below(size);
-                (r.below(size) as i32 - size as i32 / 2, b, r.below(10) == 0, r.below(1 + b))
+                let b = r.below(size) as i32;
+                (r.below(size) as i32 - size as i32 / 2, b, r.below(10) == 0, if r.below(3) == 0 { NOTHING } else { b - 2 })
             })
             .collect()
     }
@@ -450,25 +405,25 @@ mod tests {
         for n in [0, 1, 2, 100, 50_000] {
             let want = sample(n);
             let mut w = Writer::new(60);
-            assert_eq!(mixed(&mut w, &want), want, "the writer gives its values back");
+            assert_eq!(mixed(&mut w, &want), want, "the writer gives its numbers back");
             let bytes = w.finish();
             let hidden = vec![(0, 0, false, 0); n];
-            assert!(mixed(&mut Reader::new(60, &bytes).unwrap(), &hidden) == want, "{n} values");
+            assert!(mixed(&mut Reader::new(60, &bytes).unwrap(), &hidden) == want, "{n} times");
         }
     }
 
     #[test]
     fn numbers_of_every_size() {
-        let edges = (0..17).flat_map(|k| [(1i64 << k) - 1, 1 << k, (1 << k) + 1]).filter(|&x| x <= 65_535);
-        let want: Vec<i32> = edges.flat_map(|x| [x as i32, -(x as i32)]).collect();
-        fn all<C: Coder>(c: &mut C, v: &[i32]) -> Vec<i32> {
-            v.iter().flat_map(|&x| [c.signed(0, x), c.number(1, x.unsigned_abs()) as i32, c.bits(32, x as u32) as i32]).collect()
+        let all: Vec<i32> = (i16::MIN as i32..=i16::MAX as i32).collect();
+        for &v in &all {
+            let (least, n) = SIZES[symbol_of(v)];
+            assert!((least..least + (1 << n)).contains(&v), "{v}: from {least}, {n} bits");
         }
-        let mut w = Writer::new(2);
-        let written = all(&mut w, &want);
+        let mut w = Writer::new(1);
+        all.iter().for_each(|&v| assert_eq!(w.number(0, v), v));
         let bytes = w.finish();
-        assert_eq!(all(&mut Reader::new(2, &bytes).unwrap(), &vec![0; want.len()]), written);
-        assert!(written.chunks(3).zip(&want).all(|(got, &x)| got == [x, x.abs(), x]));
+        let mut r = Reader::new(1, &bytes).unwrap();
+        assert!(all.iter().all(|&v| r.number(0, 0) == v));
     }
 
     /// shares 1/2, 1/4, 1/8 ... take 2 bits a symbol; the tables and the rest must stay below 2% of that
@@ -478,21 +433,23 @@ mod tests {
         let mut w = Writer::new(1);
         let n = 100_000;
         for _ in 0..n {
-            w.symbol(0, (r.next_u64() | 1 << 20).trailing_zeros() as usize);
+            // 0, 1, -1, 2, -2, 3, -3 and 4 have symbols of their own
+            let i = (r.next_u64() | 1 << 7).trailing_zeros() as i32;
+            w.number(0, if i % 2 == 0 { -i / 2 } else { i / 2 + 1 });
         }
         let bits = w.finish().len() as f64 * 8.0 / n as f64;
-        assert!((1.98..2.04).contains(&bits), "{bits:.3} bits a symbol");
+        assert!((1.96..2.03).contains(&bits), "{bits:.3} bits a symbol");
     }
 
-    /// 2,000 contexts of two kinds: two tables, not 2,000
+    /// 2,000 contexts of two kinds: two lists, not 2,000
     #[test]
-    fn contexts_that_are_alike_share_a_table() {
+    fn contexts_that_are_alike_share_a_list() {
         let mut r = Rng::new(5);
         let mut w = Writer::new(2000);
         for i in 0..60_000 {
-            w.symbol(i % 2000, if i % 2 == 0 { 0 } else { 10 + r.below(2) as usize });
+            w.number(i % 2000, if i % 2 == 0 { 0 } else { 3 + r.below(2) as i32 });
         }
-        // half of the symbols are sure (0 bits), half take 1 bit: 3,750 bytes; the contexts' tables take one byte each
+        // half of the symbols are sure (0 bits), half take 1 bit: 3,750 bytes; the contexts' lists take one byte each
         let size = w.finish().len();
         assert!(size < 3750 + 2000 + 300, "{size} bytes");
     }

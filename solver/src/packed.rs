@@ -20,8 +20,8 @@
 //! The guesses take whole numbers and plain float arithmetic, which gives the same bits on every machine and in
 //! WebAssembly.  The packed file holds a check sum of the `TSP1` file: damage, or a change of this code that is not the
 //! same for both sides, is an error and never other numbers.
-use crate::postflop::{ct, encode_loss, NC};
-use crate::symbols::{signed_size_of, size_of, Coder, Reader, Writer, NO_SIZE};
+use crate::postflop::{ct, NC};
+use crate::symbols::{Coder, Reader, Writer, NOTHING};
 use std::mem::take;
 use std::ops::Range;
 
@@ -70,13 +70,14 @@ pub fn unpack(packed: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(file)
 }
 
-/// FNV-1a, 32 bits at a time: a change within one word always changes it
+/// FNV-1a over 64 bits at a time
 fn check_sum(bytes: &[u8]) -> u32 {
-    let step = |h: u32, w: u32| (h ^ w).wrapping_mul(0x0100_0193);
-    let words = bytes.chunks_exact(4);
+    let step = |h: u64, w: u64| (h ^ w).wrapping_mul(0x0000_0100_0000_01b3);
+    let words = bytes.chunks_exact(8);
     let rest = words.remainder();
-    let h = words.fold(0x811c_9dc5, |h, w| step(h, u32_at(w, 0)));
-    rest.iter().fold(h, |h, &b| step(h, b as u32))
+    let h = words.fold(0xcbf2_9ce4_8422_2325, |h, w| step(h, u64::from_le_bytes(w.try_into().expect("eight bytes"))));
+    let h = rest.iter().fold(h, |h, &b| step(h, b as u64));
+    (h >> 32 ^ h) as u32
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
@@ -86,47 +87,39 @@ fn f32_at(b: &[u8], at: usize) -> f32 {
     f32::from_bits(u32_at(b, at))
 }
 
-/// Where the contexts of each value begin (`Coder::symbol`), and how many there are
+/// Where the contexts of each value begin (`Coder::number`), and how many there are
 mod context {
-    /// a byte of a node's head is as guessed
-    pub(super) const AS_GUESSED: usize = 0;
-    /// a float is nowhere near its guess; how many steps of its last bit it is off: x2, reach and scale
-    pub(super) const FAR: usize = AS_GUESSED + 1;
-    pub(super) const STEPS: usize = FAR + 2;
+    /// how far a byte of a node's head is from its guess
+    pub(super) const HEAD: usize = 0;
+    /// how many steps of its last bit a float is off: x2, reach and scale; the halves of one that is nowhere near
+    pub(super) const STEPS: usize = HEAD + 1;
+    pub(super) const HALVES: usize = STEPS + 2;
     /// where an edge leads: x6, by where it led at the turn card before
-    pub(super) const END: usize = STEPS + 2;
+    pub(super) const END: usize = HALVES + 2;
     pub(super) const IMAGE: usize = END + 6;
-    /// a hand is there: by how much of it is expected (x6) and whether it was there before (x3); x2 for a first decision
-    pub(super) const THERE: usize = IMAGE + 1;
-    /// by the difference to the weight before (x6) and its size (x4); one for a first decision
-    pub(super) const WEIGHT: usize = THERE + 20;
+    /// the weight of a hand that can be there: by the weight before (x7) and the one expected (x10); two for a first decision
+    pub(super) const WEIGHT: usize = IMAGE + 1;
     /// by the kind of guess (x5) and how far off such guesses were (x16)
-    pub(super) const EQUITY: usize = WEIGHT + 25;
+    pub(super) const EQUITY: usize = WEIGHT + 72;
     pub(super) const BEST: usize = EQUITY + 80;
     /// what every hand loses by a fold is as guessed; how far off
     pub(super) const FOLD: usize = BEST + 80;
-    /// by whether another action is without loss (x2), the kind of guess (x5), and the guess (4 small ones, 4 sizes x 16)
+    /// by whether another action is without loss (x2), the kind of guess (x5), the guess (x8) and how far off (x16)
     pub(super) const LOSS: usize = FOLD + 2;
     /// a hand plays like the one before it: by whether they are alike (x2) and whether that plays one action only (x2)
-    pub(super) const LIKEWISE: usize = LOSS + 10 * 68;
+    pub(super) const LIKEWISE: usize = LOSS + 10 * 128;
+    /// nothing is left to play
+    pub(super) const SURE: usize = LIKEWISE + 4;
     /// by what the action and the later ones lose (x25), what is played beside it and at the turn card before (x64)
-    pub(super) const PLAYED: usize = LIKEWISE + 4;
+    pub(super) const PLAYED: usize = SURE + 1;
     /// the ranges at the river: hands that the deal's range does not have (all, sixteen, one)
     pub(super) const NEVER: usize = PLAYED + 25 * 64;
     /// hands that are not at the player's last decision: by the value before (x7) and the share of the deal (x3)
     pub(super) const GONE: usize = NEVER + 3;
-    /// a hand has the same value as the one it is alike to
-    pub(super) const ALIKE: usize = GONE + 21;
-    /// hands seen for the first time under this deal, and those whose frequency is 0 in 8 bits: by the size of a step
-    pub(super) const NEW: usize = ALIKE + 1;
-    pub(super) const RARE: usize = NEW + 12;
-    /// within what the 8 bits of one frequency, or of several, leave open: by how much that is; how far outside
-    pub(super) const WITHIN: usize = RARE + 12;
-    pub(super) const OUTSIDE: usize = WITHIN + 24;
-    /// known but for what is missing of 255 / 255, and known
-    pub(super) const PURE: usize = OUTSIDE + 2;
-    pub(super) const KNOWN: usize = PURE + 1;
-    pub(super) const ALL: usize = KNOWN + 1;
+    /// the others: by what is known of their frequencies (x5), whether they are alike to another (x2) and by how much the
+    /// guess can be off (x12)
+    pub(super) const LEFT: usize = GONE + 21;
+    pub(super) const ALL: usize = LEFT + 120;
 }
 
 type Done = Result<(), &'static str>;
@@ -137,8 +130,8 @@ const SET: usize = NC.div_ceil(8);
 const NO_CARD: u8 = 52;
 /// no decision yet
 const NONE: usize = usize::MAX;
-/// more actions at a node, or decisions on the way to one, than any tree has
-const ACTIONS: usize = 16;
+/// as many actions at a node, and decisions on the way to one, as a tree may have
+const ACTIONS: usize = 7;
 const DEPTH: usize = 64;
 
 /// Where the walk is
@@ -166,13 +159,12 @@ struct Walk<'f, C> {
     kinds: Vec<Kinds>,
     lines: Vec<Line>,
     way: Vec<Decision>,
-    /// the decisions since the turn card: which of `way`, and the action taken
-    taken: Vec<(usize, usize)>,
+    /// the decisions since the turn card: which of `way`
+    taken: Vec<usize>,
     deal: [Deal; 2],
     sorted: Sorted,
-    /// a column of the node, and which of its hands have an action without loss
-    values: Vec<i32>,
-    free: Vec<bool>,
+    /// the weights of a node before its hands are known: -2 for a hand that holds the turn card
+    blank: Vec<i16>,
 }
 
 /// A place in the betting: what the last turn card that came by left there
@@ -189,11 +181,16 @@ struct Line {
     weights: Vec<i16>,
     /// the values kind by kind, one for each picture of the board
     seen: Vec<Seen>,
-    /// per column of values and kind of guess: how far off the guesses are, a running mean x256
-    errors: Vec<[i32; 5]>,
+    errors: Errors,
     /// at a river start, per player: the largest value and those of the hands of 1,326 (-1: not known)
     scale: [f32; 2],
     ranges: [Vec<i32>; 2],
+}
+
+impl Line {
+    fn new() -> Line {
+        Line { weights: vec![-2; NC], errors: [[8 << 8; 16]; 5], ranges: [vec![-1; NC], vec![-1; NC]], ..Line::default() }
+    }
 }
 
 /// A decision on the way to a node
@@ -207,17 +204,85 @@ struct Decision {
     /// where the file has their weights and frequencies
     weights: usize,
     played: usize,
-    /// what each of them goes on with after the action taken, in 1/256 of a step of the weight
+    /// which action was taken; what each hand goes on with after it, in 1/256 of a step of the weight, and how often it
+    /// takes it
+    action: usize,
     goes_on: Vec<i32>,
-    /// per action and hand of 1,326: how often it is played, as the ranges at the river told, -1: not known.  Empty as
-    /// long as they told nothing.
+    taken: Vec<Known>,
+    /// per action and hand: how often it is played, as the ranges at the river told, -1: not known.  Empty as long as they
+    /// told nothing.
     exact: Vec<f64>,
 }
+
+impl Decision {
+    /// Action `a` is taken; `turn`: are ranges at the river to follow?
+    fn take(&mut self, a: usize, file: &[u8], turn: bool) {
+        let n = self.hands.len();
+        let (weights, played) = (&file[self.weights..][..n], &file[self.played..][..self.actions * n]);
+        let often = &played[a * n..][..n];
+        self.action = a;
+        self.goes_on.clear();
+        self.goes_on.extend(weights.iter().zip(often).map(|(&w, &f)| (w as i32 * f as i32 * 257 + 128) >> 8));
+        if !turn {
+            return;
+        }
+        self.taken.clear();
+        self.taken.extend(often.iter().map(|&f| BYTE[f as usize]));
+        if self.exact.is_empty() {
+            return;
+        }
+        // where the others are known or 0: what they leave
+        for (j, taken) in self.taken.iter_mut().enumerate().filter(|&(j, _)| !matches!(often[j], 0 | 255)) {
+            let mut left = 1.0;
+            let all = (0..self.actions).filter(|&b| b != a).all(|b| {
+                let told = self.exact[b * n + j];
+                left -= told.max(0.0);
+                told >= 0.0 || played[b * n + j] == 0
+            });
+            if all {
+                *taken = Known::exactly(left.max(0.0));
+            }
+        }
+    }
+}
+
+/// What is known of a frequency, of a share, or of a product of them
+#[derive(Clone, Copy)]
+struct Known {
+    guess: f64,
+    /// how much less and more it can be, together
+    width: f64,
+    /// 0: it is known exactly; else where it can be: 1 below the guess, 2 above it, 3 on both sides
+    side: usize,
+}
+
+impl Known {
+    const fn exactly(guess: f64) -> Known {
+        Known { guess, width: 0.0, side: 0 }
+    }
+
+    #[inline(always)]
+    fn times(self, k: Known) -> Known {
+        Known { guess: self.guess * k.guess, width: self.guess * k.width + self.width * k.guess, side: self.side | k.side }
+    }
+}
+
+/// what a byte says of a frequency: 0 and 255 are taken for never and always
+static BYTE: [Known; 256] = {
+    let mut t = [Known::exactly(0.0); 256];
+    let mut v = 0;
+    while v < 256 {
+        let side = (v > 0) as usize + 2 * (v < 255) as usize;
+        t[v] = Known { guess: v as f64 / 255.0, width: if side == 3 { 1.0 / 255.0 } else { 0.5 / 255.0 }, side };
+        v += 1;
+    }
+    t
+};
 
 /// A player's range when the turn is dealt, as the ranges at the river tell it
 #[derive(Default)]
 struct Deal {
-    /// per hand of 1,326; -1: not known
+    /// per hand of 1,326; -1: not known, -2: not known, but it is there
     share: Vec<f64>,
     /// the hands with a share or not known, and those without
     hands: Vec<u16>,
@@ -226,10 +291,10 @@ struct Deal {
 
 /// The hands on a board, sorted by kind: the same ranks, and as many cards on the board in the suit of each card
 struct Kinds {
-    /// the hands of a kind next to each other, and among them those whose suits are alike on the board
-    order: Vec<u16>,
-    /// per hand of 1,326: its kind (growing in that order), and the first of the hands that are alike to it
-    kind: Vec<u16>,
+    /// the hands of a kind next to each other, and among them those whose suits are alike on the board: a hand, its kind
+    /// (growing) and the first of the hands that are alike to it
+    order: Vec<(u16, u16, u16)>,
+    /// that first one, per hand of 1,326
     first: Vec<u16>,
     /// how many cards of the board have the same suit: what boards must share to be compared
     picture: u16,
@@ -258,57 +323,46 @@ impl Kinds {
             let class = if a % 4 == b % 4 { high * 13 + low } else { low * 13 + high };
             (class * CLASS + x.0 * 4 + y.0, x.1, y.1)
         };
-        let mut order = hands.to_vec();
-        order.sort_by_key(|&h| (key(h), h));
-        let (mut kind, mut first) = (vec![0; NC], vec![0; NC]);
-        let mut like_it = order[0];
-        for &h in &order {
+        let mut sorted = hands.to_vec();
+        sorted.sort_by_key(|&h| (key(h), h));
+        let (mut order, mut first) = (Vec::with_capacity(sorted.len()), vec![0; NC]);
+        let mut like_it = sorted[0];
+        for h in sorted {
             if key(h) != key(like_it) {
                 like_it = h;
             }
-            (kind[h as usize], first[h as usize]) = (key(h).0, like_it);
+            first[h as usize] = like_it;
+            order.push((h, key(h).0, like_it));
         }
         count.sort_unstable();
-        Kinds { order, kind, first, picture: count.iter().fold(0, |p, c| p * 5 + c) }
+        Kinds { order, first, picture: count.iter().fold(0, |p, c| p * 5 + c) }
     }
 }
 
-/// What a node held, kind by kind: a column of means x16 for the equity, one for the best value, one for the loss of each
-/// action and one for the share of each action.  A column begins with two numbers for a kind that is not there.
+/// The numbers of a hand side by side: its equity, its best value, what each action loses (`LOST`) and how often each is
+/// played (`PLAYED`) in classes (`SHARES`)
+type Row = [i16; 2 + 2 * ACTIONS];
+const LOST: usize = 2;
+const PLAYED: usize = 2 + ACTIONS;
+
+/// What a node held: the last hand of every kind.  The first two rows are for a kind that is not there: nothing, and the
+/// guess for the first hand of all.
 struct Seen {
     picture: u16,
     rank: u8,
     actions: usize,
     kinds: Vec<u16>,
-    means: Vec<i32>,
+    rows: Vec<Row>,
 }
-
-/// the guess for the first hand of all, x16; and in a column of shares, 256 of 255: not known
-const FIRST: i32 = 30 << 4;
-const UNKNOWN: i32 = 256 << 4;
 
 impl Seen {
     fn new(picture: u16, rank: u8, actions: usize, kinds: Vec<u16>) -> Seen {
-        let column = kinds.len() + 2;
-        let mut means = vec![0; (2 + 2 * actions) * column];
-        for (i, c) in means.chunks_mut(column).enumerate() {
-            c[..2].copy_from_slice(&match i {
-                1 => [0, 0],
-                _ if i < 2 + actions => [0, FIRST],
-                _ => [UNKNOWN, UNKNOWN],
-            });
-        }
-        Seen { picture, rank, actions, kinds, means }
-    }
-
-    fn column(&self, i: usize) -> &[i32] {
-        let column = self.kinds.len() + 2;
-        &self.means[i * column..][..column]
-    }
-
-    fn column_mut(&mut self, i: usize) -> &mut [i32] {
-        let column = self.kinds.len() + 2;
-        &mut self.means[i * column..][..column]
+        let not_known = SHARES[256] as i16;
+        let mut rows = vec![[0; 2 + 2 * ACTIONS]; kinds.len() + 2];
+        rows[0][PLAYED..].fill(not_known);
+        rows[1] = [30; 2 + 2 * ACTIONS];
+        rows[1][1] = 0;
+        Seen { picture, rank, actions, kinds, rows }
     }
 }
 
@@ -317,12 +371,11 @@ impl Seen {
 struct Sorted {
     /// one per kind, and one after the last
     runs: Vec<Run>,
-    /// in that order: a hand's place in the node, and the first of the hands alike to it
-    place: Vec<u16>,
-    first: Vec<u16>,
+    /// in that order: a hand's place in the node, its kind, and the first of the hands alike to it
+    hands: Vec<(u16, u16, u16)>,
 }
 
-/// The hands of a kind: where they begin, and what the first of them is guessed from (places in a column of means)
+/// The hands of a kind: where they begin, and what the first of them is guessed from (rows of `Seen`)
 #[derive(Clone, Copy, Default)]
 struct Run {
     from: usize,
@@ -339,45 +392,53 @@ struct Run {
 impl Sorted {
     /// the hands with a place, compared with `seen`; gives the kinds there are
     fn sort(&mut self, kinds: &Kinds, place: &[i16], seen: &Seen, rank: u8) -> Vec<u16> {
+        self.hands.resize(kinds.order.len(), (0, 0, 0));
+        let mut n = 0;
+        for &(h, kind, first) in &kinds.order {
+            let j = place[h as usize];
+            self.hands[n] = (j as u16, kind, first);
+            n += (j >= 0) as usize;
+        }
+        self.hands.truncate(n);
         self.runs.clear();
-        self.place.clear();
-        self.first.clear();
         let mut found: Vec<u16> = Vec::with_capacity(512);
         let mut at = 0;
-        for &h in &kinds.order {
-            let j = place[h as usize];
-            if j < 0 {
+        for (from, &(_, kind, _)) in self.hands.iter().enumerate() {
+            if found.last() == Some(&kind) {
                 continue;
             }
-            let kind = kinds.kind[h as usize];
-            if found.last() != Some(&kind) {
-                while seen.kinds.get(at).is_some_and(|&k| k < kind) {
-                    at += 1;
-                }
-                let same = if seen.kinds.get(at) == Some(&kind) { at + 2 } else { 0 };
-                let beside = if found.last().is_some_and(|k| k / CLASS == kind / CLASS) { found.len() + 1 } else { 0 };
-                let down = if beside > 0 { self.runs[beside - 2].same } else { 0 };
-                let (up, down) = match (same, down) {
-                    (0, _) => (if beside > 0 { beside } else { 1 }, 0),
-                    (_, 0) => (0, 0),
-                    _ => (beside, down),
-                };
-                let trust = if same == 0 { 2 } else { (seen.rank != rank) as usize };
-                self.runs.push(Run { from: self.place.len(), beside, same, up, down, trust });
-                found.push(kind);
+            while seen.kinds.get(at).is_some_and(|&k| k < kind) {
+                at += 1;
             }
-            self.place.push(j as u16);
-            self.first.push(kinds.first[h as usize]);
+            let same = if seen.kinds.get(at) == Some(&kind) { at + 2 } else { 0 };
+            let beside = if found.last().is_some_and(|k| k / CLASS == kind / CLASS) { found.len() + 1 } else { 0 };
+            let down = if beside > 0 { self.runs[beside - 2].same } else { 0 };
+            let (up, down) = match (same, down) {
+                (0, _) => (if beside > 0 { beside } else { 1 }, 0),
+                (_, 0) => (0, 0),
+                _ => (beside, down),
+            };
+            let trust = if same == 0 { 2 } else { (seen.rank != rank) as usize };
+            self.runs.push(Run { from, beside, same, up, down, trust });
+            found.push(kind);
         }
-        self.runs.push(Run { from: self.place.len(), ..Run::default() });
+        self.runs.push(Run { from: n, ..Run::default() });
         found
     }
 }
 
-const EQUITY: u8 = 0;
-const BEST: u8 = 1;
-const LOSS: u8 = 2;
-const LAST_LOSS: u8 = 3;
+/// Per kind of guess: how far off the guesses of the numbers of a row were, running means x256.  The kinds: `Run::trust`
+/// for the first hand of a kind, 3 from the hand before, 4 from one that is alike.
+type Errors = [[i32; 16]; 5];
+
+/// A number that is guessed to be `told`; `error`: how far off such guesses were; `none`: 0 is said as `NOTHING`
+#[inline(always)]
+fn number<C: Coder>(c: &mut C, contexts: usize, error: &mut i32, told: i32, value: i32, none: bool) -> i32 {
+    let off = c.number(contexts + class_of(*error), if none && value == 0 { NOTHING } else { (value - told) as i16 as i32 });
+    let v = if none && off == NOTHING { 0 } else { told + off };
+    *error += (((v - told).abs().min(400) << 8) - *error) >> 4;
+    v
+}
 
 /// a mean error x256 in 16 classes, two for every doubling
 #[inline(always)]
@@ -385,61 +446,6 @@ fn class_of(error: i32) -> usize {
     let e = error as u32 >> 4 | 1;
     let top = 31 - e.leading_zeros();
     (2 * top + (e << 1 >> top & 1)).min(15) as usize
-}
-
-/// how much nearer the mean of a kind (x16) comes to each hand of it, in halvings
-#[inline(always)]
-fn nearer(mean: i32, value: i32, nth: usize) -> i32 {
-    mean + ((value * 16 - mean) >> if nth < 3 { 1 } else { 2 })
-}
-
-/// One column of a node's values, kind by kind.  `means` are this node's, `seen` those of the node compared with; `free`:
-/// which hands have an action without loss.
-#[inline(never)]
-fn column<C: Coder, const WHAT: u8>(c: &mut C, s: &Sorted, values: &mut [i32], means: &mut [i32], seen: &[i32], errors: &mut [i32; 5], free: &mut [bool]) {
-    let mut one = |trust: usize, guess: i32, j: usize| -> i32 {
-        let error = class_of(errors[trust]);
-        let (low, high) = if WHAT == BEST { (-32_000, 32_000) } else { (0, 255) };
-        let (told, value) = (((guess + 8) >> 4).clamp(low, high), values[j]);
-        let v = match WHAT {
-            EQUITY => told + c.signed(context::EQUITY + 16 * trust + error, value - told),
-            BEST => told + c.signed(context::BEST + 16 * trust + error, value - told),
-            // one action is without loss: if no other was, the last is
-            LAST_LOSS if !free[j] => 0,
-            _ => {
-                let from = context::LOSS + 68 * (trust + 5 * free[j] as usize);
-                let v = if told < 4 {
-                    c.number(from + told as usize, value as u32) as i32
-                } else {
-                    let size = (told >= 6) as usize + (told >= 12) as usize + (told >= 50) as usize;
-                    let off = value - told;
-                    let far = c.symbol(from + 4 + 16 * size + error, if value == 0 { NO_SIZE } else { signed_size_of(off) });
-                    let v = told + c.signed_rest(far, off);
-                    if far == NO_SIZE {
-                        0
-                    } else {
-                        v
-                    }
-                };
-                free[j] |= v == 0;
-                v
-            }
-        };
-        errors[trust] += (((v * 16 - guess).abs().min(6400) << 4) - errors[trust]) >> 4;
-        values[j] = v;
-        v
-    };
-    for (i, w) in s.runs.windows(2).enumerate() {
-        let (r, end) = (w[0], w[1].from);
-        let mut last = one(r.trust, means[r.up] + seen[r.same] - seen[r.down], s.place[r.from] as usize);
-        let mut mean = last * 16;
-        for at in r.from + 1..end {
-            let alike = s.first[at] == s.first[at - 1];
-            last = one(if alike { 4 } else { 3 }, if alike { last * 16 } else { mean }, s.place[at] as usize);
-            mean = nearer(mean, last, at - r.from);
-        }
-        means[i + 2] = mean;
-    }
 }
 
 /// How many of the bounds each number has reached
@@ -454,192 +460,123 @@ const fn classes<const N: usize>(bounds: &[usize]) -> [u8; N] {
     }
     t
 }
+/// the guess of a loss in 8 classes
+static GUESSES: [u8; 256] = classes(&[1, 2, 3, 4, 6, 12, 50]);
 /// what an action loses in 5 classes; how often an action is played in 7, and 7: not known
 static LOSSES: [u8; 256] = classes(&[1, 2, 4, 12]);
-static SHARES: [u8; 257] = classes(&[1, 6, 64, 192, 250, 255, 256]);
+static SHARES: [u8; 512] = classes(&[1, 6, 64, 192, 250, 255, 256]);
+/// the weight that is expected of a hand, in 64/256 of a step, in 10 classes; the solver leaves out hands below 2.55 steps
+static WEIGHTS: [u8; 1024] = classes(&[4, 8, 9, 10, 11, 13, 30, 158, 1018]);
 
-/// How often each hand takes each action.  The last one takes what is left of 255.  `seen` is the node compared with.
+/// what a fold loses: `encode_loss` of the best value, in 1/64 bb, and of what is in the pot already, in 1/4096 of that
+#[inline(always)]
+fn by_fold(best: i32, paid: i32) -> i32 {
+    let x = (best << 12) + paid;
+    if x < 200 << 12 { (x + (1 << 11)).max(0) >> 12 } else { (200 + ((x - (168 << 12)) >> 18)).min(255) }
+}
+
+/// The hands of a node one after the other, in the order of their kinds: the equity, the best value, what each action
+/// loses, and how often it is played.  `columns` is the node's part of the file from the equity on, `seen` the node
+/// compared with.  `fold`: the first action is one; what is in the pot already, and whether every hand loses as guessed.
+///
+/// A processor waits for each number before it can guess the next one of the same column; hand by hand it is at all
+/// columns at a time.
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
-fn frequencies<C: Coder>(c: &mut C, s: &Sorted, file: &mut [u8], actions: usize, n: usize, played: usize, losses: usize, now: &mut Seen, seen: &Seen) {
-    // the contexts of what each action and the least of the later ones lose
-    let mut lose = vec![0u16; actions * n];
-    let mut least = vec![255u8; n];
-    for a in (0..actions - 1).rev() {
-        for j in 0..n {
-            least[j] = least[j].min(file[losses + (a + 1) * n + j]);
-            lose[a * n + j] = 64 * (5 * LOSSES[file[losses + a * n + j] as usize] as u16 + LOSSES[least[j] as usize] as u16);
-        }
-    }
-    let class = |mean: i32| SHARES[((mean + 8) >> 4) as usize % SHARES.len()] as usize;
-    let (mut mean, mut before) = ([0; ACTIONS], [0; ACTIONS]);
+fn hands<C: Coder>(c: &mut C, s: &Sorted, columns: &mut [u8], fold: Option<(i32, bool)>, now: &mut Seen, seen: &Seen, errors: &mut Errors) {
+    let (n, actions) = (s.hands.len(), now.actions.min(ACTIONS));
+    let (equity, rest) = columns.split_at_mut(n);
+    let (played, rest) = rest.split_at_mut(actions * n);
+    let (best, losses) = rest.split_at_mut(2 * n);
+    let (paid, as_guessed) = fold.unwrap_or_default();
+    // how often the hand before plays each action
+    let mut plays = [0; ACTIONS];
     for (i, w) in s.runs.windows(2).enumerate() {
         let (r, end) = (w[0], w[1].from);
-        for a in 0..actions {
-            mean[a] = now.column(2 + actions + a)[r.beside];
-            before[a] = class(seen.column(2 + actions + a)[r.same]);
-        }
+        let (up, same, down) = (&now.rows[r.up], &seen.rows[r.same], &seen.rows[r.down]);
+        let mut row: Row = std::array::from_fn(|k| up[k].wrapping_add(same[k]).wrapping_sub(down[k]));
+        row[LOST..PLAYED].iter_mut().for_each(|v| *v = (*v).clamp(0, 255));
+        row[0] = row[0].clamp(0, 255);
+        row[PLAYED..].copy_from_slice(&now.rows[r.beside][PLAYED..]);
         for at in r.from..end {
-            let (j, nth) = (s.place[at] as usize, at - r.from);
-            if nth > 0 {
-                let last = s.place[at - 1] as usize;
-                let is = |a: usize, j: usize| file[played + a * n + j];
-                let (pure, alike) = ((0..actions).any(|a| is(a, last) == 255), s.first[at] == s.first[at - 1]);
-                if c.flag(context::LIKEWISE + 2 * alike as usize + pure as usize, C::WRITES && (0..actions).all(|a| is(a, j) == is(a, last))) {
-                    for a in 0..actions {
-                        let v = file[played + a * n + last];
-                        file[played + a * n + j] = v;
-                        mean[a] = nearer(mean[a], v as i32, nth);
-                    }
+            let (j, _, first) = s.hands[at];
+            let j = j as usize;
+            let alike = at > r.from && first == s.hands[at - 1].2;
+            let kind = if at == r.from { r.trust } else { 3 + alike as usize };
+            let errors = &mut errors[kind];
+            // the packer's: what the hand holds
+            let mut is: Row = [0; 2 + 2 * ACTIONS];
+            if C::WRITES {
+                (is[0], is[1]) = (equity[j] as i16, i16::from_le_bytes([best[2 * j], best[2 * j + 1]]));
+                (0..actions).for_each(|a| (is[LOST + a], is[PLAYED + a]) = (losses[a * n + j] as i16, played[a * n + j] as i16));
+            }
+            row[0] = number(c, context::EQUITY + 16 * kind, &mut errors[0], row[0] as i32, is[0] as i32, false) as i16;
+            row[1] = number(c, context::BEST + 16 * kind, &mut errors[1], row[1] as i32, is[1] as i32, false) as i16;
+
+            let mut free = false;
+            if fold.is_some() {
+                let told = by_fold(row[1] as i32, paid);
+                row[LOST] = if as_guessed { told } else { told + c.number(context::FOLD + 1, is[LOST] as i32 - told) } as i16;
+                free = row[LOST] == 0;
+            }
+            for a in fold.is_some() as usize..actions {
+                // one action is without loss: if no other was, the last is
+                if a + 1 == actions && !free {
+                    row[LOST + a] = 0;
                     continue;
                 }
+                let told = row[LOST + a];
+                let contexts = context::LOSS + 16 * (8 * (5 * free as usize + kind) + GUESSES[told as u8 as usize] as usize);
+                row[LOST + a] = number(c, contexts, &mut errors[LOST + a], told as i32, is[LOST + a] as i32, true) as i16;
+                free |= row[LOST + a] == 0;
             }
-            let mut left = 255;
-            for a in 0..actions {
-                let to = &mut file[played + a * n + j];
-                let v = if a + 1 == actions || left == 0 {
-                    left
-                } else {
-                    let v = (*to as i32).min(left);
-                    // all that is left, nothing, or how far from the nearer of the two
-                    let top = 2 * v > left;
-                    let off = (if top { left - v } else { v } - 1) as u32;
-                    let which = if v == left { 0 } else if v == 0 { 1 } else { 2 + 2 * size_of(off) + top as usize };
-                    match c.symbol(context::PLAYED + lose[a * n + j] as usize + 8 * class(mean[a]) + before[a], which) {
-                        0 => left,
-                        1 => 0,
-                        size => {
-                            let off = 1 + c.rest(size / 2 - 1, off) as i32;
-                            if size % 2 == 1 {
-                                left - off
-                            } else {
-                                off
-                            }
-                        }
-                    }
-                };
-                *to = v as u8;
-                left -= v;
-                mean[a] = if nth == 0 { v * 16 } else { nearer(mean[a], v, nth) };
-            }
-        }
-        for a in 0..actions {
-            now.column_mut(2 + actions + a)[i + 2] = mean[a];
-        }
-    }
-}
 
-/// An action that a player took since the turn card
-struct Taken<'a> {
-    place: &'a [i16],
-    weights: &'a [u8],
-    /// per action, how often the hands that are there play it; and which is the one taken
-    played: Vec<&'a [u8]>,
-    action: usize,
-    /// what the ranges told about it (`Decision::exact`), if they told anything
-    exact: &'a [f64],
-}
-
-impl<'a> Taken<'a> {
-    fn new(d: &'a Decision, action: usize, file: &'a [u8]) -> Taken<'a> {
-        let n = d.hands.len();
-        Taken { place: &d.place, weights: &file[d.weights..][..n], played: file[d.played..][..d.actions * n].chunks(n.max(1)).collect(), action, exact: &d.exact }
-    }
-
-    /// how often hand `i` plays the action in 255ths, and exactly if that is known: told, or what the other actions
-    /// leave if those are told
-    #[inline(always)]
-    fn of(&self, i: usize) -> (u8, Option<f64>) {
-        let j = self.place[i] as usize;
-        let f = self.played[self.action][j];
-        if self.exact.is_empty() {
-            return (f, None);
-        }
-        let told = self.exact[self.action * NC + i];
-        if told >= 0.0 {
-            return (f, Some(told));
-        }
-        if f == 0 || f == 255 {
-            return (f, None);
-        }
-        let mut left = 1.0;
-        for (b, played) in self.played.iter().enumerate().filter(|&(b, _)| b != self.action) {
-            let told = self.exact[b * NC + i];
-            if told < 0.0 && played[j] != 0 {
-                return (f, None);
-            }
-            left -= if told < 0.0 { 0.0 } else { told };
-        }
-        (f, Some(if left > 0.0 { left } else { 0.0 }))
-    }
-}
-
-/// What the actions that a player took since the turn card leave of a hand
-struct Left {
-    /// the product of the frequencies that the ranges told
-    known: f64,
-    /// how many they did not tell; the least and the most that the product of these can be; the last of them, and
-    /// whether that is 0 in 8 bits
-    open: usize,
-    low: f64,
-    high: f64,
-    which: usize,
-    rare: bool,
-    /// an action played 255 of 255 that they did not tell: taken for 1
-    pure: Option<usize>,
-}
-
-impl Left {
-    /// of hand `i`, which is there at every one of them
-    #[inline(always)]
-    fn of(own: &[Taken], i: usize) -> Left {
-        const STEP: f64 = 1.0 / 255.0;
-        let mut left = Left { known: 1.0, open: 0, low: 1.0, high: 1.0, which: 0, rare: false, pure: None };
-        for (z, taken) in own.iter().enumerate() {
-            match taken.of(i) {
-                (_, Some(exact)) => left.known *= exact,
-                (255, None) => left.pure = Some(z),
-                (f, None) => {
-                    left.open += 1;
-                    left.low *= if f == 0 { 0.0 } else { (f as f64 - 0.5) * STEP };
-                    left.high *= (f as f64 + 0.5) * STEP;
-                    (left.which, left.rare) = (z, f == 0);
+            // as the hand before?
+            let likewise = at > r.from && {
+                let pure = plays[..actions].contains(&255);
+                c.flag(context::LIKEWISE + 2 * alike as usize + pure as usize, C::WRITES && plays[..actions] == is[PLAYED..][..actions])
+            };
+            if !likewise {
+                // what each action and the least of the later ones lose
+                let mut lose = [0; ACTIONS];
+                let mut least = 4;
+                for a in (1..actions).rev() {
+                    least = least.min(LOSSES[row[LOST + a] as u8 as usize] as usize);
+                    lose[a - 1] = 5 * LOSSES[row[LOST + a - 1] as u8 as usize] as usize + least;
                 }
+                // the last action takes what is left of 255
+                let mut left = 255;
+                for a in 0..actions - 1 {
+                    // how far below all that is left, or 1 more than nothing
+                    let v = is[PLAYED + a] as i32;
+                    let context = if left == 0 { context::SURE } else { context::PLAYED + 64 * lose[a] + 8 * row[PLAYED + a] as usize + same[PLAYED + a] as usize };
+                    let off = c.number(context, if 2 * v >= left { v - left } else { v + 1 });
+                    let v = if off > 0 { off - 1 } else { left + off };
+                    (plays[a], row[PLAYED + a]) = (v as i16, SHARES[v as usize % SHARES.len()] as i16);
+                    left -= v;
+                }
+                (plays[actions - 1], row[PLAYED + actions - 1]) = (left as i16, SHARES[left as usize % SHARES.len()] as i16);
+            }
+            if !C::WRITES {
+                equity[j] = row[0] as u8;
+                best[2 * j..2 * j + 2].copy_from_slice(&row[1].to_le_bytes());
+                (0..actions).for_each(|a| (losses[a * n + j], played[a * n + j]) = (row[LOST + a] as u8, plays[a] as u8));
             }
         }
-        left
-    }
-
-    /// The value of a hand whose share of the deal is known: `of` times what the open frequencies leave
-    #[inline(always)]
-    fn value<C: Coder>(&self, c: &mut C, of: f64, value: i32) -> i32 {
-        if self.open == 1 && self.rare {
-            return c.number(context::RARE + steps_class(of / 510.0), value as u32) as i32;
-        }
-        if self.open > 0 {
-            let high = (of * self.high + 0.02).floor().min(65_535.0) as i32;
-            let low = ((of * self.low - 0.02).ceil() as i32).clamp(0, high);
-            let (several, width) = ((self.open > 1) as usize, high - low + 1);
-            let within = context::WITHIN + 12 * several + steps_class(width as f64);
-            if c.flag(within, (low..=high).contains(&value)) {
-                return low + c.below(width as u32, (value - low) as u32) as i32;
-            }
-            let off = c.signed(context::OUTSIDE + several, if value > high { value - high } else { value - low });
-            return if off > 0 { high + off } else { low + off };
-        }
-        let guess = (of + 0.5).floor().min(65_535.0) as i32;
-        guess + c.signed(if self.pure.is_some() { context::PURE } else { context::KNOWN }, value - guess)
+        now.rows[i + 2] = row;
     }
 }
 
-/// a number of steps in 12 classes
+/// a number of steps in 12 classes: below 1/2, 1, 2, 4 ...
 #[inline(always)]
 fn steps_class(x: f64) -> usize {
-    match x {
-        _ if x < 0.5 => 0,
-        _ if x < 1.0 => 1,
-        _ => 33 - (x.min(1023.0) as u32).leading_zeros() as usize,
-    }
+    ((x.to_bits() >> 52) as i32 - 1021).clamp(0, 11) as usize
+}
+
+/// the whole number next to one from 0 to 2^31
+#[inline(always)]
+fn whole(x: f64) -> i32 {
+    (x + (1u64 << 52) as f64).to_bits() as i32
 }
 
 impl<'f, C: Coder> Walk<'f, C> {
@@ -652,9 +589,9 @@ impl<'f, C: Coder> Walk<'f, C> {
         let nodes = u16::from_le_bytes([file[17], file[18]]) as u32;
         let hands: Vec<u16> = (0..NC as u16).filter(|&h| flop.iter().all(|&c| !holds(h, c))).collect();
         let kinds = [Some(0), Some(1), Some(2), Some(3), None].map(|suit| Kinds::new(flop, &hands, suit)).into();
-        let (lines, way, taken) = (vec![Line::default()], Vec::new(), Vec::new());
-        let (values, free) = (vec![0; NC], vec![false; NC]);
-        let mut w = Walk { c, file, at: NODES, id: 0, flop, hands, kinds, lines, way, taken, deal: Default::default(), sorted: Sorted::default(), values, free };
+        let (lines, way, taken) = (vec![Line::new()], Vec::new(), Vec::new());
+        let (blank, sorted) = (vec![-1; NC], Sorted::default());
+        let mut w = Walk { c, file, at: NODES, id: 0, flop, hands, kinds, lines, way, taken, deal: Default::default(), sorted, blank };
         w.node(0, Spot { turn: NO_CARD, above: 1.0, depth: 0, last: [NONE; 2] })?;
         if w.id != nodes || w.at != w.file.len() {
             return Err("not as many nodes or bytes as the file says");
@@ -671,7 +608,7 @@ impl<'f, C: Coder> Walk<'f, C> {
         match self.file[head + 9] {
             0 => {
                 let player = self.file[head + 10] as usize;
-                if player > 1 || !(1..=ACTIONS).contains(&edges) || spot.depth >= DEPTH {
+                if player > 1 || !(1..=ACTIONS).contains(&edges) || spot.depth == DEPTH {
                     return Err("a decision that no tree has");
                 }
                 self.decision(line, spot, head, player, edges)?;
@@ -694,7 +631,7 @@ impl<'f, C: Coder> Walk<'f, C> {
             // the reach and where the edges lead come below
             if !(11..15).contains(&i) && (i < 16 || (i - 16) % 9 < 5) {
                 let (is, guess) = (self.file[head + i], before.head.get(i).copied().unwrap_or(0));
-                self.file[head + i] = if self.c.flag(context::AS_GUESSED, is == guess) { guess } else { self.c.bits(8, is as u32) as u8 };
+                self.file[head + i] = guess.wrapping_add(self.c.number(context::HEAD, is.wrapping_sub(guess) as i32) as u8);
             }
             if i == 15 {
                 size += 9 * self.file[head + 15] as usize;
@@ -711,7 +648,7 @@ impl<'f, C: Coder> Walk<'f, C> {
             if code > 4 {
                 return Err("an edge that leads nowhere");
             }
-            let end = self.c.symbol(context::END + before.ends.get(e).copied().unwrap_or(5), code as usize).min(5);
+            let end = self.c.number(context::END + before.ends.get(e).copied().unwrap_or(5), code as i32).clamp(0, 5) as usize;
             if end > 0 {
                 self.file[at..at + 4].copy_from_slice(&(-(end as i32)).to_le_bytes());
             }
@@ -726,7 +663,10 @@ impl<'f, C: Coder> Walk<'f, C> {
     fn float(&mut self, at: usize, guess: f32, which: usize) -> f32 {
         let (is, guess) = (u32_at(self.file, at), guess.to_bits());
         let off = is.wrapping_sub(guess) as i32;
-        let bits = if self.c.flag(context::FAR + which, off.unsigned_abs() > 65_535) { self.c.bits(32, is) } else { guess.wrapping_add_signed(self.c.signed(context::STEPS + which, off)) };
+        let bits = match self.c.number(context::STEPS + which, if off.unsigned_abs() < 1 << 15 { off } else { NOTHING }) {
+            NOTHING => [is, is >> 16].map(|half| self.c.number(context::HALVES + which, half as i16 as i32) as u16).iter().rev().fold(0, |x, &half| x << 16 | half as u32),
+            off => guess.wrapping_add_signed(off),
+        };
         self.file[at..at + 4].copy_from_slice(&bits.to_le_bytes());
         f32::from_bits(bits)
     }
@@ -742,15 +682,11 @@ impl<'f, C: Coder> Walk<'f, C> {
             self.lead(head + 16 + 9 * a);
             while self.lines[line].next.len() <= a {
                 let new = self.lines.len();
-                self.lines.push(Line::default());
+                self.lines.push(Line::new());
                 self.lines[line].next.push(new);
             }
-            let d = &mut self.way[spot.depth];
-            let n = d.hands.len();
-            let (weights, played) = (&self.file[d.weights..][..n], &self.file[d.played + a * n..][..n]);
-            d.goes_on.clear();
-            d.goes_on.extend(weights.iter().zip(played).map(|(&w, &f)| (w as i32 * f as i32 * 257 + 128) >> 8));
-            self.taken.push((spot.depth, a));
+            self.way[spot.depth].take(a, self.file, spot.turn != NO_CARD);
+            self.taken.push(spot.depth);
             let mut last = spot.last;
             last[player] = spot.depth;
             self.node(self.lines[line].next[a], Spot { depth: spot.depth + 1, last, ..spot })?;
@@ -767,7 +703,7 @@ impl<'f, C: Coder> Walk<'f, C> {
         let taken = take(&mut self.taken);
         // every card goes through the same places of the betting
         let below = self.lines.len();
-        self.lines.push(Line::default());
+        self.lines.push(Line::new());
         // the cards so far: where the file has their nodes, and the numbers of these
         let mut dealt: Vec<(u8, Range<usize>, u32)> = Vec::new();
         let ranks = |suit: u8, flop: [u8; 3]| flop.iter().filter(|&c| c % 4 == suit).fold(0u16, |m, c| m | 1 << (c / 4));
@@ -790,16 +726,17 @@ impl<'f, C: Coder> Walk<'f, C> {
                     continue;
                 }
             }
+            self.blank = (0..NC as u16).map(|h| if holds(h, card) { -2 } else { -1 }).collect();
             self.node(below, Spot { turn: card, ..spot })?;
             dealt.push((card, at..self.at, id));
         }
+        self.blank.fill(-1);
         self.lines.truncate(below);
         self.taken = taken;
         Ok(())
     }
 
-    /// A decision: who is there and with what weight, the equity, how often each action is played, the best value and
-    /// what each action loses.  The frequencies come last here: they follow from the losses.
+    /// A decision: who is there and with what weight, then the numbers of every hand
     fn decision(&mut self, line: usize, spot: Spot, head: usize, player: usize, actions: usize) -> Done {
         let mut l = take(&mut self.lines[line]);
         if self.way.len() == spot.depth {
@@ -808,13 +745,11 @@ impl<'f, C: Coder> Walk<'f, C> {
         let mut d = take(&mut self.way[spot.depth]);
         (d.player, d.actions, d.weights) = (player, actions, self.at + SET);
         d.exact.clear();
-        self.there(&mut d, &mut l, spot.turn, spot.last[player])?;
+        self.there(&mut d, &mut l, spot.last[player])?;
         let n = d.hands.len();
         let equity = d.weights + n;
         d.played = equity + n;
-        let best = d.played + actions * n;
-        let losses = best + 2 * n;
-        self.at = losses + actions * n;
+        self.at = equity + (3 + 2 * actions) * n;
         if self.at > self.file.len() {
             return Err(SHORT);
         }
@@ -826,43 +761,16 @@ impl<'f, C: Coder> Walk<'f, C> {
         let seen = place.map_or_else(|| Seen::new(0, 0, actions, Vec::new()), |i| l.seen.swap_remove(i));
         let found = self.sorted.sort(kinds, &d.place, &seen, rank);
         let mut now = Seen::new(kinds.picture, rank, actions, found);
-        l.errors.resize(2 + actions, [8 << 8; 5]);
 
-        let (c, s, file, values, free) = (&mut self.c, &self.sorted, &mut *self.file, &mut self.values[..n], &mut self.free[..n]);
-        let bytes = |values: &mut [i32], file: &[u8]| values.iter_mut().zip(file).for_each(|(v, &b)| *v = b as i32);
-        bytes(values, &file[equity..]);
-        column::<C, EQUITY>(c, s, values, now.column_mut(0), seen.column(0), &mut l.errors[0], free);
-        file[equity..].iter_mut().zip(&*values).for_each(|(b, &v)| *b = v as u8);
-
-        values.iter_mut().zip(file[best..].chunks_exact(2)).for_each(|(v, b)| *v = i16::from_le_bytes([b[0], b[1]]) as i32);
-        column::<C, BEST>(c, s, values, now.column_mut(1), seen.column(1), &mut l.errors[1], free);
-        file[best..].chunks_exact_mut(2).zip(&*values).for_each(|(b, &v)| b.copy_from_slice(&(v as i16).to_le_bytes()));
-
-        free.fill(false);
-        for a in 0..actions {
-            let loss = losses + a * n..losses + (a + 1) * n;
-            if a == 0 && file[head + 16] == 0 {
-                // a fold loses the best value and what is in the pot already
-                let paid = f32_at(file, head + 1 + 4 * player);
-                let guess = |best: i32| encode_loss(best as f32 / 64.0 + paid);
-                let all = c.flag(context::FOLD, C::WRITES && file[loss.clone()].iter().zip(&*values).all(|(&b, &v)| b == guess(v)));
-                for ((b, &v), free) in file[loss].iter_mut().zip(&*values).zip(&mut *free) {
-                    let guess = guess(v);
-                    *b = if all { guess } else { (guess as i32 + c.signed(context::FOLD + 1, *b as i32 - guess as i32)) as u8 };
-                    *free = *b == 0;
-                }
-                continue;
-            }
-            bytes(values, &file[loss.clone()]);
-            let (means, seen) = (now.column_mut(2 + a), seen.column(2 + a));
-            if a + 1 == actions {
-                column::<C, LAST_LOSS>(c, s, values, means, seen, &mut l.errors[2 + a], free);
-            } else {
-                column::<C, LOSS>(c, s, values, means, seen, &mut l.errors[2 + a], free);
-            }
-            file[loss].iter_mut().zip(&*values).for_each(|(b, &v)| *b = v as u8);
-        }
-        frequencies(c, s, file, actions, n, d.played, losses, &mut now, &seen);
+        let columns = equity..self.at;
+        let fold = (self.file[head + 16] == 0).then(|| {
+            // does every hand lose what it is guessed to?
+            let paid = (f32_at(self.file, head + 1 + 4 * player) * 64.0 * 4096.0).clamp(0.0, 1e9) as i32;
+            let (best, lost) = self.file[equity + (1 + actions) * n..].split_at(2 * n);
+            let as_guessed = |(b, &l): (&[u8], &u8)| l as i32 == by_fold(i16::from_le_bytes([b[0], b[1]]) as i32, paid);
+            (paid, self.c.flag(context::FOLD, C::WRITES && best.chunks_exact(2).zip(lost).all(as_guessed)))
+        });
+        hands(&mut self.c, &self.sorted, &mut self.file[columns], fold, &mut now, &seen, &mut l.errors);
         l.seen.push(now);
         self.way[spot.depth] = d;
         self.lines[line] = l;
@@ -870,7 +778,7 @@ impl<'f, C: Coder> Walk<'f, C> {
     }
 
     /// The hands of the player who acts and their weights: what `last`, the player's last decision, left of them
-    fn there(&mut self, d: &mut Decision, l: &mut Line, turn: u8, last: usize) -> Done {
+    fn there(&mut self, d: &mut Decision, l: &mut Line, last: usize) -> Done {
         let set = self.at;
         if d.weights > self.file.len() {
             return Err(SHORT);
@@ -879,44 +787,40 @@ impl<'f, C: Coder> Walk<'f, C> {
         if d.weights + count as usize > self.file.len() {
             return Err(SHORT);
         }
-        d.hands.clear();
         d.place.clear();
         d.place.resize(NC, -1);
-        let was = take(&mut l.weights);
-        // a hand that holds the turn card tells nothing about the next one
-        l.weights = (0..NC as u16).map(|h| if holds(h, turn) { -2 } else { -1 }).collect();
-        let mut one = |c: &mut C, file: &mut [u8], h: u16, there: usize, context: usize, guess: i32| -> Option<i32> {
-            let (i, n) = (h as usize, d.hands.len());
-            if !c.flag(there, file[set + i / 8] >> (i % 8) & 1 == 1) {
-                return None;
-            }
-            let v = guess + c.signed(context, if C::WRITES { file[d.weights + n] as i32 - guess } else { 0 });
-            file[set + i / 8] |= 1 << (i % 8);
-            *file.get_mut(d.weights + n)? = v as u8;
-            (d.place[i], l.weights[i]) = (n as i16, v as i16);
-            d.hands.push(h);
-            Some(v)
+        d.hands.resize(NC, 0);
+        let was = std::mem::replace(&mut l.weights, self.blank.clone());
+        let (mut n, mut weights) = (0, [0; NC]);
+        let mut one = |c: &mut C, file: &mut [u8], h: u16, context: usize, guess: i32| -> i32 {
+            let i = h as usize;
+            let there = file[set + i / 8] >> (i % 8) & 1 == 1;
+            let off = c.number(context, if C::WRITES && there { file[d.weights + n] as i32 - guess } else { NOTHING });
+            let there = off != NOTHING;
+            let v = if there { guess + off } else { -1 };
+            file[set + i / 8] |= (there as u8) << (i % 8);
+            (d.place[i], l.weights[i]) = (if there { n as i16 } else { -1 }, v as i16);
+            (d.hands[n], weights[n]) = (h, v as u8);
+            n += there as usize;
+            v
         };
         if last == NONE {
             // a first decision: as the hand before
-            let mut before = None;
-            for &h in self.hands.iter().filter(|&&h| !holds(h, turn)) {
-                let there = context::THERE + 18 + before.is_some() as usize;
-                before = one(&mut self.c, self.file, h, there, context::WEIGHT + 24, before.unwrap_or(0));
+            let mut before = -1;
+            for &h in self.hands.iter().filter(|&&h| self.blank[h as usize] == -1) {
+                before = one(&mut self.c, self.file, h, context::WEIGHT + 70 + (before >= 0) as usize, before.max(0));
             }
         } else {
             let from = &self.way[last];
-            for (&h, &x) in from.hands.iter().zip(&from.goes_on).filter(|(&h, _)| !holds(h, turn)) {
-                let was = was.get(h as usize).copied().unwrap_or(-2) as i32;
-                // the solver leaves out hands below 1 %: 2.55 of 255
-                let expected = [256, 512, 614, 691, 819].iter().filter(|&&bound| x >= bound).count();
-                let there = context::THERE + 3 * expected + (was + 2).min(2) as usize;
-                let guess = (x + 128) >> 8;
-                let size = (guess >= 8) as usize + (guess >= 40) as usize + (guess >= 255) as usize;
-                let off = if was < 0 { 5 } else { (was - guess).clamp(-2, 2) + 2 } as usize;
-                one(&mut self.c, self.file, h, there, context::WEIGHT + 4 * off + size, guess);
+            for (&h, &x) in from.hands.iter().zip(&from.goes_on).filter(|(&h, _)| self.blank[h as usize] == -1) {
+                let (guess, was) = ((x + 128) >> 8, was[h as usize] as i32);
+                let was = if was < 0 { was + 2 } else { (was - guess).clamp(-2, 2) + 4 };
+                let context = context::WEIGHT + 10 * was as usize + WEIGHTS[x as usize / 64 % WEIGHTS.len()] as usize;
+                one(&mut self.c, self.file, h, context, guess);
             }
         }
+        d.hands.truncate(n);
+        self.file.get_mut(d.weights..d.weights + n).ok_or(SHORT)?.copy_from_slice(&weights[..n]);
         if C::WRITES && count as usize != d.hands.len() {
             return Err("a hand where none can be");
         }
@@ -946,109 +850,121 @@ impl<'f, C: Coder> Walk<'f, C> {
                 at += 2;
             }
             let value = |h: u16| if C::WRITES { held[h as usize] } else { 0 };
-
-            let taken: Vec<(usize, usize)> = self.taken.iter().copied().filter(|&(z, _)| self.way[z].player == player).collect();
-            let own: Vec<Taken> = taken.iter().map(|&(z, a)| Taken::new(&self.way[z], a, self.file)).collect();
-            // what this range tells about them: which, the hand, and how often it plays the action
-            let mut told: Vec<(usize, u16, f64)> = Vec::new();
-            let mut deal = take(&mut self.deal[player]);
-            let mut now = take(&mut l.ranges[player]);
-            now.resize(NC, -1);
+            let (now, deal) = (&mut l.ranges[player], &mut self.deal[player]);
             let mut back = false;
 
             // hands that the range does not have: said once for all, or for sixteen at a time
-            deal.never.iter().for_each(|&h| now[h as usize] = 0);
             if !deal.never.is_empty() && !self.c.flag(context::NEVER, C::WRITES && deal.never.iter().all(|&h| value(h) == 0)) {
                 for some in deal.never.chunks(16) {
                     if self.c.flag(context::NEVER + 1, C::WRITES && some.iter().all(|&h| value(h) == 0)) {
                         continue;
                     }
                     for &h in some {
-                        let v = self.c.number(context::NEVER + 2, value(h) as u32) as i32;
+                        let v = self.c.number(context::NEVER + 2, value(h) as i16 as i32) as u16 as i32;
                         now[h as usize] = v;
                         if v > 0 {
-                            deal.share[h as usize] = -1.0;
+                            deal.share[h as usize] = -2.0;
                             back = true;
                         }
                     }
                 }
             }
+
+            // the player's decisions since the turn card: the last one, and what its hands did at those before
+            let mut own = self.taken.iter().copied().filter(|&z| self.way[z].player == player);
+            let from = own.next().ok_or("a river without a decision before it")?;
+            let (mut last, mut before) = (from, Vec::<Known>::new());
+            for z in own {
+                let p = &self.way[last];
+                let done = |&h: &u16| {
+                    let j = p.place[h as usize] as usize;
+                    before.get(j).map_or(p.taken[j], |k| k.times(p.taken[j]))
+                };
+                (before, last) = (self.way[z].hands.iter().map(done).collect(), z);
+            }
+
+            // a hand that is not at the last of them has next to nothing, as at the turn card before
             for &h in &deal.hands {
                 let i = h as usize;
-                if holds(h, turn) {
+                if self.way[last].place[i] >= 0 {
+                    continue;
+                }
+                if self.blank[i] != -1 {
                     now[i] = -1;
                     continue;
                 }
                 let (was, share) = (now[i], deal.share[i]);
-                if own.last().is_some_and(|last| last.place[i] < 0) {
-                    // not at the player's last decision: next to nothing
-                    let size = (was + 1).min(1) + (was > 0) as i32 + (was >= 4) as i32 + (was >= 16) as i32 + (was >= 64) as i32 + (was >= 256) as i32;
-                    let of = if share < 0.0 { 0 } else if share < 0.01 { 1 } else { 2 };
-                    let guess = was.max(0);
-                    now[i] = guess + self.c.signed(context::GONE + 3 * size as usize + of, value(h) - guess);
-                    if share < 0.0 && now[i] == 0 {
-                        deal.share[i] = 0.0;
-                        back = true;
-                    }
+                let size = (was + 1).min(1) + (was > 0) as i32 + (was >= 4) as i32 + (was >= 16) as i32 + (was >= 64) as i32 + (was >= 256) as i32;
+                let of = if share < 0.0 { 0 } else if share < 0.01 { 1 } else { 2 };
+                let guess = was.max(0);
+                now[i] = (guess + self.c.number(context::GONE + 3 * size as usize + of, (value(h) - guess) as i16 as i32)) as u16 as i32;
+                if share == -1.0 && now[i] == 0 {
+                    deal.share[i] = 0.0;
+                    back = true;
+                }
+            }
+
+            // the others: their share of the deal times what they did since
+            let first = &self.kinds[turn as usize % 4].first;
+            let weights: Vec<u8> = self.way[last].hands.iter().map(|&h| self.file[self.way[from].weights + self.way[from].place[h as usize] as usize]).collect();
+            let d = &mut self.way[last];
+            if d.exact.is_empty() {
+                d.exact.resize(d.actions * d.hands.len(), -1.0);
+            }
+            let exact = &mut d.exact[d.action * d.hands.len()..];
+            for (j, &h) in d.hands.iter().enumerate() {
+                let i = h as usize;
+                let share = deal.share[i];
+                if share == 0.0 {
                     continue;
                 }
-                let like = self.kinds[turn as usize % 4].first[i];
-                if like != h && self.c.flag(context::ALIKE, C::WRITES && value(h) == now[like as usize]) {
-                    now[i] = now[like as usize];
-                    continue;
-                }
-                let left = Left::of(&own, i);
-                let v = if share < 0.0 {
-                    let weight = own.first().map_or(0.0, |first| first.weights[first.place[i] as usize] as f64 / 255.0);
-                    let most = left.known * (left.low + left.high) / 2.0 * steps;
-                    let guess = (weight * most + 0.5).floor().min(65_535.0) as i32;
-                    guess + self.c.signed(context::NEW + steps_class(most / 510.0), value(h) - guess)
-                } else {
-                    left.value(&mut self.c, share * left.known * steps, value(h))
-                };
+                let told = share > 0.0;
+                let of = if told { Known::exactly(share) } else { BYTE[weights[j] as usize] };
+                let of = if before.is_empty() { of } else { of.times(before[j]) };
+                let k = of.times(d.taken[j]);
+                let guess = whole(k.guess * steps);
+                let like = first[i] as usize;
+                let side = if told { k.side } else { 4 };
+                let context = context::LEFT + 12 * (2 * side + (like != i) as usize) + steps_class(k.width * steps);
+                // `NOTHING`: as the hand that it is alike to
+                let off = self.c.number(context, if like != i && value(h) == now[like] { NOTHING } else { (value(h) - guess) as i16 as i32 });
+                let v = if like != i && off == NOTHING { now[like] } else { (guess + off) as u16 as i32 };
                 now[i] = v;
                 if steps == 0.0 {
                     continue;
                 }
-                // what it tells
+                // what it tells: of the last decision, if that is all that was not known, or of the share
                 let part = v as f64 / steps;
-                if share < 0.0 {
-                    if left.open == 0 && left.known > 0.02 {
-                        deal.share[i] = part / left.known;
-                    } else if v == 0 && left.known * left.high > 0.5 {
+                if told {
+                    if of.side == 0 && k.side != 0 {
+                        exact[j] = (part / of.guess).min(1.0);
+                        d.taken[j] = Known::exactly(exact[j]);
+                    }
+                } else {
+                    let way = if before.is_empty() { d.taken[j] } else { before[j].times(d.taken[j]) };
+                    if way.side < 2 && way.guess > 0.02 {
+                        deal.share[i] = part / way.guess;
+                    } else if v == 0 && way.guess > 0.5 {
                         deal.share[i] = 0.0;
                     }
                     back |= deal.share[i] == 0.0;
-                } else if share > 0.0 && left.known > 0.0 {
-                    let which = match left.open {
-                        0 => left.pure,
-                        1 => Some(left.which),
-                        _ => None,
-                    };
-                    if let Some(z) = which {
-                        let exact = part / (share * left.known);
-                        told.push((z, h, if exact < 1.0 { exact } else { 1.0 }));
-                    }
                 }
-            }
-            for (z, h, exact) in told {
-                let d = &mut self.way[taken[z].0];
-                d.exact.resize(d.actions * NC, -1.0);
-                d.exact[taken[z].1 * NC + h as usize] = exact;
             }
             if back {
                 (deal.never, deal.hands) = self.hands.iter().partition(|&&h| deal.share[h as usize] == 0.0);
             }
             if !C::WRITES {
-                for &h in self.hands.iter().filter(|&&h| now[h as usize] > 0 && !holds(h, turn)) {
-                    self.file[set + h as usize / 8] |= 1 << (h % 8);
-                    self.file.get_mut(at..at + 2).ok_or(SHORT)?.copy_from_slice(&(now[h as usize] as u16).to_le_bytes());
-                    at += 2;
+                let (mut values, mut n) = ([0u8; 2 * NC], 0);
+                for &h in &deal.hands {
+                    let v = now[h as usize];
+                    values[2 * n..2 * n + 2].copy_from_slice(&(v as u16).to_le_bytes());
+                    self.file[set + h as usize / 8] |= ((v > 0) as u8) << (h % 8);
+                    n += (v > 0) as usize;
                 }
+                self.file.get_mut(at..at + 2 * n).ok_or(SHORT)?.copy_from_slice(&values[..2 * n]);
+                at += 2 * n;
             }
             self.at = at;
-            self.deal[player] = deal;
-            l.ranges[player] = now;
         }
         self.lines[line] = l;
         Ok(())
@@ -1167,6 +1083,16 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn a_fold_loses_what_the_solver_writes() {
+        for paid in [0.0, 0.5, 1.0, 2.5, 7.25, 22.0, 97.375, 200.0, 4.0 / 3.0, 10.0 / 7.0, 6.1] {
+            for best in i16::MIN..=i16::MAX {
+                let lost = crate::postflop::encode_loss(best as f32 / 64.0 + paid);
+                assert_eq!(by_fold(best as i32, (paid * 64.0 * 4096.0) as i32), lost as i32, "best {best}, paid {paid}");
+            }
+        }
     }
 
     #[test]
