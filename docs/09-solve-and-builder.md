@@ -40,7 +40,7 @@ wasm-bindgen を使わない（crate取得が不要）。JSがWASMメモリにf3
 `{req, type, ...}` を送ると、同じ `req` で `REPLY[type]`（`ready`・`created`・`run-done`・…）か `error` が1回返る。`run` は途中で `progress {done,total,exploit}` を送る。型は `protocol.ts` だけに書き、Worker（`src/workers/solver.worker.ts` → `lib/solve/host.ts`）と `SolverClient`・`IcmClient`（共通の `SolverRpc`）の両方がそれを import する。クライアントは `REPLY` と違う種類の返事を受け取らない。
 
 - 読み込み: `new Worker(new URL("../../workers/solver.worker.ts", import.meta.url))`（`flop.worker.ts` と同じ）。Worker は `/_next/static/chunks/` に置かれるので、`.wasm` は自分の場所からではなく `withBase("/wasm/tessera_solver.wasm")`（ビルド時の basePath）で取る。
-- **動かなくなった Worker には頼まない**: スクリプトが届かなかった Worker は、エラーを 1 回出したあと、何を頼んでも黙ったままになる。`SolverRpc` は `ended` になり、待っているものも後から頼むものも、すぐ失敗にする。次の計算は新しい Worker で始める（リバーの `riverSolver.ts`、Solve の `useSolveRun.ts`、ICM。フロップを読む `loader.ts` も同じ）。2026-12-24 までは、電波が一瞬切れて Worker が届かないと、読み込み直すまで「計算中」「読み込み中」のままだった。
+- **動かなくなった Worker には頼まない**: スクリプトが届かなかった Worker は、エラーを 1 回出したあと、何を頼んでも黙ったままになる。`SolverRpc` は `ended` になり、待っているものも後から頼むものも、すぐ失敗にする。Worker に渡すファイルを先に読むとき（ICM のエクイティの表）は `unlessEnded` で待つ。ファイルが届くまで、Worker の失敗を知らせられないため。次の計算は新しい Worker で始める（リバーの `riverSolver.ts`、Solve の `useSolveRun.ts`、ICM。フロップを読む `loader.ts` も同じ）。2026-12-24 までは、電波が一瞬切れて Worker が届かないと、読み込み直すまで「計算中」「読み込み中」のままだった。
 - オフライン: bundle された Worker のファイルはどのページの HTML にも出てこないので、`scripts/prepare-static-export.mjs` の `workerFiles()` が書き出しから見つけて `sw.js` の `PRECACHE` に入れる（見つからなければビルドが落ちる）。
 
 - `run`: `chunk` 反復ごとにイベントループへ戻る（`cancel` を受け付け、UIが固まらない）。`restartAt`（その反復で平均を取り直す）、`target`（exploitabilityがこれを下回ったら早期終了）、`checkEvery`（exploitabilityを測る間隔。測定は反復より重いので間引く）。
