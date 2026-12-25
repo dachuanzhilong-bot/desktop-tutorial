@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { failNextWorker } from "./network";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -51,6 +52,37 @@ test.describe("ICM push/fold", () => {
     await page.getByTestId("icm-view-3").click();
     await expect(page.getByTestId("icm-facing-0")).toBeVisible();
     await expect(page.getByTestId("icm-facing-2")).toBeVisible();
+  });
+
+  test("a result whose inputs have changed says so, until they are the same again", async ({ page }) => {
+    await page.goto("/icm/");
+    await page.getByTestId("icm-quick-hu").click();
+    await page.getByTestId("icm-acc-fast").click();
+    await page.getByTestId("icm-run").click();
+    await expect(page.getByTestId("icm-result")).toBeVisible({ timeout: 60_000 });
+    const note = page.getByTestId("result-of-before");
+    await expect(note).toHaveCount(0);
+    await page.getByTestId("icm-ante").fill("0.5");
+    await expect(note).toContainText("変える前");
+    await page.getByTestId("icm-ante").fill("0");
+    await expect(note).toHaveCount(0);
+    await page.getByTestId("icm-n-3").click();
+    await expect(note).toBeVisible();
+  });
+
+  test.describe("a worker whose script did not arrive", () => {
+    test.use({ serviceWorkers: "block" });
+
+    test("says so, and the next try solves", async ({ page }) => {
+      await page.goto("/icm/");
+      await page.getByTestId("icm-quick-hu").click();
+      await page.getByTestId("icm-acc-fast").click();
+      await failNextWorker(page);
+      await page.getByTestId("icm-run").click();
+      await expect(page.getByRole("alert").filter({ hasText: "worker error" })).toBeVisible();
+      await page.getByTestId("icm-run").click();
+      await expect(page.getByTestId("icm-result")).toBeVisible({ timeout: 60_000 });
+    });
   });
 
   test("keeps the setup between visits", async ({ page }) => {

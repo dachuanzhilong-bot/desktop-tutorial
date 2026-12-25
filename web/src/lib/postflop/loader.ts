@@ -93,7 +93,10 @@ function flopWorker(): Worker | null {
       if (e.data.bytes) w.resolve(e.data.bytes);
       else w.reject(new Error(e.data.error ?? "worker error"));
     };
+    // it answers nothing any more (its script did not arrive): these files are fetched here, the next one by a new worker
     worker.onerror = () => {
+      worker?.terminate();
+      worker = undefined;
       for (const w of waiting.values()) w.reject(new Error("worker error"));
       waiting.clear();
     };

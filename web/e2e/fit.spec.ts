@@ -119,8 +119,9 @@ test("the names of the practice modes break between words, not inside one", asyn
 });
 
 /**
- * The chips whose amount something else covers (what a tap on its left end, middle and right end would hit). Every amount
- * is measured as long as "13.5", so the answer does not depend on the hands that were dealt.
+ * The chips whose amount something else covers (what a tap on its left end, middle and right end would hit), or whose
+ * amount is broken over two lines. Every amount is measured as long as "13.5", so the answer does not depend on the hands
+ * that were dealt.
  */
 const coveredChips = (page: Page) =>
   page.locator('[data-testid^="bet-"]').evaluateAll((chips) => {
@@ -130,6 +131,7 @@ const coveredChips = (page: Page) =>
       const range = document.createRange();
       range.selectNodeContents(c.lastChild!);
       const r = range.getBoundingClientRect();
+      if (r.height > 1.5 * parseFloat(getComputedStyle(c).lineHeight)) return true;
       return [r.left + 1, (r.left + r.right) / 2, r.right - 1].some((x) => !c.contains(document.elementFromPoint(x, (r.top + r.bottom) / 2)));
     });
     chips.forEach((c, i) => (c.lastChild!.textContent = amounts[i]));
@@ -196,6 +198,130 @@ test("pre-flop practice: the chips are readable before and after the answer, and
   for (const s of await seats.all()) expect(await lines(s), await s.innerText()).toBe(1);
 });
 
+/** the room a page gets on a phone: an iPhone in Safari and an Android phone in Chrome, with the browser's bars */
+const PHONES = [
+  ["iPhone SE", 375, 553],
+  ["iPhone 13 mini", 375, 629],
+  ["iPhone 15", 393, 659],
+  ["narrow Android phone", 360, 668],
+] as const;
+
+/** what of an open question needs scrolling, and what on its table lies over something else */
+const questionFaults = (page: Page) =>
+  page.evaluate(() => {
+    const out: string[] = [];
+    const tooTall = document.documentElement.scrollHeight - window.innerHeight;
+    if (tooTall > 0) out.push(`the page is ${tooTall}px taller than the screen`);
+    for (const b of document.querySelectorAll('[data-testid^="action-"]')) {
+      const r = b.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) out.push(`the answer ${b.textContent} is not on the screen`);
+    }
+    // the cards (faces and backs) and the texts of the table; a text's box is taller than its letters: 3px do not count
+    const table = document.querySelector(".felt")!;
+    const edge = table.getBoundingClientRect();
+    const pieces: { name: string; el: Element; r: DOMRect }[] = [];
+    for (const el of table.querySelectorAll("*")) {
+      const text = [...el.childNodes].filter((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim());
+      const cardBack = el.matches("span[aria-hidden]") && getComputedStyle(el).backgroundImage.startsWith("repeating");
+      if (el.matches("[role=img]") || cardBack) pieces.push({ name: el.getAttribute("aria-label") ?? "a card back", el, r: el.getBoundingClientRect() });
+      else if (text.length && !el.closest("[role=img]")) {
+        const range = document.createRange();
+        range.setStartBefore(text[0]);
+        range.setEndAfter(text[text.length - 1]);
+        const r = range.getBoundingClientRect();
+        if (r.height > 2 * parseFloat(getComputedStyle(el).fontSize)) out.push(`"${el.textContent}" is broken over two lines`);
+        pieces.push({ name: `"${el.textContent}"`, el, r });
+      }
+    }
+    // (the card backs of the top seats stand out over the rail)
+    for (const p of pieces) if (p.name !== "a card back" && p.r.width && (p.r.left < edge.left || p.r.right > edge.right || p.r.top < edge.top || p.r.bottom > edge.bottom)) out.push(`${p.name} leaves the table`);
+    pieces.forEach((a, i) => {
+      for (const b of pieces.slice(i + 1)) {
+        if (a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        if (x > 3 && y > 3) out.push(`${a.name} and ${b.name} lie over each other`);
+      }
+    });
+    return out;
+  });
+
+/** once the new chips and last actions are in place (they come after the old ones have faded out) */
+async function nothingWrong(faults: () => Promise<string[]>, message: string) {
+  await new Promise((done) => setTimeout(done, 500));
+  await expect.poll(faults, { message, timeout: 3_000 }).toEqual([]);
+}
+
+for (const [phone, width, height] of PHONES) {
+  test(`post-flop practice, ${phone}: every answer is on the screen, nothing on the table is covered`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height });
+    await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb&flop=0");
+    await page.getByTestId("street-0").click(); // turn and river: up to four answers
+    await page.getByTestId("start-practice").click();
+    const answers = page.locator('[data-testid^="action-"]');
+    let four = 0;
+    let bets = 0;
+    for (let i = 0; i < 30 && (four < 2 || bets < 2); i++) {
+      await expect(answers.first()).toBeVisible({ timeout: 25_000 });
+      await nothingWrong(() => questionFaults(page), `question ${i}`);
+      if ((await answers.count()) >= 4) four++;
+      if (await page.locator('[data-testid^="post-bet-"]').count()) bets++;
+      await answers.first().click();
+      await page.getByTestId("next-hand").click();
+    }
+    expect([four, bets].map((n) => n >= 2), "questions with four answers, and with a bet on the table").toEqual([true, true]);
+  });
+
+  test(`pre-flop practice, ${phone}: every answer is on the screen, nothing on the table is covered`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width, height });
+    for (const players of [2, 6, 9]) {
+      await page.goto("/practice/");
+      await page.getByTestId(`table-${players}`).click();
+      await page.getByTestId("start-practice").click();
+      const answers = page.locator('[data-testid^="action-"]');
+      let four = 0;
+      for (let i = 0; i < 40 && four < 1; i++) {
+        await expect(answers.first()).toBeVisible({ timeout: 25_000 });
+        await nothingWrong(async () => [...(await questionFaults(page)), ...(await coveredChips(page))], `${players} players, question ${i}`);
+        if ((await answers.count()) >= 4) four++;
+        await answers.first().click();
+        await page.getByTestId("next-hand").click();
+      }
+      expect(four, `${players} players: a question with four answers`).toBe(1);
+    }
+  });
+}
+
+test("Study opens at its top on a low screen; its line of actions shows the end, in a row of its own", async ({ page }) => {
+  for (const [width, height] of [[375, 553], [852, 393]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/study/#d=100&p=F-F-F-R2.5-R11-F-R25.5"); // nine items in the row: wider than both screens
+    const line = page.locator("nav:has([aria-current=step]) ol");
+    await expect(line.getByRole("listitem")).toHaveCount(9);
+    // (the row itself can be below the screen)
+    const end = () =>
+      line.evaluate((row) => {
+        const r = row.getBoundingClientRect();
+        const now = row.querySelector("[aria-current=step]")!.getBoundingClientRect();
+        return { scrolls: row.scrollWidth > row.clientWidth && row.scrollLeft > 0, shown: now.left >= r.left && now.right <= r.right };
+      });
+    expect(await end(), `the row at ${width}px`).toEqual({ scrolls: true, shown: true });
+    expect(await page.evaluate(() => window.scrollY), `the page at ${width} x ${height}`).toBe(0);
+    // a step further in the line: the row follows, the page stays where the user is
+    await page.evaluate(() => window.scrollTo(0, 120));
+    const y = await page.evaluate(() => window.scrollY);
+    await page.getByTestId("next-3").evaluate((b: HTMLElement) => b.click());
+    await expect(line.getByRole("listitem")).toHaveCount(10);
+    expect(await end(), `the row after a step at ${width}px`).toEqual({ scrolls: true, shown: true });
+    expect(await page.evaluate(() => window.scrollY), `after a step at ${width} x ${height}`).toBe(y);
+    await page.goto("about:blank");
+  }
+});
+
 test("the counts above the practice table stay on one line, after many hands too", async ({ page }) => {
   await page.goto("/practice/");
   await page.getByTestId("start-practice").click();
@@ -245,6 +371,12 @@ test("one-line texts keep to one line: a long saved name is cut, the chips of a 
   await expect(name).toContainText("UTGのオープンに対する");
   expect(await lines(name)).toBe(1);
   expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  // the question before it is deleted, on a narrow phone: no word is broken
+  await page.setViewportSize({ width: 360, height: 668 });
+  const row = page.getByTestId("saved-ranges").getByRole("listitem");
+  await row.getByTestId("delete").click();
+  for (const text of ["削除しますか？", "削除する", "やめる"]) expect(await lines(row.getByText(text, { exact: true })), text).toBe(1);
+  await page.setViewportSize({ width: 390, height: 844 });
 
   await page.goto("/study/");
   const chips = page.getByRole("button", { name: "ペア", exact: true }).locator("xpath=..").getByRole("button");

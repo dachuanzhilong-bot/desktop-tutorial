@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { DeleteButton } from "@/components/DeleteButton";
 import { IconUndo } from "@/components/icons";
 import { RangeCells } from "@/components/ranges/RangeCells";
 import { SolveTabs } from "@/components/solve/SolveTabs";
@@ -335,7 +336,7 @@ export default function BuilderPage() {
             {saved.map((r) => {
               const rr = parseRange(r.text).range;
               return (
-                <li key={r.id} className="flex items-center gap-3 rounded-control bg-surface-2 p-2">
+                <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-control bg-surface-2 p-2">
                   <div className="w-14 shrink-0">
                     <RangeCells value={rr} bare ariaLabel={r.name} />
                   </div>
@@ -346,16 +347,13 @@ export default function BuilderPage() {
                   <button type="button" onClick={() => apply(rr)} className="min-h-tap rounded-control border border-line px-3 text-sm font-semibold">
                     {t("builder.load")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
+                  <DeleteButton
+                    onDelete={async () => {
                       await getRepo().deleteRange(r.id);
                       refresh();
                     }}
                     className="min-h-tap rounded-control px-2 text-sm text-muted"
-                  >
-                    {t("builder.delete")}
-                  </button>
+                  />
                 </li>
               );
             })}

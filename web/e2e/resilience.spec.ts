@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 
 // Error boundaries, 404 and the offline notice: the app must never end on a blank screen.
 
@@ -74,9 +75,9 @@ test("a database connection the browser has dropped is opened again: what is sav
   await expect(page.getByTestId("saved-ranges").getByText("after the loss")).toBeVisible();
 });
 
-test("a save that fails is told on the screen, until one succeeds", async ({ page }) => {
-  // a full disk: the request succeeds, and the browser aborts the transaction when it is to be written out
-  await page.addInitScript(() => {
+/** the disk can be filled: a request then succeeds, and the browser aborts the transaction when it is to be written out */
+const diskCanBeFull = (page: Page) =>
+  page.addInitScript(() => {
     const w = window as unknown as { diskFull?: boolean };
     for (const name of ["add", "put"] as const) {
       const real = IDBObjectStore.prototype[name];
@@ -87,19 +88,45 @@ test("a save that fails is told on the screen, until one succeeds", async ({ pag
       };
     }
   });
+const fillDisk = (page: Page, full: boolean) => page.evaluate((full) => void ((window as unknown as { diskFull?: boolean }).diskFull = full), full);
+
+test("a save that fails is told on the screen, until one succeeds", async ({ page }) => {
+  await diskCanBeFull(page);
   await page.goto("/builder/");
   await page.getByTestId("range-text").fill("AA,KK");
   await page.getByTestId("range-import").click();
   const banner = page.getByTestId("save-banner");
-  await page.evaluate(() => void ((window as unknown as { diskFull?: boolean }).diskFull = true));
+  await fillDisk(page, true);
   await page.getByTestId("range-save").click();
   await expect(banner).toBeVisible();
   await expect(banner).toContainText("保存できませんでした");
   await expect(page.getByTestId("saved-ranges").getByRole("listitem")).toHaveCount(0);
-  await page.evaluate(() => void ((window as unknown as { diskFull?: boolean }).diskFull = false));
+  await fillDisk(page, false);
   await page.getByTestId("range-save").click();
   await expect(page.getByTestId("saved-ranges").getByRole("listitem")).toHaveCount(1);
   await expect(banner).toHaveCount(0);
+});
+
+test("the notice for a failed save stays in view where the page is scrolled: after an answer, and further down", async ({ page }) => {
+  await diskCanBeFull(page);
+  await page.setViewportSize({ width: 375, height: 553 });
+  await page.goto("/practice/");
+  await page.getByTestId("start-practice").click();
+  await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+  await fillDisk(page, true);
+  await page.locator('[data-testid^="action-"]').first().click();
+  const banner = page.getByTestId("save-banner");
+  await expect(banner).toBeVisible();
+  const readable = () =>
+    banner.evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      const inside = r.top >= 0 && r.bottom <= window.innerHeight;
+      return inside && [0.1, 0.5, 0.9].every((x) => e.contains(document.elementFromPoint(r.left + r.width * x, (r.top + r.bottom) / 2)));
+    });
+  await expect.poll(readable, { message: "after the answer" }).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(50);
+  await expect.poll(readable, { message: "at the end of the page" }).toBe(true);
 });
 
 const ROUTES = ["/", "/practice/", "/study/", "/study/postflop/", "/study/report/", "/analyze/", "/solve/", "/icm/", "/builder/", "/stats/", "/settings/", "/glossary/", "/roadmap/"];

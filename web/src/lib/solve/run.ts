@@ -10,7 +10,7 @@ import { cardText } from "../postflop/combos";
 import type { PfFlop } from "../postflop/decode";
 import type { SavedSolve } from "../storage/types";
 import type { Progress } from "./client";
-import { fullConfig } from "./form";
+import { fullConfig, INITIAL_FORM } from "./form";
 import type { SolveForm } from "./form";
 
 export type Phase = "idle" | "building" | "running" | "done" | "locking";
@@ -36,6 +36,8 @@ export interface SolveRun {
   nodes: number;
   error: string | null;
   result: SolveResult | null;
+  /** the inputs the run was started with (what the fields say may have changed since): the result is saved with them */
+  form: SolveForm;
   /** the node of the result on screen (exported node id) */
   viewNode: number;
   /** solver tree node id -> the seat locked there */
@@ -46,10 +48,10 @@ export interface SolveRun {
   note: string;
 }
 
-export const INITIAL_RUN: SolveRun = { phase: "idle", progress: null, lastExploit: null, nodes: 0, error: null, result: null, viewNode: 0, locks: new Map(), savedId: null, note: "" };
+export const INITIAL_RUN: SolveRun = { phase: "idle", progress: null, lastExploit: null, nodes: 0, error: null, result: null, form: INITIAL_FORM, viewNode: 0, locks: new Map(), savedId: null, note: "" };
 
 export type RunAction =
-  | { type: "start" }
+  | { type: "start"; form: SolveForm }
   | { type: "built"; nodes: number }
   | { type: "progress"; progress: Progress }
   | { type: "finished"; result: SolveResult }
@@ -71,7 +73,7 @@ export const isBusy = (p: Phase) => p === "building" || p === "running" || p ===
 export function runReducer(s: SolveRun, a: RunAction): SolveRun {
   switch (a.type) {
     case "start":
-      return { ...s, error: null, note: "", savedId: null, result: null, locks: new Map(), progress: null, lastExploit: null, phase: "building" };
+      return { ...s, form: a.form, error: null, note: "", savedId: null, result: null, locks: new Map(), progress: null, lastExploit: null, phase: "building" };
     case "built":
       return { ...s, nodes: a.nodes, phase: "running" };
     case "progress":
@@ -103,7 +105,7 @@ export function runReducer(s: SolveRun, a: RunAction): SolveRun {
   }
 }
 
-/** the record a result is saved as (IndexedDB `solves`); without a name it is called after the board and the seats */
+/** the record a result is saved as (IndexedDB `solves`), with the inputs of its run; without a name it is called after the board and the seats */
 export function savedSolveOf(form: SolveForm, result: SolveResult, id: string, ts: number): SavedSolve {
   const auto = `${form.board.map((c) => cardText(c)).join(" ")} · ${form.oopName} vs ${form.ipName}`;
   return {

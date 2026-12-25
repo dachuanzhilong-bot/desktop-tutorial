@@ -13,29 +13,34 @@ const CHUNK = 150;
 
 /**
  * A river backend on one solver connection (`rpc`): one river at a time (the module runs one solve at a time), the tree
- * destroyed after its export. `rpc` is made on the first solve.
+ * destroyed after its export. `rpc` makes the connection: for the first solve, and again after one that failed, whose
+ * worker may answer nothing any more (its script did not arrive) or hold the memory of what it could not finish.
  */
 export function rpcRiverBackend(rpc: () => SolverRpc): RiverBackend {
   let conn: SolverRpc | null = null;
-  let ready: Promise<unknown> | null = null;
+  let ready: Promise<unknown> = Promise.resolve();
   let queue: Promise<unknown> = Promise.resolve();
   const start = () => {
-    conn ??= rpc();
-    ready ??= conn.call({ type: "init" });
-    ready.catch(() => (ready = null));
-    return conn;
+    if (conn && !conn.ended) return conn;
+    const c = (conn = rpc());
+    ready = c.call({ type: "init" });
+    ready.catch(() => c.terminate());
+    return c;
   };
   const one = async (job: RiverJob, onProgress?: (done: number, total: number) => void) => {
     const c = start();
-    await ready;
-    const { handle } = await c.call({ type: "create", cfg: job.cfg, board: job.board, r0: job.r0, r1: job.r1, update: job.update });
     try {
+      await ready;
+      const { handle } = await c.call({ type: "create", cfg: job.cfg, board: job.board, r0: job.r0, r1: job.r1, update: job.update });
       // one exploitability measure at the end only (an export measures it as well)
       await c.call({ type: "run", handle, iterations: job.iterations, chunk: CHUNK, restartAt: job.restartAt, target: 0, checkEvery: job.iterations }, [], onProgress && ((p) => onProgress(p.done, p.total)));
       // every line of the river tree (min_reach 0): a line's presence does not depend on the solve
-      return (await c.call({ type: "export", handle, minReach: 0 })).bytes;
-    } finally {
-      await c.call({ type: "destroy", handle }).catch(() => {});
+      const { bytes } = await c.call({ type: "export", handle, minReach: 0 });
+      await c.call({ type: "destroy", handle });
+      return bytes;
+    } catch (e) {
+      c.terminate();
+      throw e;
     }
   };
   return {

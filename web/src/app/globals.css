@@ -120,9 +120,31 @@
   --radius-sheet: 1.5rem;
 }
 
+/* ------------------------------------------------------------------ the edges of the screen */
+/* What the device covers when the app was opened from an iPhone's Home Screen: the status bar, the home indicator, and
+   the sides of a turned phone (app/layout.tsx asks for the whole screen). 0 in a browser tab. docs/12 */
+:root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+/* a screen with little height: a small phone with the browser's bars */
+@custom-variant low (@media (max-height: 36rem));
+/* a practice table with less height than its parts take at their normal size (.play-table) */
+@custom-variant short {
+  @container preflop-table (height < 18rem) {
+    @slot;
+  }
+  @container postflop-table (height < 23rem) {
+    @slot;
+  }
+}
+
 /* ------------------------------------------------------------------ base */
 html {
   font-size: calc(16px * var(--text-scale, 1));
+  scroll-padding-top: var(--safe-t);
   -webkit-text-size-adjust: 100%;
   accent-color: var(--accent);
   scrollbar-color: var(--line) transparent;
@@ -133,6 +155,7 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   min-height: 100dvh;
+  padding: 0 var(--safe-r) 0 var(--safe-l);
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   font-variant-numeric: tabular-nums;
@@ -203,8 +226,15 @@ dialog::backdrop {
   box-shadow: 0 0 0 100vmax rgb(4 10 8 / 0.6);
 }
 
-.safe-b {
-  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+/* behind the status bar, whose letters are always white ("black-translucent"): what scrolls up goes under this strip, not
+   through the clock. As dark as the dark theme, in the light theme too. */
+.status-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 45;
+  height: var(--safe-t);
+  background: #0b1311;
+  pointer-events: none;
 }
 .sr-only-live {
   position: absolute;
@@ -320,6 +350,25 @@ dialog::backdrop {
   background: radial-gradient(120% 120% at 50% 40%, var(--felt-1), var(--felt-2) 70%);
   box-shadow: inset 0 0 0 3px var(--rail), inset 0 0 0 5px var(--rail-hi), inset 0 10px 40px rgb(0 0 0 / 0.35);
 }
+/* A question of the practice fills the screen (practice/Session.tsx, postflop/PostSession.tsx). The table is as tall as
+   its shape wants (--tall: height per width), but on a low screen it gives way, down to --least, so that every answer is
+   in view without scrolling. Below it there is always room for two rows of answers: the table keeps its size while the
+   others act, and from question to question. */
+.play {
+  container-type: inline-size;
+}
+.play-table {
+  display: flex;
+  flex: 1 0 var(--least);
+  max-height: calc(100cqw * var(--tall));
+}
+.play-answers {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end; /* a single row stays where the thumb is */
+  /* whose turn it is (1.25rem), two rows of buttons (4rem each, 0.875rem apart), the tip (1rem), and what is between them */
+  min-height: 12.625rem;
+}
 
 /* suit colours (four-colour deck is the default; two-colour switches via data attr on the card) */
 .card[data-deck="4"] [data-suit="s"] { color: var(--suit-s); }
@@ -375,7 +424,7 @@ dialog::backdrop {
 /* popover tooltips for glossary terms */
 [popover].tip {
   position: fixed;
-  inset: auto 12px max(16px, env(safe-area-inset-bottom)) 12px;
+  inset: auto 12px max(16px, var(--safe-b)) 12px;
   margin: 0 auto;
   max-width: 28rem;
   width: auto;

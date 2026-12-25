@@ -221,7 +221,18 @@ function Analyze({ store }: { store: SolutionStore }) {
         <h2 className="font-bold">{t("analyze.import")}</h2>
         <label className="flex min-h-tap-lg cursor-pointer items-center justify-center rounded-control bg-accent px-4 font-bold text-accent-ink focus-within:outline focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--focus)]">
           {t("analyze.pickFiles")}
-          <input type="file" multiple accept=".txt,text/plain" data-testid="hh-file" className="sr-only" onChange={(e) => onFiles(e.target.files)} disabled={!!busy} />
+          <input
+            type="file"
+            multiple
+            accept=".txt,text/plain"
+            data-testid="hh-file"
+            className="sr-only"
+            onChange={(e) => {
+              void onFiles(e.target.files);
+              e.target.value = ""; // the same file chosen again (it grows while playing) is a change only then
+            }}
+            disabled={!!busy}
+          />
         </label>
         <details>
           <summary className="min-h-tap cursor-pointer text-sm font-semibold">{t("analyze.paste")}</summary>

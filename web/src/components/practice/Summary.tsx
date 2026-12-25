@@ -11,7 +11,7 @@ export function SessionSummary({ results, onAgain, onExit }: { results: Result[]
   const s = sessionStats(results);
   const max = Math.max(1, ...Object.values(s.byGrade));
   return (
-    <div className="mx-auto max-w-md space-y-5" data-testid="summary">
+    <div className="mx-auto w-full max-w-md space-y-5" data-testid="summary">
       <header className="text-center">
         <h1 className="text-2xl font-extrabold">{t("practice.summary")}</h1>
         <p className="mt-3 text-sm text-muted">{t("practice.total")}</p>

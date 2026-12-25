@@ -10,6 +10,8 @@ import type { NodeSolution } from "./types";
 interface Ctx {
   /** the solution of the selected stack depth (the previous one stays until the next has loaded) */
   store: SolutionStore | null;
+  /** the same, but null until what is selected has loaded: for a drill, which keeps the solution it begins with */
+  chosen: SolutionStore | null;
   error: string | null;
   retry: () => void;
   /** depth the user selected (store.manifest.stack may lag behind while it loads) */
@@ -37,6 +39,7 @@ interface Ctx {
 }
 const SolutionContext = createContext<Ctx>({
   store: null,
+  chosen: null,
   error: null,
   retry: () => {},
   depth: DEFAULT_DEPTH,
@@ -109,6 +112,7 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
   const current = outcome?.key === key ? outcome : null;
   const loading = !current;
   const error = current?.error ?? null;
+  const chosen = current && !error ? store : null;
 
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
   const setDepth = useCallback((d: number) => set({ depth: d }), [set]);
@@ -117,8 +121,8 @@ export function SolutionProvider({ children }: { children: ReactNode }) {
   const setGame = useCallback((g: Game) => set({ game: gameOf(g) }), [set]);
   const setSolution = useCallback((id: string) => set({ depth: depthOf(id), rake: rakeOf(id), players: playersOf(id), game: gameOfId(id) }), [set]);
   const value = useMemo(
-    () => ({ store, error, retry, depth, rake, players, game, loading, setDepth, setRake, setTable, setGame, setSolution, getStore, storeFor }),
-    [store, error, retry, depth, rake, players, game, loading, setDepth, setRake, setTable, setGame, setSolution, getStore, storeFor],
+    () => ({ store, chosen, error, retry, depth, rake, players, game, loading, setDepth, setRake, setTable, setGame, setSolution, getStore, storeFor }),
+    [store, chosen, error, retry, depth, rake, players, game, loading, setDepth, setRake, setTable, setGame, setSolution, getStore, storeFor],
   );
   return <SolutionContext.Provider value={value}>{children}</SolutionContext.Provider>;
 }

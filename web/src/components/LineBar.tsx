@@ -8,8 +8,10 @@ import { useSettings } from "@/lib/settings";
 export function LineBar({ steps, players, currentLabel, onJump }: { steps: Step[]; players: string[]; currentLabel: string; onJump: (nodeId: number) => void }) {
   const { t } = useSettings();
   const ref = useRef<HTMLOListElement>(null);
+  // the end of the line in view; only the row moves (scrollIntoView moved the page too on a low screen)
   useEffect(() => {
-    ref.current?.lastElementChild?.scrollIntoView({ inline: "end", block: "nearest" });
+    const row = ref.current;
+    if (row) row.scrollLeft = row.scrollWidth;
   }, [steps.length]);
   return (
     <nav aria-label={t("study.line")}>

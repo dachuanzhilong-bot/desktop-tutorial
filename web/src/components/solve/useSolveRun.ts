@@ -5,6 +5,8 @@ import { useSettings } from "@/lib/settings";
 import { SolverClient } from "@/lib/solve/client";
 import type { Exported, Progress, RunResult } from "@/lib/solve/client";
 import type { SolveInput } from "@/lib/solve/config";
+import { fullConfig } from "@/lib/solve/form";
+import type { SolveForm } from "@/lib/solve/form";
 import { INITIAL_RUN, runReducer } from "@/lib/solve/run";
 import type { SolveResult } from "@/lib/solve/run";
 
@@ -22,19 +24,23 @@ export function useSolveRun() {
 
   useEffect(() => () => clientRef.current?.terminate(), []);
 
-  const getClient = () => (clientRef.current ??= new SolverClient());
+  const getClient = () => (clientRef.current && !clientRef.current.ended ? clientRef.current : (clientRef.current = new SolverClient()));
   const onProgress = (progress: Progress) => dispatch({ type: "progress", progress });
   const failure = (e: unknown) => t("solve.error", { msg: e instanceof Error ? e.message : String(e) });
 
-  const start = async (input: SolveInput, iterations: number, target: number) => {
-    dispatch({ type: "start" });
+  /** solve what the form asks for; `ranges` are its two texts, parsed */
+  const start = async (form: SolveForm, ranges: SolveInput["ranges"]) => {
+    const { board, iterations, target } = form;
+    dispatch({ type: "start", form });
     try {
       const c = getClient();
       await c.init();
-      dispatch({ type: "built", nodes: await c.create(input) });
+      dispatch({ type: "built", nodes: await c.create({ board, cfg: fullConfig(form), ranges }) });
       const r = await c.run({ iterations, restartAt: Math.floor(iterations * 0.5), target, onProgress });
       dispatch({ type: "finished", result: toResult(await c.export(0.004), r) });
     } catch (e) {
+      // the next one gets a new worker: this one may answer nothing any more, or hold the memory of what it could not solve
+      clientRef.current?.terminate();
       dispatch({ type: "failed", error: failure(e) });
     }
   };
