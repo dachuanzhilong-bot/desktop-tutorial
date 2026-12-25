@@ -5,7 +5,8 @@
 #
 #   bash solver/scripts/pc-g2.sh
 #
-# 1 フロップ 約 1〜2 時間（3 つで 4〜6 時間の見込み）。止まったら同じコマンドで続きから。メモリは 1 フロップ 約 8 GB。
+# 時間はリバーの解き直しでほぼ決まる（N = 1,000 で、1,200 反復ほど解くのと同じ）。メモリは解くときと同じくらい（docs/14 §27）。
+# 止まったら同じコマンドで続きから。
 # 環境変数（どれも省略できる）: SOLVE_THREADS（既定 nproc）、OUT_DIR（既定 out）、NO_PUSH=1（結果を送らない）、
 #   SPECS（"フロップ番号 反復数 G1" の並び。既定は下）、AVG_RESTART（既定 500）、N（既定 1000）、
 #   EXTRA_ARGS（measure_exploit に渡す引数。既定 "--half --resolve-half"。サイズは --postflop の index.json の bets で、既定は出荷データの plan）、
@@ -48,6 +49,7 @@ report() {
 trap report EXIT
 
 echo "ビルド中..."
+export RUSTFLAGS="${RUSTFLAGS--C target-cpu=native}" # pc.sh と同じ
 cargo build --release --bin measure_exploit || exit 1
 # 出荷済みのプリフロップ解を展開する。--pre は 100bb。40bb のシナリオは、その隣の cash6max-40bb を読む
 bash scripts/pc-pre.sh "$out_dir" 100 40 || exit 1
@@ -60,7 +62,7 @@ while [ $# -ge 3 ]; do
   # shellcheck disable=SC2086 # EXTRA_ARGS is a list of arguments
   ./target/release/measure_exploit --all-cards-solve --resolve-river "$n" --dealt \
     --pre "$pre" --scenario "$scenario" --only-flop "$fi" --iters "$it" --avg-restart "$avg_restart" --river-average \
-    --solve-threads "$threads" --checkpoint "$out_dir/g2/$scenario-$fi" --checkpoint-every 100 --out "$jsonl" $extra 2>&1 | tee -a "$out_dir/g2-$fi.log"
+    --solve-threads "$threads" --checkpoint "$out_dir/g2/$scenario-$fi" --checkpoint-every 500 --out "$jsonl" $extra 2>&1 | tee -a "$out_dir/g2-$fi.log"
   rc=${PIPESTATUS[0]}
   if [ "$rc" -ne 0 ]; then
     echo "flop #$fi が終了コード $rc で止まりました。同じコマンドをもう一度実行すると、続きから回します。"

@@ -115,3 +115,9 @@ export function draftOf(s: SolveForm): SolveDraft {
 
 /** the solver's configuration: the sizes with the pot and stack of the fields */
 export const fullConfig = (s: SolveForm): SolveConfig => ({ ...s.cfg, pot: potOf(s), stack: stackOf(s) });
+
+/** do both ask the solver the same question (whatever the accuracy and the names)? */
+export function sameQuestion(a: SolveForm, b: SolveForm): boolean {
+  const question = (s: SolveForm) => JSON.stringify([s.board, s.oopText, s.ipText, fullConfig(s)]);
+  return question(a) === question(b);
+}

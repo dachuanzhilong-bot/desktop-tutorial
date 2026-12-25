@@ -14,6 +14,7 @@
 //! (same scenario, flop, sizes, tree, seed, update and iterations) is already in `--out` is skipped, so the command can
 //! be run again after a stop.  Memory: regrets + strategy sums of the whole tree (printed before the solve).
 //! `--half` keeps the river's in 16 bits (`SolverOptions::half_from` 2, REFACTOR_PLAN 4-4; `"rows":"16"` in the line).
+//! On a tree of every card, cards that are mirror images of each other in the suits are solved once (`SolverOptions::fold_suits`).
 use std::io::Write;
 use std::time::Instant;
 use tessera_solver::allcards::{peak_rss_bytes, upstream_of};
@@ -73,7 +74,7 @@ fn main() {
     // gen_postflop's seed of the first flop of index.json (As 7d 2c): 11 + flop index
     let seed: u64 = num(&args, "--seed", 11);
     let update_name = arg(&args, "--update").unwrap_or_else(|| "alt-dcfr".into());
-    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: sim-cfr+, alt-cfr+ or alt-dcfr", update_name));
+    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: one of {}", update_name, Update::names()));
     let iters: u32 = num(&args, "--iters", 2000);
     let every: u32 = num(&args, "--every", 250).max(1);
     let target: f64 = num(&args, "--target", 0.0);
@@ -123,7 +124,7 @@ fn main() {
         let t0 = Instant::now();
         let tree = build_tree(&cfg, &board);
         let decisions = tree.nodes.iter().filter(|n| matches!(n.kind, PKind::Decision { .. })).count();
-        let opts = SolverOptions { avg_on_demand_from: 2, threads, update, half_from: if half { 2 } else { 3 }, ..Default::default() };
+        let opts = SolverOptions { avg_on_demand_from: 2, threads, update, half_from: if half { 2 } else { 3 }, fold_suits: true, ..Default::default() };
         let mut s = Solver::with_options(&tree, &ranges, opts);
         eprintln!(
             "{} {} {}: {:?}, {} nodes ({} decisions), {} x {} cards, {:.2} GB regrets + strategy sums, built in {:.1} s",

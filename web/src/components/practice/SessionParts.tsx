@@ -17,7 +17,8 @@ export function SessionTopBar({ results, onFinish }: { results: Result[]; onFini
       <button type="button" aria-label={t("practice.finish")} onClick={onFinish} data-testid="finish" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
         <IconX width={20} height={20} />
       </button>
-      <div className="flex flex-1 items-center justify-center gap-2 whitespace-nowrap text-xs font-bold min-[380px]:gap-4 min-[380px]:text-sm" aria-live="polite">
+      {/* on one line as long as there is room for it: all the bar but the button, up to half the page's edge */}
+      <div className="flex max-w-[calc(100%-2.75rem)] flex-[1_0_auto] flex-wrap items-center justify-center gap-x-2 whitespace-nowrap text-xs font-bold min-[380px]:gap-x-4 min-[380px]:text-sm" aria-live="polite">
         <span data-testid="hands-count">
           {t("practice.hands")} <span className="text-base">{stats.n}</span>
         </span>
@@ -30,7 +31,20 @@ export function SessionTopBar({ results, onFinish }: { results: Result[]; onFini
         </span>
       </div>
       {/* as wide as the button, so that the counts are centred; gives way when they need the room */}
-      <span className="w-11" />
+      <span className="-mx-2 w-15" />
+    </div>
+  );
+}
+
+/** in place of the table: the question's data could not be loaded (no connection, and not opened on this device before) */
+export function DrillFailed({ onRetry }: { onRetry: () => void }) {
+  const { t } = useSettings();
+  return (
+    <div role="alert" className="rounded-card border border-line bg-surface p-5 text-center" data-testid="drill-failed">
+      <p className="mb-3 font-bold">{t("common.error")}</p>
+      <button type="button" onClick={onRetry} className="min-h-tap-lg rounded-control bg-accent px-6 font-bold text-accent-ink">
+        {t("common.retry")}
+      </button>
     </div>
   );
 }

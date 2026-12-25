@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 // "Add to home screen" on the home screen: one tap on Android / Chrome, the share-menu steps on iOS Safari.
+const ANDROID_CHROME = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
 const IPHONE_SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
 
 test.beforeEach(async ({ context }) => {
@@ -26,6 +27,9 @@ async function chromeSaysInstallable(page: Page) {
 }
 
 test.describe("install card", () => {
+  // the WebKit run is an iPhone: there the card is on the home screen from the start (its own test below)
+  test.use({ userAgent: ANDROID_CHROME });
+
   test("Android / Chrome: one tap opens the install dialog, then the card goes away", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("install-card")).toHaveCount(0);
@@ -73,4 +77,23 @@ test.describe("install card", () => {
     await chromeSaysInstallable(page);
     await expect(page.getByTestId("install-card")).toHaveCount(0);
   });
+});
+
+test("the installed app asks the browser to keep its data when the device runs low on space; a tab does not", async ({ browser }) => {
+  for (const installed of [true, false]) {
+    const ctx = await browser.newContext({ userAgent: IPHONE_SAFARI, viewport: { width: 390, height: 844 } });
+    await ctx.addInitScript((on) => {
+      localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true }));
+      const w = window as unknown as { __asked: number };
+      w.__asked = 0;
+      // Safari says so on `navigator` when the app was opened from the home screen
+      if (on) Object.defineProperty(navigator, "standalone", { value: true });
+      navigator.storage.persist = async () => ++w.__asked > 0;
+    }, installed);
+    const page = await ctx.newPage();
+    await page.goto("/");
+    await expect(page.locator("main[data-ready=true]")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __asked: number }).__asked)).toBe(installed ? 1 : 0);
+    await ctx.close();
+  }
 });

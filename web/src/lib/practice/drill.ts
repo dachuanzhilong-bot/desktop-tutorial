@@ -9,13 +9,14 @@
  *      │                asking ──answer (a click, a key or the time limit)──▶ answered
  *      └──load── answered / handEnd   (next: the same hand goes on, or a new one is dealt)
  *   loading ──empty──▶ empty                  any phase with answers ──finish──▶ summary ──again──▶ loading
+ *   loading ──failed─▶ failed ──load──▶ loading   (the round could not be loaded: no connection)
  *
  * Time comes in with the actions (`now`, milliseconds of one clock), so the reducer is pure and tests fix it.
  */
 import type { Judgement, Question } from "./engine";
 import type { Result } from "./session";
 
-export type DrillPhase = "loading" | "animating" | "asking" | "answered" | "handEnd" | "summary" | "empty";
+export type DrillPhase = "loading" | "animating" | "asking" | "answered" | "handEnd" | "summary" | "empty" | "failed";
 export type DrillPane = "result" | "explain";
 
 /** what the reducer needs from the game's answer: the judgement; the rest goes along untouched */
@@ -57,6 +58,7 @@ export type DrillAction<Round, Step, O extends AnswerOutcome> =
   | { type: "load" }
   | { type: "loaded"; round: Round; steps: Step[]; question: Question | null }
   | { type: "empty" }
+  | { type: "failed" }
   | { type: "tick"; now: number }
   | { type: "hint"; index: number }
   | { type: "answer"; choice: number; outcome: O; timeout: boolean; now: number }
@@ -70,10 +72,14 @@ export type DrillAction<Round, Step, O extends AnswerOutcome> =
  * the time taken, known only once the session has settled the answer). `next` gets that settled answer as well.
  */
 export interface DrillAdapter<Round, Step, O extends AnswerOutcome> {
-  /** the next question (a new hand), or null when none can be found ("empty") */
+  /** the next question (a new hand), or null when none can be found ("empty"); it throws when the data cannot be loaded ("failed") */
   start(): Promise<Round | null>;
+  /** load what the next `start` needs, while the question before it is on the table (asked at every question; optional) */
+  prepare?(): void;
   /** the steps the table plays before the question */
   steps(round: Round): Step[];
+  /** how long the table waits before it shows this step (milliseconds) */
+  pace(step: Step): number;
   /** the hero's question at the end of the steps, or null when the hand ends there */
   question(round: Round): Question | null;
   /** grade an answer and work out where it leads (pure: no saving, no sound) */
@@ -87,6 +93,9 @@ export interface DrillAdapter<Round, Step, O extends AnswerOutcome> {
   /** save the settled answer (the screen does not wait for it) */
   record(round: Round, answer: Answered<O>): void;
 }
+
+/** the pace of a step that moves no chips (a fold, a check): up to eight of them came before a question, half a second each */
+export const QUICK_MS = 130;
 
 export function initDrill<Round, Step, O extends AnswerOutcome>(): DrillState<Round, Step, O> {
   return { phase: "loading", round: null, steps: [], question: null, shown: 0, answer: null, results: [], pane: "result", hint: { used: false, index: null }, askedAt: 0 };
@@ -104,6 +113,8 @@ export function drillReducer<Round, Step, O extends AnswerOutcome>(s: DrillState
       return { ...s, phase: "animating", round: a.round, steps: a.steps, question: a.question, shown: 0, answer: null, pane: "result" };
     case "empty":
       return { ...s, phase: "empty" };
+    case "failed":
+      return s.phase === "loading" ? { ...s, phase: "failed" } : s;
     case "tick":
       if (s.phase !== "animating") return s;
       if (s.shown < s.steps.length) return { ...s, shown: s.shown + 1 };

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { appDbReady } from "./appDb";
+import { tooWide } from "./layout";
 
 /** the rating on the stats screen (REFACTOR_PLAN 5-9, docs/17 G9) */
 
@@ -69,7 +70,7 @@ test.describe("rating", () => {
     const top = await card.boundingBox();
     const summary = await page.getByText("平均スコア", { exact: true }).first().boundingBox();
     expect(top && summary && top.y < summary.y).toBe(true);
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
   });
 

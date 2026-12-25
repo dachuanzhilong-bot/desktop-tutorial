@@ -21,10 +21,10 @@ export function RangeField({ label, text, onText, saved, testId }: { label: stri
     setChoice(id);
     if (id.startsWith("preset:")) {
       const p = RANGE_PRESETS.find((x) => x.id === id.slice(7));
-      if (p && store) {
-        const r = await presetRange(store, p);
-        if (r) onText(formatRange(r));
-      }
+      const r = p && store ? await presetRange(store, p).catch(() => undefined) : undefined;
+      if (r) onText(formatRange(r));
+      // it did not load (no connection): not shown as chosen, so that it can be chosen again
+      else setChoice((now) => (now === id ? "" : now));
     } else if (id.startsWith("saved:")) {
       const r = saved.find((x) => x.id === id.slice(6));
       if (r) onText(r.text);

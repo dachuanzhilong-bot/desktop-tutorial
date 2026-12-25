@@ -172,7 +172,7 @@ describe("9 players: seats 7 (SB) and 8 (BB) post the blinds", () => {
 });
 
 describe("table layout (components/PokerTable.tsx): seats from their number, the hero at the bottom", () => {
-  it("6 seats sit exactly where the 6-seat table put them", () => {
+  it("6 seats sit exactly where the 6-seat table put them (but for the hero's chips)", () => {
     const old = (k: number) => {
       const a = (90 + k * 60) * (Math.PI / 180);
       return { x: 50 + 41 * Math.cos(a), y: 44 + 33 * Math.sin(a) };
@@ -180,7 +180,7 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     tableLayout(6).forEach((p, k) => {
       expect(p.x).toBe(old(k).x);
       expect(p.y).toBe(old(k).y);
-      if (k === 0) expect([p.betX, p.betY]).toEqual([72, 62]);
+      if (k === 0) expect([p.betX, p.betY]).toEqual([72, 86]); // beside its box; [72, 62] was on the box of seat 5
       // the seat across from the hero: its chips beside it (next test)
       else if (k === 3) expect([p.betX, p.betY]).toEqual([p.x + 17, p.y + 5]);
       else expect([p.betX, p.betY]).toEqual([50 + (p.x - 50) * 0.55, 42 + (p.y - 42) * 0.55]);
@@ -194,7 +194,7 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     expect(Math.abs(p.betY - p.y)).toBeLessThanOrEqual(6); // at the height of the box
   });
 
-  it.each([2, 9])("%i seats: one spot per seat, the hero at the bottom centre, the others clockwise and evenly spaced", (n) => {
+  it.each([2, 8, 9, 10])("%i seats: one spot per seat, the hero at the bottom centre, the others clockwise and (but for 9 seats) evenly spaced", (n) => {
     const layout = tableLayout(n);
     expect(layout).toHaveLength(n);
     expect(layout[0].x).toBeCloseTo(50);
@@ -202,17 +202,85 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     const angles = layout.map((p) => Math.atan2((p.y - 44) / 33, (p.x - 50) / 41));
     for (let k = 1; k < n; k++) {
       const step = (((angles[k] - angles[k - 1]) * 180) / Math.PI + 360) % 360;
-      expect(step).toBeCloseTo(360 / n);
+      // 9 seats have spots of their own (next tests): clockwise, and none far from the even step of 40 degrees
+      if (n === 9) expect(Math.abs(step - 40), `seat ${k}: ${step}`).toBeLessThan(30);
+      else expect(step).toBeCloseTo(360 / n);
     }
     // no two seats on the same spot
     expect(new Set(layout.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size).toBe(n);
   });
 
+  it("9 seats: the two sides mirror each other", () => {
+    const layout = tableLayout(9);
+    for (let k = 1; k < 9; k++) expect([layout[9 - k].x, layout[9 - k].y, layout[9 - k].betX, layout[9 - k].betY]).toEqual([100 - layout[k].x, layout[k].y, 100 - layout[k].betX, layout[k].betY]);
+  });
+
+  /** what components/PokerTable.tsx draws, in px [width, height]; the last action with the space above it */
+  const COMPACT = { backs: [42, 28], hero: [87, 59], box: [50, 32], said: [52, 12, 3.5], chips: [50, 20], pot: [52, 42, 0.4] };
+  const REGULAR = { backs: [58, 40], hero: [87, 59], box: [58, 40], said: [56, 13, 3.5], chips: [59, 20], pot: [52, 42, 0.36] };
+  /** above the result of an answer */
+  const SMALL = { ...COMPACT, hero: [68, 48] };
+  /**
+   * What lies over what on a table: each seat has its card backs (none when it has folded), its box and perhaps its last
+   * action, centred on its spot one above the other; the hero the hole cards instead of the backs; the chips lie on their
+   * own spots; the pot is in the middle. At 2 and 6 seats the boxes are larger, and long chips may touch the edge of their
+   * own seat's box or cards, not its texts.
+   */
+  it.each([
+    [9, "an iPhone SE in Safari", 343, 267, COMPACT],
+    [9, "iPhones 375px wide", 343, 300, COMPACT],
+    [9, "iPhones 393px wide", 361, 316, COMPACT],
+    [9, "phones 360px wide", 328, 287, COMPACT],
+    ...[2, 6].flatMap(
+      (n) =>
+        [
+          [n, "an iPhone SE in Safari", 343, 267, COMPACT],
+          [n, "iPhones 375px wide", 343, 300, REGULAR],
+          [n, "iPhones 393px wide", 361, 316, REGULAR],
+          [n, "phones 360px wide", 328, 287, COMPACT],
+          [n, "the result of an answer", 272, 238, SMALL],
+        ] as [number, string, number, number, typeof COMPACT][],
+    ),
+  ])("%i seats on %s (a table of %i x %i): no box, card, last action or chips lie over another", (n, _, w, h, px) => {
+    type Box = { what: string; l: number; t: number; r: number; b: number };
+    const box = (what: string, cx: number, t: number, [bw, bh]: number[]): Box => ({ what, l: cx - bw / 2, r: cx + bw / 2, t, b: t + bh });
+    const seat = (k: number, said: boolean, folded = false): Box[] => {
+      const p = tableLayout(n)[k];
+      const cx = (p.x / 100) * w;
+      const [cards, gap] = k ? [px.backs, 2] : [px.hero, 4];
+      const name = folded ? 0 : cards[1] + gap;
+      const height = name + px.box[1] + (said ? px.said[1] + px.said[2] + 1.5 : 0);
+      const t = (p.y / 100) * h - height / 2;
+      return [
+        ...(folded ? [] : [box(`cards of ${k}`, cx, t, cards)]),
+        box(`box of ${k}`, cx, t + name, px.box),
+        ...(said ? [box(`last action of ${k}`, cx, t + name + px.box[1] + px.said[2], px.said)] : []),
+      ];
+    };
+    const chips = tableLayout(n).map((p, k) => box(`chips of ${k}`, (p.betX / 100) * w, (p.betY / 100) * h - px.chips[1] / 2, px.chips));
+    const pot = box("pot", w / 2, px.pot[2] * h - px.pot[1] / 2, px.pot);
+    const own = (a: Box, b: Box) => n < 9 && b.what === `chips of ${a.what.match(/\d$/)}` && !a.what.startsWith("last");
+    const over = (a: Box, b: Box) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > (own(a, b) ? 8 : 2) && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
+    const faults = new Set<string>();
+    const check = (as: Box[], bs: Box[]) => as.forEach((a) => bs.forEach((b) => over(a, b) && faults.add(`${a.what} / ${b.what}`)));
+    // (a seat that has folded: its box and the word lie higher; the hero answers, so it has not)
+    const looks = (k: number) => [seat(k, false), seat(k, true), ...(k ? [seat(k, false, true), seat(k, true, true)] : [])];
+    for (let k = 0; k < n; k++)
+      for (const a of looks(k)) {
+        for (let j = k + 1; j < n; j++) for (const b of looks(j)) check(a, b);
+        // (a seat's own chips are gone when it folds)
+        check(a, [...chips.filter((_, j) => j !== k || a.some((x) => x.what.startsWith("cards"))), pot]);
+        for (const b of a.filter((x) => !x.what.startsWith("cards"))) if (b.l < 0 || b.r > w || b.b > h) faults.add(`${b.what} leaves the table`);
+      }
+    chips.forEach((c, k) => check([c], [...chips.slice(k + 1), pot]));
+    expect([...faults]).toEqual([]);
+  });
+
   it("9 seats: the hero's chips sit between the hole cards and the pot, away from every other seat", () => {
     const layout = tableLayout(9);
-    expect([layout[0].betX, layout[0].betY]).toEqual([50, 55]);
-    // beside the hole cards (where 6 seats put them) is where the seat after the hero sits at 9 seats
-    expect(Math.hypot(layout[8].x - 72, layout[8].y - 62)).toBeLessThan(10);
+    expect([layout[0].betX, layout[0].betY]).toEqual([50, 52.5]);
+    // beside the hole cards is where the chips of the seat before the hero lie at 9 seats
+    expect(Math.hypot(layout[8].betX - 72, layout[8].betY - 62)).toBeLessThan(10);
     for (const p of layout.slice(1)) expect(Math.hypot(p.x - layout[0].betX, p.y - layout[0].betY), `${p.x},${p.y}`).toBeGreaterThan(20);
   });
 

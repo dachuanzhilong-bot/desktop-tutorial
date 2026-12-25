@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
+import { DeleteButton } from "@/components/DeleteButton";
 import { IconUndo } from "@/components/icons";
 import { RangeCells } from "@/components/ranges/RangeCells";
 import { SolveTabs } from "@/components/solve/SolveTabs";
@@ -335,7 +336,7 @@ export default function BuilderPage() {
             {saved.map((r) => {
               const rr = parseRange(r.text).range;
               return (
-                <li key={r.id} className="flex items-center gap-3 rounded-control bg-surface-2 p-2">
+                <li key={r.id} className="flex flex-wrap items-center gap-3 rounded-control bg-surface-2 p-2">
                   <div className="w-14 shrink-0">
                     <RangeCells value={rr} bare ariaLabel={r.name} />
                   </div>
@@ -346,16 +347,13 @@ export default function BuilderPage() {
                   <button type="button" onClick={() => apply(rr)} className="min-h-tap rounded-control border border-line px-3 text-sm font-semibold">
                     {t("builder.load")}
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
+                  <DeleteButton
+                    onDelete={async () => {
                       await getRepo().deleteRange(r.id);
                       refresh();
                     }}
                     className="min-h-tap rounded-control px-2 text-sm text-muted"
-                  >
-                    {t("builder.delete")}
-                  </button>
+                  />
                 </li>
               );
             })}
@@ -365,7 +363,7 @@ export default function BuilderPage() {
 
       <section className="space-y-2 rounded-card border border-line bg-surface p-4" aria-label={t("builder.use")}>
         <h2 className="font-bold">{t("builder.use")}</h2>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid upto-cols-2 gap-2 text-sm [--col-min:8.75rem]">
           <button type="button" data-testid="use-oop" disabled={combos <= 0} onClick={() => use("oop")} className="min-h-tap-lg rounded-control border border-accent font-bold text-accent-text disabled:opacity-50">
             {t("builder.useOop")}
           </button>

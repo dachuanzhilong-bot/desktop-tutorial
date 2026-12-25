@@ -9,6 +9,7 @@ import { edgeTone, KIND_ACTION, useEdgeText } from "@/components/postflop/edge";
 import { TurnReport } from "@/components/postflop/TurnReport";
 import { CurveChart, Histogram } from "@/components/Charts";
 import { EvCompare } from "@/components/EvCompare";
+import { TableBox } from "@/components/TableBox";
 import { Term } from "@/components/Term";
 import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { classInfo } from "@/lib/poker/hands";
@@ -21,7 +22,7 @@ import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
 import { EQ_BANDS, equityHistogram, evCurve, inEqBand } from "@/lib/postflop/distribution";
 import { comboStats } from "@/lib/postflop/practice";
-import { contextAt, EdgeLabel, labelEdge, stepsTo } from "@/lib/postflop/replay";
+import { cardsNote, contextAt, EdgeLabel, labelEdge, lineReach, stepsTo } from "@/lib/postflop/replay";
 import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
 import { fmtBB } from "@/lib/solution/tree";
@@ -95,6 +96,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   const node: PfNode = flop.nodes[Math.min(nodeId, flop.nodes.length - 1)];
   const ctx = useMemo(() => (flop && node ? contextAt(flop, node.id) : null), [flop, node]);
   const steps = useMemo(() => (flop && node ? stepsTo(flop, node.id) : []), [flop, node]);
+  const reach = lineReach(flop, node.id);
   const d: DenseNode | null = useMemo(() => (node ? dense(node) : null), [node]);
   const sol = useMemo(() => (node && d ? toClassSolution(node.id, d) : null), [node, d]);
 
@@ -137,6 +139,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   }, [onNode]);
 
 
+  const note = cardsNote(flop);
   const seatName = (a: number) => (a === 0 ? oopName : ipName);
   const nodeEnded = (code: number) => (code === -1 ? t("pf.end.fold") : code === -3 ? t("pf.end.showdown") : code === -4 ? t("pf.end.allin") : t("pf.end.pruned"));
 
@@ -209,11 +212,11 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   {seatName(node.actor)} · {t(node.actor === 0 ? "pf.oop" : "pf.ip")}
                   {ctx.toCall > 0 ? ` · ${t("pf.toCall", { n: fmtBB(ctx.toCall) })}` : ""}
                 </h2>
-                <span className="text-xs text-muted">
-                  {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
+                <span className="text-xs text-muted" data-testid="pf-reach">
+                  {t("study.reach")} {(reach * 100).toFixed(reach < 0.01 ? 2 : 1)}%
                 </span>
               </div>
-              <div className="action-bar grid gap-2" {...barProps(bar)}>
+              <div className="action-bar gap-2" {...barProps(bar)}>
                 {node.edges.map((e, i) => {
                   const can = e.code >= 0;
                   return (
@@ -227,7 +230,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                       className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"
                       data-k={actions[i]?.tone}
                     >
-                      <span className="text-sm font-extrabold">{actions[i]?.label}</span>
+                      <span className="break-keep text-sm font-extrabold">{actions[i]?.label}</span>
                       <span className="text-xs font-semibold opacity-95">{mix[i] !== undefined ? `${(mix[i] * 100).toFixed(1)}%` : "…"}</span>
                       {!can && <span className="text-[0.62rem] opacity-90">{nodeEnded(e.code)}</span>}
                     </button>
@@ -239,7 +242,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
 
           {node.type === "decision" && sol && d && (
             <>
-              <div role="tablist" aria-label={t("study.modeLabel")} className="grid grid-cols-4 gap-1 rounded-card bg-surface p-1">
+              <div role="tablist" aria-label={t("study.modeLabel")} className="grid even-cols-4 gap-1 rounded-card bg-surface p-1">
                 {MODES.map((md) => (
                   <button key={md} role="tab" type="button" aria-selected={mode === md} onClick={() => setMode(md)} className={`min-h-tap rounded-control text-sm font-bold ${mode === md ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
                     {t(`study.mode.${md}` as Key)}
@@ -335,7 +338,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
           )}
       {river?.last && node.street === 2 && <RiverStatus last={river.last} />}
       {flop.version === 3 && node.street === 2 && <ApproxNote testId="river-approx">{t("pf.riverApprox", { n: RIVER_ITERATIONS.toLocaleString() })}</ApproxNote>}
-      <ApproxNote>{t(flop.version === 3 ? "pf.approxAll" : "pf.approx")}</ApproxNote>
+      {note && <ApproxNote>{t(note)}</ApproxNote>}
     </>
   );
 }
@@ -424,23 +427,24 @@ export function ComboPanel({ cls, node, d, actions, board }: { cls: number; node
         </p>
       )}
       <p className="mb-2 text-xs text-muted">{t("pf.comboHint")}</p>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[18rem] text-sm">
+      {/* narrow columns (short heads, the EV under the frequency), so that a phone shows the four actions of a bet */}
+      <TableBox className="-mx-2 px-0.5">
+        <table className="w-full whitespace-nowrap text-sm">
           <thead>
-            <tr className="text-left text-xs text-muted">
-              <th className="pb-1 font-semibold" scope="col">
+            <tr className="align-bottom text-xs text-muted [&>th]:pb-1 [&>th]:font-semibold">
+              <th className="text-left" scope="col">
                 {t("pf.combos")}
               </th>
-              <th className="pb-1 text-right font-semibold" scope="col">
-                {t("study.weight")}
+              <th className="pl-1 text-right" scope="col" aria-label={t("study.weight")}>
+                {t("pf.col.weight")}
               </th>
               {actions.map((a, i) => (
-                <th key={i} className="pb-1 text-right font-semibold" scope="col">
+                <th key={i} className="whitespace-normal break-keep pl-1 text-right" scope="col">
                   {a.label}
                 </th>
               ))}
-              <th className="pb-1 text-right font-semibold" scope="col">
-                {t("study.equity")}
+              <th className="pl-1 text-right" scope="col" aria-label={t("study.equity")}>
+                {t("pf.col.equity")}
               </th>
             </tr>
           </thead>
@@ -463,20 +467,20 @@ export function ComboPanel({ cls, node, d, actions, board }: { cls: number; node
                       </span>
                     )}
                   </th>
-                  <td className="text-right tabular-nums">{Math.round(w * 100)}%</td>
+                  <td className="pl-1 text-right tabular-nums">{Math.round(w * 100)}</td>
                   {actions.map((_, a) => (
-                    <td key={a} className="whitespace-nowrap pl-1 text-right tabular-nums">
+                    <td key={a} className="pl-1 text-right tabular-nums">
                       <b>{w > 0 ? Math.round(d.freq[a * NC + h] * 100) : "–"}</b>
-                      {w > 0 && <span className="ml-1 text-xs text-muted">{d.ev[a * NC + h].toFixed(1)}</span>}
+                      {w > 0 && <span className="block text-xs text-muted">{d.ev[a * NC + h].toFixed(1)}</span>}
                     </td>
                   ))}
-                  <td className="text-right tabular-nums">{w > 0 ? `${(d.eq[h] * 100).toFixed(0)}%` : "–"}</td>
+                  <td className="pl-1 text-right tabular-nums">{w > 0 ? (d.eq[h] * 100).toFixed(0) : "–"}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </TableBox>
       {shown !== null && node.type === "decision" && node.data && (
         <>
           <EvCompare stats={comboStats(node, shown)} actions={actions} title={t("evc.titleCombo", { combo: cardText(COMBOS[shown].c1) + cardText(COMBOS[shown].c2) })} />

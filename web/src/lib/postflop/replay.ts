@@ -61,6 +61,53 @@ export function contextAt(flop: PfFlop, id: number): NodeContext {
   return { board, pot: potNow, streetInv, toCall, potNow };
 }
 
+/** a street that is over: what was done on it, from the first bet on (nothing: both players checked) */
+export interface PastStreet {
+  street: number;
+  moves: { actor: 0 | 1; label: EdgeLabel }[];
+}
+
+/**
+ * The streets before the one of node `id`. The table shows only the moves of the street that is played, so these are
+ * what a question has to tell besides. (A check before a bet is not named: the bet of the player in position tells it.)
+ */
+export function pastStreets(flop: PfFlop, id: number): PastStreet[] {
+  const out: PastStreet[] = [];
+  let moves: PastStreet["moves"] = [];
+  for (const { node, edgeIndex } of stepsTo(flop, id)) {
+    if (node.type === "chance") {
+      out.push({ street: node.street, moves });
+      moves = [];
+      continue;
+    }
+    const label = labelEdge(flop, node.id, edgeIndex);
+    if (label.key !== "check") moves.push({ actor: node.actor as 0 | 1, label });
+  }
+  return out;
+}
+
+/** the cards dealt at a chance node, each as likely: those of the file, or every live card where the river is solved on the device */
+const dealt = (n: PfNode): number => (n.riverStart ? live(n) : n.edges.length);
+/** the cards not on the board at a chance node (`street`: the one that ends there) */
+const live = (n: PfNode): number => 49 - n.street;
+const chancesBefore = (flop: PfFlop, id: number): PfNode[] => pathTo(flop, id).filter((n) => n.type === "chance" && n.id !== id);
+
+/** how many boards the line to `id` can have, each as likely: 1 on the flop, 49 on the turn, 49 x 48 on the river */
+export const boardsTo = (flop: PfFlop, id: number): number => chancesBefore(flop, id).reduce((x, n) => x * dealt(n), 1);
+
+/**
+ * How often the line to `id` is played on its own board. A node's `reach` (docs/03) is the chance of the line and of
+ * these very cards: with every turn card in the file, 1/49 of the line's own on the turn and 1/2352 on the river. That is
+ * not the number to pick practice spots by or to show. (A card in a player's hand is not dealt: the last factor.)
+ */
+export const lineReach = (flop: PfFlop, id: number): number => Math.min(1, chancesBefore(flop, id).reduce((r, n) => (r * dealt(n) * live(n)) / (live(n) - 4), flop.nodes[id].reach));
+
+/**
+ * The text about the cards a solution was worked out over: all of them (the shipped flops), a sample of them (a flop or a
+ * turn solved on the Solve screen), or null where none was to come (a river solved there).
+ */
+export const cardsNote = (flop: PfFlop) => (flop.version === 3 ? "pf.approxAll" : flop.board.length < 5 ? "pf.approx" : null);
+
 export interface EdgeLabel {
   /** i18n-free key: fold | check | call | bet | raise | allin */
   key: "fold" | "check" | "call" | "bet" | "raise" | "allin";

@@ -19,8 +19,6 @@ export type { DrillAdapter } from "./drill";
 export interface DrillOptions<Round, Step, O extends AnswerOutcome> {
   /** seconds per decision, 0 = off; when it runs out the adapter's `timeout` answer is given */
   timer: number;
-  /** milliseconds per step of the animation */
-  stepMs: number;
   /** play the steps at once */
   reduceMotion: boolean;
   /** "finish" with no answers given leaves at once */
@@ -46,10 +44,16 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
     return live.current;
   }, []);
 
-  /** wait for a round and put it on the table (or "empty") */
+  /** wait for a round and put it on the table (or "empty", or "failed" when its data cannot be loaded) */
   const deal = useCallback(
     async (get: () => Promise<Round | null>) => {
-      const round = await get();
+      let round: Round | null;
+      try {
+        round = await get();
+      } catch {
+        send({ type: "failed" });
+        return;
+      }
       if (!round) send({ type: "empty" });
       else send({ type: "loaded", round, steps: ad.current.steps(round), question: ad.current.question(round) });
     },
@@ -63,13 +67,18 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
 
   // the animation of the steps, then the question (or the end of the hand)
   const { phase, shown, steps, round, question } = state;
-  const { timer, stepMs, reduceMotion } = opts;
+  const { timer, reduceMotion } = opts;
   useEffect(() => {
     if (phase !== "animating" || !round) return;
     const done = shown >= steps.length;
-    const id = window.setTimeout(() => send({ type: "tick", now: performance.now() }), done || reduceMotion ? 0 : stepMs);
+    const id = window.setTimeout(() => send({ type: "tick", now: performance.now() }), done || reduceMotion ? 0 : ad.current.pace(steps[shown]));
     return () => window.clearTimeout(id);
-  }, [phase, shown, steps, round, reduceMotion, stepMs, send]);
+  }, [phase, shown, steps, round, reduceMotion, send, ad]);
+
+  // while the hero thinks: what the next question needs
+  useEffect(() => {
+    if (phase === "asking") ad.current.prepare?.();
+  }, [phase, ad]);
 
   const choose = useCallback(
     (choice: number, timeout = false) => {
@@ -91,14 +100,16 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
     return () => window.clearTimeout(id);
   }, [phase, timer, question, round, choose, ad]);
 
+  /** go on from an answer or the end of a hand; after "failed", the same once more (its round and answer are still there) */
   const next = useCallback(async () => {
     const s = live.current;
-    if (s.phase !== "answered" && s.phase !== "handEnd") return;
+    if (s.phase !== "answered" && s.phase !== "handEnd" && s.phase !== "failed") return;
     if (op.current.handOff?.(s)) return;
     const a = ad.current;
     send({ type: "load" });
     const { round: r, answer } = s;
-    if (s.phase === "answered" && r && answer) await deal(async () => (await a.next(r, answer)) ?? a.start());
+    // no answer on the table: the first question, or a hand that ended without one
+    if (r && answer) await deal(async () => (await a.next(r, answer)) ?? a.start());
     else await deal(() => a.start());
   }, [send, deal, ad, op]);
 
@@ -134,7 +145,7 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
           e.preventDefault();
           choose(keys[k]);
         }
-      } else if (s.phase === "answered" || s.phase === "handEnd") {
+      } else if (s.phase === "answered" || s.phase === "handEnd" || s.phase === "failed") {
         if (NEXT_KEYS.has(k)) {
           e.preventDefault();
           void next();

@@ -21,6 +21,7 @@
 - ポストフロップ: シナリオ × フロップのファイル 1 つごとに 1 つ。`/postflop/index.json` の `build["<scenario>/<flopIndex>"]`（`stats` と同じキー）。
 - ローダーと Service Worker は、解のファイルを `?b=<build>` 付きの URL で取得・キャッシュする。キャッシュは URL 全体で照合されるので、別の世代のファイルが混ざらない。`index.json` 自体にはクエリを付けない。
 - Service Worker（`web/public/sw.js`）は解データを版なしの `tessera-data` に入れ、アプリ本体（`tessera-core-<VERSION>-<BUILD>`、デプロイごとに替わる）とは分ける。`?b=` 付きの URL は中身が変わらないので cache-first、2 つの `index.json` は network-first。新しい SW の activate 時に、ネットワークから取った `index.json` に無い `build` のエントリだけを消す（取れなければ何も消さない）。アプリを更新しても、開いたフロップはオフラインで開ける（`e2e/offline.spec.ts`）。
+- アプリ本体（全ページと、その JS・CSS）は、**全部そろったときだけ**新しい版に替わる（2026-12-24）。途中で電波が切れたら、今の版とそのキャッシュが残り、ブラウザが次に調べたときにやり直す。前は、足りないファイルがあっても替わり、電波の無いところで開けないページができた。
 - 2 つの `index.json` はアプリのビルドに取り込まれる（`lib/solution/catalog.ts` の `SOLUTIONS`、`lib/postflop/loader.ts` の `PF_INDEX`）。`data.validate.test.ts` が「`build` が実ファイルのハッシュと一致する」を検査する。
 
 ## manifest.json
@@ -158,10 +159,11 @@ node × nNodes (DFS順):
 
 - **v2 との違いは 3 点だけ**: version が 3、ノードの種類 2（リバー開始点）がある、street 2（リバー）のノードが無い。決定ノードとターンのチャンスノードのバイト列は、同じ解から書いた v2 と同じ（子の番号を除く。テスト `v3_round_trip`）。ターンのチャンスノードは 49 枚すべての辺を持つ（低い到達で書かないターンは code -2）。決定ノードの辺がリバー開始点を指すときは、その番号（≥0）。書かないリバー開始点は v2 と同じく -2。ノード数は u16 のまま（SRP の As7d2c で 838。`min_reach` 0 で全部書いても決定 約 2,700 + リバー開始点 1,323 で 65,535 に遠い）。
 - **到達レンジの定義**: そのリバー開始点に来たときの各プレイヤーの到達。開始時のレンジ（ボードと重なるコンボは 0）× そのラインでの自分の戦略（フロップ・ターンの平均戦略）の積で、ターンのカードを含むコンボは 0。**リバーのカードはまだ配っていない**ので、カード r のリバーを解くときは r を含むコンボを 0 にする（リバーのカードで変わるのはこのブロックだけなので、リバー開始点ごとに 1 組で足りる）。ソルバーの walk が運ぶ値とビット単位で同じ計算（`postflop.rs` の `river_starts`、`allcards.rs` の `upstream_river_starts`。テスト `upstream_ranges_are_the_ranges_of_the_resolve` が、`resolve_river` の解き直しで各リバーに入るレンジと全カードでビット一致することを確かめる）。相手の信念の更新は、相手の到達レンジそのものに含まれている（端末はこの 2 本から、リバーの開始時のポット・スタックで解く）。
+- **eq**: ターンのノードは残りの全リバー、フロップのノードは全ランアウト（1,176 通り）で数えた、手ごとの正確なエクイティ（REFACTOR_PLAN 6-1・6-2、[14](14-postflop-all-cards.md) §27-7）。2026-12-24 より前に書いたファイルのフロップのノードは 80 通りの標本の値（標準で 3.4 ポイントずれる）なので、梱包の前に `flop_equity` が直す。表示用の数字で、解いた戦略と EV には使わない。
 - **量子化**: プレイヤーごとに最大値 `scale` で割って 0..65535 に丸める（線形、`round(r / scale × 65535)`）。0 に丸まったコンボは bitmap に入れない。誤差はコンボごとに `scale / 131070` 以下。既存の `weight`（u8、0.01 未満を捨てる）は低い到達のラインで粗すぎるので使わない（[14](14-postflop-all-cards.md) §3）。1,326 幅の u16 を密に書く案とサイズを比べ、bitmap + u16 にした（[14](14-postflop-all-cards.md) §10）。
-- **reach**: 決定ノードとリバー開始点は v2 と同じ定義（両者のレンジとカードの確率を含む、そのラインが起きる確率）。v2 のチャンスノードは常に 1.0。
+- **reach**: 決定ノードとリバー開始点は v2 と同じ定義（両者のレンジとカードの確率を含む、そのラインが起きる確率）。v2 のチャンスノードは常に 1.0。**アプリが使うのは、配ったカードの確率を除いた値** `lineReach`（`web/src/lib/postflop/replay.ts`。「このボードでこのラインになる割合」）: スポット練習の出題（1% 以上のライン。ラインは割合の平方根で、カードは均等に選ぶ）と、Study の「この展開になる確率」。reach のままだと、全カードの解ではターンが 1/49、リバーが 1/2352 になる（そのため 3-3-7 から 2026-12-24 まで、スポット練習で「リバー」は 1 問も出ず、「ターン」が出るのも 252 フロップ中 22 だけだった）。
 - **書き出す範囲（`min_reach`）**: v3 では「**配ったカードを条件にした到達**」（`reach / そこまでのカードの確率`。ターンのノードならそのターンのカードが出たときにそのラインに来る確率）で判定する（既定 0.4%）。v2 の判定（カード込みの到達）のままだと、ターンが 49 枚になると 1 枚あたりの到達が 1/49 になり、ほぼ全部落ちる（テスト `v3_min_reach_is_conditional_on_the_cards`）。リバー開始点も同じ条件つきの到達で判定する。
-- **読み込み**: Rust は `measure.rs` の `parse_tsp1`（v2・v3 両方。`FileNode::ranges`、`QRange::dense`）、web は `lib/postflop/decode.ts` の `decodeFlop`（v2・v3 両方。`PfFlop.version`、リバー開始点は `type: "chance"`・辺なし・`riverStart`）。`riverStartRanges(flop, nodeId, riverCard)` が、選んだリバーのカードのコンボを 0 にした両者のレンジ（1,326 幅）を返す（ボード上のカードや、リバー開始点でないノードは `null`）。固定データ: `web/src/lib/__tests__/fixtures/tsp1-v3.bin`（Rust のテスト `v3_fixture_for_the_web_tests` が書き、一致を検査する）。
+- **読み込み**: Rust は `measure.rs` の `parse_tsp1`（v2・v3 両方。`FileNode::ranges`、`QRange::dense`）、web は `lib/postflop/decode.ts` の `decodeFlop`（v2・v3 両方。`PfFlop.version`、リバー開始点は `type: "chance"`・辺なし・`riverStart`）。`decodeFlop` は木（ノードと辺）だけをその場で読み、決定ノードの数字（`data`）とリバー開始点のレンジは、画面が最初に見たときに元のバイト列から読んで取っておく（1 フロップのメモリが平均 13.5 → 5.7 MB、読む時間が 73 → 2.4 ms。REFACTOR_PLAN 6-3）。`riverStartRanges(flop, nodeId, riverCard)` が、選んだリバーのカードのコンボを 0 にした両者のレンジ（1,326 幅）を返す（ボード上のカードや、リバー開始点でないノードは `null`）。固定データ: `web/src/lib/__tests__/fixtures/tsp1-v3.bin`（Rust のテスト `v3_fixture_for_the_web_tests` が書き、一致を検査する）。
 - **互換**: v2 のファイルはそのまま読める。v2 の読み手（3-3-5 より前のアプリ）は version 3 を拒否する。`index.json` の形は変えない（`turnCards` 49・`riverCards` 48 で全カードの解と分かる）。`gen_postflop --all-cards` はフロップごとに `<n>.bin` と `<n>.stats.json` をすぐ書き、`index.json` を書き直す（中断しても済んだフロップは失わず、再実行で飛ばす）。
 
 ### ベットのサイズ（`scenarios[].bets`）

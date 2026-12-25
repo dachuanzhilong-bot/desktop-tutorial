@@ -3,11 +3,12 @@ import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, BarAction } from "@/components/ActionBar";
 import { ResultPanel } from "@/components/practice/ResultPanel";
-import { SessionTopBar, TimerBar } from "@/components/practice/SessionParts";
+import { DrillFailed, SessionTopBar, TimerBar } from "@/components/practice/SessionParts";
 import { SessionSummary } from "@/components/practice/Summary";
 import { GridAction } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
 import { edgeTone, useEdgeText } from "@/components/postflop/edge";
+import { LineSoFar } from "@/components/postflop/LineSoFar";
 import { PostTable, PostTableMini } from "@/components/postflop/PostTable";
 import { COMBOS, cardOf } from "@/lib/postflop/combos";
 import { createPostflopDrill, postTableView } from "@/lib/postflop/drillAdapter";
@@ -15,7 +16,7 @@ import type { DrillIndex } from "@/lib/postflop/drillAdapter";
 import { loadFlop, loadIndex } from "@/lib/postflop/loader";
 import type { SolveSource } from "@/lib/postflop/solveSource";
 import { riverLayer } from "@/lib/postflop/riverSolver";
-import { labelEdge } from "@/lib/postflop/replay";
+import { cardsNote, labelEdge } from "@/lib/postflop/replay";
 import type { PostConfig } from "@/lib/postflop/types";
 import { mergeAnswers } from "@/lib/practice/sizeGroups";
 import { useDrillSession } from "@/lib/practice/useDrillSession";
@@ -26,7 +27,8 @@ import type { Repo } from "@/lib/storage/types";
 import { haptic } from "@/lib/util/haptics";
 import { cryptoRandom } from "@/lib/util/rng";
 
-const STEP_MS = 560;
+/** the room of the table while a question is open (globals.css .play-table): a little taller than wide, 16rem at least */
+const TABLE_ROOM = "play-table w-full [--least:16rem] [--tall:1.15]";
 const KIND = [ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.AllIn];
 
 /**
@@ -54,7 +56,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
   const sc = index?.scenarios.find((s) => s.id === config.scenario);
   const seatNames: [string, string] = sc ? [sc.oop, sc.ip] : ["OOP", "IP"];
 
-  const ses = useDrillSession(drill, { timer: config.timer, stepMs: STEP_MS, reduceMotion: !!reduce, onExit });
+  const ses = useDrillSession(drill, { timer: config.timer, reduceMotion: !!reduce, onExit });
   const { phase, round, shown, answer, results, pane } = ses;
   const hintIdx = ses.hint.index;
 
@@ -104,23 +106,28 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
 
   const asking = phase === "asking";
   const answered = phase === "answered" && answer && round?.q;
+  const note = round && cardsNote(round.flop);
   const potLabel = t("practice.pot");
   const rngRoll = round?.q?.roll != null ? Math.floor(round.q.roll * 100) + 1 : null;
   const heroName = round ? seatNames[round.hero] : "";
   const heroCards = round ? ([cardOf(COMBOS[round.combo].c1), cardOf(COMBOS[round.combo].c2)] as [ReturnType<typeof cardOf>, ReturnType<typeof cardOf>]) : null;
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-2rem)] max-w-md flex-col gap-3" data-phase={phase} data-testid="session">
+    <div className="play mx-auto flex w-full max-w-md flex-1 flex-col gap-3 low:gap-2" data-phase={phase} data-testid="session">
       <SessionTopBar results={results} onFinish={ses.finish} />
 
       {config.timer > 0 && asking && <TimerBar seconds={config.timer} restart={`${round?.q?.nodeId}:${round?.combo}:${results.length}`} />}
 
-      {phase === "loading" || !round || !view ? (
-        <Skeleton className="mx-auto aspect-[4/4.3] w-full max-w-md rounded-[2.8rem]" />
+      {phase !== "failed" && (round && view && phase !== "loading" ? <LineSoFar flop={round.flop} nodeId={view.nodeId} end={round.q?.nodeId ?? round.lastNode} seats={seatNames} /> : <div className="h-4" />)}
+
+      {phase === "failed" ? (
+        <DrillFailed onRetry={ses.next} />
+      ) : phase === "loading" || !round || !view ? (
+        <Skeleton className={`rounded-[2.8rem] ${TABLE_ROOM}`} />
       ) : answered ? (
         <PostTableMini board={view.ctx.board} heroCards={heroCards} pot={view.pot} potLabel={potLabel} lastAction={view.last[round.hero]} hero={heroName} />
       ) : (
-        <div className="w-full">
+        <div className={TABLE_ROOM}>
           <PostTable
             seats={seatNames}
             hero={round.hero}
@@ -137,7 +144,8 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
         </div>
       )}
 
-      <div className="mt-auto space-y-2.5 pb-1">
+      {/* (on a low screen the line above the table takes the room of the tip) */}
+      <div className={`mt-auto flex flex-col gap-2.5 pb-1 ${answered || phase === "handEnd" ? "" : "play-answers low:[--tip:0rem]"}`}>
         {phase === "animating" && round && shown < round.steps.length && round.steps[shown].actor >= 0 && (
           <p className="text-center text-sm font-semibold text-muted" role="status">
             {t("practice.opponentActs", { p: seatNames[round.steps[shown].actor] })}
@@ -145,7 +153,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
         )}
         {asking && round?.q && view && (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
               <span className="font-extrabold">
                 {heroName} · {t("practice.yourTurn")}
               </span>
@@ -174,11 +182,11 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
                 ses.showHint(i);
               }}
             />
-            <p className="text-center text-xs text-muted">{t("practice.hint")}</p>
+            <p className="text-center text-xs text-muted low:hidden">{t("practice.hint")}</p>
           </>
         )}
         {answered && round?.q && answer && (
-          <ResultPanel q={round.q} a={{ ...answer, endText: answer.endKey && t(answer.endKey) }} actions={actions} pane={pane} onNext={ses.next} onTogglePane={ses.togglePane} nextLabel={config.kind === "through" && answer.nextNode !== null ? t("common.next") : t("practice.nextHand")} approx={t(round.flop.version === 3 ? "pf.approxAll" : "pf.approx")} terms={["ev", "evLoss", "equity", "range", "spr"]} />
+          <ResultPanel q={round.q} a={{ ...answer, endText: answer.endKey && t(answer.endKey) }} actions={actions} pane={pane} onNext={ses.next} onTogglePane={ses.togglePane} nextLabel={config.kind === "through" && answer.nextNode !== null ? t("common.next") : t("practice.nextHand")} approx={note ? t(note) : undefined} terms={["ev", "evLoss", "equity", "range", "spr"]} />
         )}
         {phase === "handEnd" && round && (
           <div className="rounded-sheet border border-line bg-surface p-4 text-center shadow-xl" data-testid="hand-end">

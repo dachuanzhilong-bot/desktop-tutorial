@@ -29,7 +29,7 @@
 |------|------|:---:|:---:|------|
 | Study | ツリーをたどる・13×13・戦略/EV/エクイティ/レンジ切替・詳細・フィルター・比較 | ✅ | ✅ | `app/study/page.tsx`, `components/RangeGrid.tsx`, `HandPanel.tsx`。PC幅では表と詳細を横並び |
 | Study | スタック深度 20〜200bb | 🟡 | 🟡 | 100bb以外はモデル未調整。**画面に「より粗い近似」と明記**（`ApproxNote`） |
-| Study | ポストフロップ | 🟡 | 🟡 | 3シナリオ×21フロップ・ターン/リバーは代表カード（データの範囲は §6）。展開は Web Worker（`workers/flop.worker.ts`） |
+| Study | ポストフロップ | 🟡 | 🟡 | 3シナリオ×21フロップ・ターン/リバーは代表カード（データの範囲は §6）。取得と gzip の展開は Web Worker（`workers/flop.worker.ts`）、ノードの数字は見るときに読む（`lib/postflop/decode.ts`） |
 | Study | 集計レポート | 🟡 | 🟡 | 計算済み21フロップの範囲。表のボタンを44pxに |
 | Practice | スポット / 通し / 条件指定 / 5段階採点 / 解説 / RNG / 時間制限 / アニメーション | ✅ | ✅ | `components/practice/*`, `lib/practice/grading.ts`（しきい値は `THRESHOLDS` に1か所） |
 | Practice | 間隔反復でミスしたハンドが多く出る | 🟡 | ✅ | `logic.test.ts`: 実データでミス後4倍以上・習得後0.5倍未満・期限で復帰 |
@@ -70,7 +70,7 @@
 | 見やすさ | デザイントークン | 🟡 | ✅ | 色・高さ・角丸を `globals.css` に1か所（[docs/12](12-design-tokens.md)） |
 | 見やすさ | PC幅 | 🟡 | ✅ | サイドバー、スタディは横並び、他は読みやすい幅 |
 | 速さ | Lighthouse 90以上 | 🟡 | ✅ | §4（13画面すべて 91〜97） |
-| 速さ | 重い計算を Worker で | 🟡 | ✅ | Solve/ICM（WASM）、ポストフロップの解データの展開（Worker）、Analyze は時間分割 |
+| 速さ | 重い計算を Worker で | 🟡 | ✅ | Solve/ICM（WASM）、ポストフロップの解データの取得と展開（Worker）、Analyze は時間分割 |
 | 正確さ | ハンド評価 | ✅ | ✅ | Rust: 役の順位・キッカー・ボードが役・スチールホイール・6枚ストレート・フルハウスの比較 |
 | 正確さ | エクイティ | 🟡 | ✅ | アプリが使う表を照合（AA vs KK 82%、AKs vs QQ 46% など）＋対称性 |
 | 正確さ | レンジ表記 | ✅ | ✅ | `ranges.test.ts` |

@@ -120,9 +120,46 @@
   --radius-sheet: 1.5rem;
 }
 
+/* ------------------------------------------------------------------ columns */
+/* a row of choices: columns of one width, except that a long name takes what it needs (it is never broken) */
+@utility even-cols-* {
+  grid-template-columns: repeat(--value(integer), minmax(max-content, 1fr));
+}
+/* a large number in a box (`@container`): as large as --size, smaller where the box is too narrow for it (lib/util/emsOf.ts) */
+@utility fit-number {
+  font-size: min(var(--size), 100cqi / var(--ems));
+  white-space: nowrap;
+}
+/* boxes side by side: at most this many, fewer where they would be narrower than --col-min (a small screen, large text) */
+@utility upto-cols-* {
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--col-min, 6rem), calc((100% - (--value(integer) - 1) * 0.625rem) / --value(integer))), 1fr));
+}
+
+/* ------------------------------------------------------------------ the edges of the screen */
+/* What the device covers when the app was opened from an iPhone's Home Screen: the status bar, the home indicator, and
+   the sides of a turned phone (app/layout.tsx asks for the whole screen). 0 in a browser tab. docs/12 */
+:root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+/* a screen with little height: a small phone with the browser's bars */
+@custom-variant low (@media (max-height: 36rem));
+/* a practice table with less height than its parts take at their normal size (.play-table) */
+@custom-variant short {
+  @container preflop-table (height < 18rem) {
+    @slot;
+  }
+  @container postflop-table (height < 23rem) {
+    @slot;
+  }
+}
+
 /* ------------------------------------------------------------------ base */
 html {
   font-size: calc(16px * var(--text-scale, 1));
+  scroll-padding-top: var(--safe-t);
   -webkit-text-size-adjust: 100%;
   accent-color: var(--accent);
   scrollbar-color: var(--line) transparent;
@@ -133,28 +170,41 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   min-height: 100dvh;
+  padding: 0 var(--safe-r) 0 var(--safe-l);
   overscroll-behavior-y: none;
   -webkit-tap-highlight-color: transparent;
   font-variant-numeric: tabular-nums;
 }
 /* Japanese line breaks (docs/12): at phrase boundaries where the browser can (word-break: auto-phrase, Chromium; others
    ignore it and break between any two characters as before), never a line starting with ー, a small kana or closing
-   punctuation (line-break: strict), and inside a phrase only when it does not fit on a line at all (overflow-wrap:
-   anywhere also keeps the min-content widths of grids and flex items as they were). All three are inherited. */
+   punctuation (line-break: strict), and inside a phrase only when it does not fit on a line at all (overflow-wrap; not
+   `anywhere`: with it everything in a row may shrink to one letter's width, "10" over "0"). All three are inherited. */
 html:lang(ja) {
   word-break: auto-phrase;
   line-break: strict;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
-/* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported) */
+/* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported).
+   Only the style: `text-wrap: …` also says "wrap", and from here that beats `truncate` and `whitespace-nowrap`. */
 h1,
 h2,
 h3 {
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 p,
 li {
-  text-wrap: pretty;
+  text-wrap-style: pretty;
+}
+/* where phrases are not found (Safari, every browser on an iPhone): the name of a button that takes two lines gets
+   lines of even length, not one character alone on the second; a heading and the names in a table (a table too wide for
+   its box scrolls in it: components/TableBox.tsx) break at their spaces */
+@supports not (word-break: auto-phrase) {
+  html:lang(ja) button {
+    text-wrap-style: balance;
+  }
+  html:lang(ja) :is(h1, h2, h3, th) {
+    word-break: keep-all;
+  }
 }
 :focus-visible {
   outline: 3px solid var(--focus);
@@ -168,6 +218,13 @@ button,
 }
 button:disabled {
   cursor: not-allowed;
+}
+/* gives way in a narrow row (the chosen text is cut): not as wide as its longest choice. Without `contain`, Safari
+   counts the text that is cut into the width of the page, which can then be scrolled sideways */
+select {
+  min-width: 0;
+  max-width: 100%;
+  contain: paint;
 }
 ::selection {
   background: color-mix(in oklab, var(--accent) 45%, transparent);
@@ -195,8 +252,15 @@ dialog::backdrop {
   box-shadow: 0 0 0 100vmax rgb(4 10 8 / 0.6);
 }
 
-.safe-b {
-  padding-bottom: max(env(safe-area-inset-bottom), 0px);
+/* behind the status bar, whose letters are always white ("black-translucent"): what scrolls up goes under this strip, not
+   through the clock. As dark as the dark theme, in the light theme too. */
+.status-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 45;
+  height: var(--safe-t);
+  background: #0b1311;
+  pointer-events: none;
 }
 .sr-only-live {
   position: absolute;
@@ -277,18 +341,21 @@ dialog::backdrop {
   background-color: var(--allin);
   background-image: var(--pat-raise);
 }
-/* A row of action buttons (practice ActionBar, the next-action buttons of Study): one row; four or more on a bar narrower
-   than 36rem go on two rows, so a label such as 「フォールド」 stays on one line. The spans come from lib/util/barLayout.ts. */
+/* A row of action buttons (practice ActionBar, the next-action buttons of Study): side by side, as wide as each other as
+   long as their names fit (フォールド is never broken); four or more on a bar narrower than 36rem go on two rows. How much
+   of the bar a button then asks for comes from lib/util/barLayout.ts. */
 .action-bar {
   container-type: inline-size;
-  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
 }
 .action-bar > * {
-  grid-column: span var(--one);
+  flex: 1 1 0;
+  min-width: min-content;
 }
 @container (max-width: 36rem) {
   .action-bar[data-rows="2"] > * {
-    grid-column: span var(--two);
+    flex-basis: var(--basis);
   }
 }
 .cell .lbl {
@@ -312,6 +379,25 @@ dialog::backdrop {
   background: radial-gradient(120% 120% at 50% 40%, var(--felt-1), var(--felt-2) 70%);
   box-shadow: inset 0 0 0 3px var(--rail), inset 0 0 0 5px var(--rail-hi), inset 0 10px 40px rgb(0 0 0 / 0.35);
 }
+/* A question of the practice fills the screen (practice/Session.tsx, postflop/PostSession.tsx). The table is as tall as
+   its shape wants (--tall: height per width), but on a low screen it gives way, down to --least, so that every answer is
+   in view without scrolling. Below it there is always room for two rows of answers: the table keeps its size while the
+   others act, and from question to question. */
+.play {
+  container-type: inline-size;
+}
+.play-table {
+  display: flex;
+  flex: 1 0 var(--least);
+  max-height: calc(100cqw * var(--tall));
+}
+.play-answers {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end; /* a single row stays where the thumb is */
+  /* whose turn it is (1.25rem), two rows of buttons (4rem each, 0.875rem apart), the tip (1rem), and what is between them */
+  min-height: calc(11rem + var(--tip, 1.625rem));
+}
 
 /* suit colours (four-colour deck is the default; two-colour switches via data attr on the card) */
 .card[data-deck="4"] [data-suit="s"] { color: var(--suit-s); }
@@ -327,7 +413,8 @@ dialog::backdrop {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* (not a very short duration: with it every change of every element is a transition, one frame later per level) */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }
@@ -367,7 +454,7 @@ dialog::backdrop {
 /* popover tooltips for glossary terms */
 [popover].tip {
   position: fixed;
-  inset: auto 12px max(16px, env(safe-area-inset-bottom)) 12px;
+  inset: auto 12px max(16px, var(--safe-b)) 12px;
   margin: 0 auto;
   max-width: 28rem;
   width: auto;
@@ -392,10 +479,10 @@ dialog::backdrop {
   mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
 }
 .row-fade[data-more~="left"] {
-  --fade-left: 2.5rem;
+  --fade-left: var(--fade, 2.5rem);
 }
 .row-fade[data-more~="right"] {
-  --fade-right: 2.5rem;
+  --fade-right: var(--fade, 2.5rem);
 }
 
 /* grade tones (text on surface, AA) */

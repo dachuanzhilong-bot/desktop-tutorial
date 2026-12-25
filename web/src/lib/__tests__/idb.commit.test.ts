@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IdbRepo } from "../storage/idb";
+import { savingFails, watchSaving } from "../storage/saving";
 import type { Attempt, SavedRange, SavedSolve, StoredHand } from "../storage/types";
 
 /** what the writes gave to `put` */
@@ -77,5 +78,35 @@ describe("IndexedDB writes report what the transaction did", () => {
     await repo.putRange(range);
     await repo.putHands([hand]);
     expect(written).toEqual([solve, range, hand]);
+  });
+
+  // the screens do not wait for their saves, so one place has to say it (components/SaveBanner.tsx)
+  it("a failed write is told to the app, until one succeeds", async () => {
+    const told: boolean[] = [];
+    const stop = watchSaving(() => told.push(savingFails()));
+    const save = (end: "complete" | "abort") => {
+      vi.stubGlobal("indexedDB", fakeIndexedDb(end));
+      return outcome(new IdbRepo().setMeta("k", 1));
+    };
+    await save("complete");
+    expect(told).toEqual([]);
+    await save("abort");
+    await save("abort");
+    expect(told).toEqual([true]);
+    await save("complete");
+    expect(told).toEqual([true, false]);
+    stop();
+    await save("abort");
+    expect(told).toEqual([true, false]);
+    await save("complete");
+  });
+
+  it("a database that does not open is told as well", async () => {
+    vi.stubGlobal("indexedDB", { open: () => { throw new Error("SecurityError"); } });
+    expect(await outcome(new IdbRepo().setMeta("k", 1))).toBe("failed: SecurityError");
+    expect(savingFails()).toBe(true);
+    vi.stubGlobal("indexedDB", fakeIndexedDb("complete"));
+    await outcome(new IdbRepo().setMeta("k", 1));
+    expect(savingFails()).toBe(false);
   });
 });

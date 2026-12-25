@@ -30,6 +30,8 @@ export THREADS=$threads OUT=$out_dir PRE=$out_dir/pre/cash6max-100bb
 mkdir -p "$PRE" "$out_dir/pc-done" "$out_dir/pc-logs"
 
 echo "== ビルド"
+# この PC の CPU の命令で作る（答えは同じビットで、リバーの計算が速い。REFACTOR_PLAN 6-1）
+export RUSTFLAGS="${RUSTFLAGS--C target-cpu=native}"
 cargo build --release --bin gen_postflop --bin measure_exploit || exit 1
 # 出荷済みのプリフロップ解を展開する。$PRE は 100bb。40bb のシナリオ（REFACTOR_PLAN 3-5）は、その隣の cash6max-40bb を読む
 bash scripts/pc-pre.sh "$out_dir" 100 40 || exit 1

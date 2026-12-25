@@ -19,7 +19,7 @@
 ## 2. 作り方
 
 - **外部 crate は足さない**（`docs/04` の方針）。CUDA の部分は `solver/cuda/*.cu` に書き、Cargo の feature `cuda`（既定は無効）のときだけ `build.rs` が `nvcc` でビルドしてリンクする。Rust 側は `src/gpu.rs`（`#[cfg(feature = "cuda")]`、`extern "C"` の宣言とメモリの持ち主の管理だけ）。CI・WASM・feature なしのビルドは今のまま。
-- **GPU がするのは、学習の走査のリバーの部分木だけ**（`river::train_subtree` と同じ計算。`sim-cfr+`・`alt-cfr+`・`alt-dcfr` の 3 方式）。フロップ・ターンの段、評価・最適応答（G1 の測定）、書き出しは CPU のまま。
+- **GPU がするのは、学習の走査のリバーの部分木だけ**（`river::subtree` と同じ計算。`sim-cfr+`・`alt-cfr+`・`alt-dcfr` の 3 方式）。フロップ・ターンの段、評価・最適応答（G1 の測定）、書き出しは CPU のまま。
 - 呼び出しの単位: 最初は、リバーのカードを配るチャンスノード 1 つ分（48 個の部分木）を 1 回でまとめて解く（今の走査にそのまま差し込める）。呼び出し回数（1 走査に約 1,300 回）が重ければ、ターンのカードごとの部分木の中のチャンスノードを全部まとめる（ターンの段を「上から到達 → GPU → 下から値」の 2 段に分ける）。
 - 部分木 1 つ = スレッドブロック 1 つ。台の要素（600 前後の手）をスレッドで分ける。中身は、regret matching、到達、fold（相手の台の上の質量の合計と、52 枚のカードごとの和）、showdown（強さ順の累積和。52 枚のカードごとのブロック内の prefix scan）、値と regret・strategy sum の更新。
 - 置き場: リバーの regret と strategy sum は VRAM に置いたままにする（毎回は送らない）。CPU は部分木の根の到達（両者、台の幅）を送り、根の値を受け取る。1 反復の転送は数百 MB の見込み。途中保存と G1 の測定のときだけ、VRAM から CPU に写す。
@@ -41,7 +41,7 @@ GPU は足す順番が CPU と違うので、ビット一致はしない。代�
    - 2026-11-22 に確かめた: WSL で `nvidia-smi` が動く。RTX 4060 Ti、ドライバー 621.24、CUDA 13.5 まで対応、使用中 2.2 GB / 8 GB。
    - Toolkit は WSL-Ubuntu 用のもの（ドライバーを含まない `cuda-toolkit-*`）を入れる。WSL の中に Linux 用のドライバーを入れない（Windows 側のドライバーを使う）。
    - この GPU は画面も映している（WDDM）。1 回のカーネルが約 2 秒を超えると、Windows が GPU をリセットする（TDR）。1 回の呼び出しは短く保つ（§2 の単位なら数ミリ秒の見込み）。
-2. **計測だけの試作**: 実際の到達でリバーの部分木 1 万個前後を、GPU と CPU（`train_subtree`）で解き、時間を比べる（`solver/cuda/bench_river.cu` と `solver/src/bin/bench_gpu.rs`）。**3 倍に届かなければ、ここで止めて報告する。**
+2. **計測だけの試作**: 実際の到達でリバーの部分木 1 万個前後を、GPU と CPU（`river::subtree`）で解き、時間を比べる（`solver/cuda/bench_river.cu` と `solver/src/bin/bench_gpu.rs`）。**3 倍に届かなければ、ここで止めて報告する。**
 3. **組み込み**: `--features cuda` と `gen_postflop --device gpu`。§3 の 1・2 で確かめる。
 4. **本番の木**: §3 の 3。63 フロップの量産を GPU で回したときの時間を見積もり、`docs/14` に書く。
 
@@ -57,7 +57,7 @@ GPU は足す順番が CPU と違うので、ビット一致はしない。代�
 ### 5-2. 手順 2: 計測だけの試作
 
 - 道具: `solver/cuda/bench_river.cu`（カーネル）、`solver/src/gpu_bench.rs`（並べ替えと CPU 側）、`solver/src/bin/bench_gpu.rs`。`Solver::capture_river_inputs` が、1 反復の中で各リバー部分木に入る到達を記録する（反復の結果は変わらない）。
-- 測り方: As7d2c・`srp-btn-bb`・**49×8**（リバー部分木 10,584 個）・`alt-dcfr`。3 反復の後の到達で、同じ状態から GPU と CPU（`river::train_subtree`）が同じ 1 反復（2 走査）をして差を見て、続けて 5 反復の時間を測る。49×48 の換算は部分木の数に比例（×6）。
+- 測り方: As7d2c・`srp-btn-bb`・**49×8**（リバー部分木 10,584 個）・`alt-dcfr`。3 反復の後の到達で、同じ状態から GPU と CPU（`river::subtree`）が同じ 1 反復（2 走査）をして差を見て、続けて 5 反復の時間を測る。49×48 の換算は部分木の数に比例（×6）。
 
 | | 1 反復 | 49×48 の換算 |
 |---|---:|---:|

@@ -50,7 +50,7 @@ export function ActionBar({
   });
   const layout = barLayout(actions.length);
   return (
-    <div className="action-bar grid gap-x-2.5 gap-y-3.5" {...barProps(layout)} role="group" aria-label="Actions">
+    <div className="action-bar gap-x-2.5 gap-y-3.5" {...barProps(layout)} role="group" aria-label="Actions">
       {actions.map((a, i) => (
         <button
           key={i}
@@ -74,7 +74,7 @@ export function ActionBar({
           data-k={a.tone}
           style={{ ...barItemStyle(layout, i), ...(highlight === i ? { outline: "4px solid var(--accent)", outlineOffset: 2 } : {}) } as CSSProperties}
         >
-          <span className="text-base font-extrabold leading-tight sm:text-lg">{a.label}</span>
+          <span className="break-keep text-base font-extrabold leading-tight sm:text-lg">{a.label}</span>
           {a.kind !== ActionKind.Fold && a.to > 0 && <span className="text-sm font-semibold opacity-95">{fmtBB(a.to)}</span>}
           {a.hint && <span className="absolute -top-3 rounded-full bg-black/85 px-2 py-0.5 text-xs font-bold text-white">{a.hint}</span>}
           <kbd className="absolute right-1.5 top-1 hidden rounded border border-white/40 px-1 text-[0.6rem] font-bold opacity-80 sm:block">{a.key}</kbd>

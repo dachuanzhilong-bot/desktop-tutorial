@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { tooWide } from "./layout";
+import { hydrated } from "./ready";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -25,6 +27,7 @@ test.describe("poker math", () => {
     expect(await text(page, "odds-ev")).toContain("+10");
     expect(await text(page, "odds-implied")).toContain("不要");
 
+    await hydrated(page);
     await page.getByTestId("odds-eq").fill("20");
     expect(await text(page, "odds-ev")).toContain("降りたほうが得");
     expect(await text(page, "odds-implied")).toBe("50");
@@ -56,6 +59,7 @@ test.describe("poker math", () => {
     await page.goto("/odds/");
     expect(await text(page, "odds-spr")).toBe("5.0");
     await expect(page.getByTestId("odds-spr-card")).toContainText("中くらい");
+    await hydrated(page);
     await page.getByTestId("odds-stack").fill("120");
     await page.getByTestId("odds-pot2").fill("60");
     await expect(page.getByTestId("odds-spr-card")).toContainText("低い");
@@ -78,8 +82,7 @@ test.describe("poker math", () => {
     await expect(quiz.getByTestId("odds-quiz-result")).toContainText(/正解|惜しい/);
     await quiz.getByTestId("odds-quiz-next").click();
     await expect(quiz.getByTestId("odds-quiz-question")).toBeVisible();
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-    expect(overflow).toBe(false);
+    expect(await tooWide(page)).toBeLessThanOrEqual(0);
   });
 
   test("pot odds and outs quiz is available in English", async ({ page }) => {
@@ -103,7 +106,7 @@ test.describe("poker math", () => {
       await tabs.getByRole("link", { name }).click();
       await expect(page).toHaveURL(url);
     }
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
   });
 });

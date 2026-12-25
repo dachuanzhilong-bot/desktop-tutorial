@@ -9,6 +9,7 @@
  * Limits: at most RIVER_STORE_LIMIT records; the least recently used go first. A record of another version or shape
  * is not read (and is the first to go).
  */
+import { transactions } from "../storage/connection";
 import type { RiverStore } from "./river";
 
 const DB_NAME = "tessera-river";
@@ -64,18 +65,18 @@ function open(): Promise<IDBDatabase> {
 /** the IndexedDB store; null where there is no IndexedDB (the layer then keeps rivers in memory only) */
 export function idbRiverStore(limit = RIVER_STORE_LIMIT): RiverStore | null {
   if (typeof indexedDB === "undefined") return null;
-  let db: Promise<IDBDatabase> | null = null;
-  const tx = async (mode: IDBTransactionMode) => (await (db ??= open())).transaction(STORE, mode).objectStore(STORE);
+  const transaction = transactions(open);
+  const rivers = async () => (await transaction(STORE, "readwrite")).objectStore(STORE);
   return {
     async get(key) {
-      const store = await tx("readwrite");
+      const store = await rivers();
       const bytes = readRiverRecord(await wrap(store.get(key)), key);
       // last use, for the eviction order
       if (bytes) store.put({ key, v: RIVER_RECORD_VERSION, bytes, ts: Date.now() } satisfies RiverRecord);
       return bytes;
     },
     async put(key, bytes) {
-      const store = await tx("readwrite");
+      const store = await rivers();
       await wrap(store.put({ key, v: RIVER_RECORD_VERSION, bytes, ts: Date.now() } satisfies RiverRecord));
       const all = (await wrap(store.getAll())) as unknown[];
       const records = all.map((v) => {

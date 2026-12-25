@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { connectWorker } from "./workerHelper";
 import { SolverRpc } from "../solve/client";
@@ -7,7 +8,7 @@ import { cardText, COMBOS, NC } from "../postflop/combos";
 import { boardAt, decodeFlop, denseRange } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { postflopKey, resolvePostflopKey } from "../postflop/positionKey";
-import { contextAt, labelEdge } from "../postflop/replay";
+import { contextAt, labelEdge, lineReach } from "../postflop/replay";
 import { graftRiver, openLine, RIVER_INPUT_VERSION, RIVER_ITERATIONS, RIVER_SETTINGS, RIVER_UPDATE, riverBets, riverCacheKey, riverCards, riverJob, RiverLayer, riverOf, riverPos, riverRestartAt, riverSolveInput } from "../postflop/river";
 import type { RiverBackend, RiverJob, RiverStore } from "../postflop/river";
 import { rpcRiverBackend } from "../postflop/riverSolver";
@@ -28,6 +29,7 @@ import { mulberry32 } from "../util/rng";
  * (tsp1-v3-river.bin / .json).
  */
 const FIX = path.resolve(__dirname, "fixtures");
+const SHIPPED = path.resolve(__dirname, "../../../public/postflop");
 const read = (f: string) => new Uint8Array(readFileSync(path.join(FIX, f)));
 const v3 = (): PfFlop => ({ ...decodeFlop(read("tsp1-v3-e2e.bin")), build: "testbuild001" });
 const riverBytes = read("tsp1-v3-river.bin");
@@ -137,6 +139,30 @@ describe("river solved on the device (3-3-6)", () => {
     const [bytes] = [...store.data.values()];
     expect(bytes.length).toBe(riverBytes.length);
     expect(Buffer.from(bytes).equals(Buffer.from(riverBytes))).toBe(true);
+  }, 60_000);
+
+  it("solves on a new worker after one that failed, whether it failed before the river was asked for or while it was solved", async () => {
+    const f = v3();
+    const good = await connectWorker();
+    const started: ("silent" | "good")[] = [];
+    // a worker whose script does not arrive: `error` once, then silence
+    const silent = () => {
+      const w = { onmessage: null, onerror: null as ((e: { message?: string }) => void) | null, postMessage: () => {}, terminate: () => {} };
+      setTimeout(() => w.onerror!({}));
+      return w as unknown as Worker;
+    };
+    const next: ("silent" | "good")[] = ["silent", "silent", "good"];
+    const backend = rpcRiverBackend(() => {
+      const kind = next.shift()!;
+      started.push(kind);
+      return new SolverRpc(kind === "good" ? good : silent());
+    });
+    const layer = new RiverLayer(backend, memoryStore(), 30);
+    layer.warm();
+    await new Promise((done) => setTimeout(done, 5)); // the first one has failed, nobody was waiting for it
+    await expect(layer.open(f, want.riverStart, want.card)).rejects.toThrow("worker error");
+    expect((await layer.open(f, want.riverStart, want.card)).source).toBe("solved");
+    expect(started).toEqual(["silent", "silent", "good"]);
   }, 60_000);
 
   it("grafts the river under its river start, in the flop's terms", () => {
@@ -321,6 +347,43 @@ describe("river solved on the device (3-3-6)", () => {
     expect(await resolveStudyHref({ ...saved, pos: onBoard }, { ...src, river: layer })).toBeNull();
     expect(layer.computed).toBe(before);
   });
+
+  it("asks turn and river spots of the shipped flops, with the real solver (a line counts by how often it is played on its board)", async () => {
+    // the fixtures deal 3 turn cards: only the shipped files, with all 49, showed that no river was ever asked (2026-12-24)
+    const worker = await connectWorker();
+    const layer = new RiverLayer(rpcRiverBackend(() => new SolverRpc(worker)), memoryStore());
+    const sc = PF_INDEX.scenarios[0];
+    const flops = new Map<number, PfFlop>();
+    const load = async (_: string, i: number): Promise<PfFlop> => {
+      if (!flops.has(i)) flops.set(i, { ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(SHIPPED, sc.id, `${i}.bin.gz`))))), build: `shipped-${i}`, bets: sc.bets });
+      return flops.get(i)!;
+    };
+    const ask = (config: Partial<PostConfig>, seed: number) =>
+      createPostflopDrill({
+        config: { kind: "spot", scenario: sc.id, hero: null, streets: [0, 1, 2], rng: false, timer: 0, flop: 0, ...config },
+        repo: new MemoryRepo(),
+        rnd: mulberry32(seed),
+        index: async () => PF_INDEX,
+        flop: load,
+        river: (g, n, c) => layer.open(g, n, c),
+      }).start();
+    for (const [street, hero, seed] of [[1, null, 1], [1, 0, 2], [1, 1, 3], [2, null, 4], [2, 0, 5], [2, 1, 6]] as const) {
+      const r = await ask({ streets: [street], hero }, seed);
+      expect(r?.q, `street ${street}, player ${hero}`).toBeTruthy();
+      const node = r!.flop.nodes[r!.q!.nodeId];
+      expect(node.street).toBe(street);
+      if (hero !== null) expect(node.actor).toBe(hero);
+      // a line that is played, given its board, as on the flop
+      expect(lineReach(r!.flop, node.id)).toBeGreaterThanOrEqual(0.01);
+    }
+    // every street chosen: each of them is asked
+    const seen = [0, 0, 0];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await ask({}, 100 + seed);
+      seen[r!.flop.nodes[r!.q!.nodeId].street]++;
+    }
+    for (const n of seen) expect(n, `asked per street: ${seen}`).toBeGreaterThanOrEqual(5);
+  }, 120_000);
 
   it("the stored records: another version or shape is not read; the least recently used go", () => {
     const tsp = new Uint8Array([84, 83, 80, 49, 2, 0]);

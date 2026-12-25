@@ -31,7 +31,8 @@ export function useSolveForm() {
   const applyPresets = useCallback(
     async (oopId: string, ipId: string) => {
       if (!store) return;
-      const [a, b] = await Promise.all([oopId, ipId].map((id) => presetRange(store, RANGE_PRESETS.find((p) => p.id === id)!)));
+      // one that does not load (no connection, or the page is being left) leaves its field as it is
+      const [a, b] = await Promise.all([oopId, ipId].map((id) => presetRange(store, RANGE_PRESETS.find((p) => p.id === id)!).catch(() => undefined)));
       // never overwrite what the user (or the Range Builder) already put in
       dispatch({ type: "fillRanges", oop: a ? formatRange(a) : undefined, ip: b ? formatRange(b) : undefined });
     },

@@ -24,11 +24,13 @@ import { PF_INDEX } from "../postflop/loader";
 import { COMBOS, classOfCards } from "../postflop/combos";
 import { advance, buildPostQuestion, pathSteps, pickCombo, pickSpotNode, spotCandidates } from "../postflop/practice";
 import type { PStep } from "../postflop/practice";
-import { contextAt, labelEdge } from "../postflop/replay";
+import { contextAt, labelEdge, pastStreets } from "../postflop/replay";
 import type { EdgeLabel } from "../postflop/replay";
 import type { PostConfig } from "../postflop/types";
 import type { Answered, DrillPhase } from "../practice/drill";
 import { buildQuestion, judge } from "../practice/engine";
+import { postflopRef } from "../practice/position";
+import { updateSrs } from "../practice/srs";
 import { groupQuestion } from "../practice/sizeGroups";
 import type { Question } from "../practice/engine";
 import { classByName, NUM_CLASSES } from "../poker/hands";
@@ -371,11 +373,101 @@ describe("post-flop drill: dealing", () => {
   });
 });
 
+describe("post-flop drill: flops that cannot be loaded, and the next question made ready (REFACTOR_PLAN 6-3)", () => {
+  /** a drill that has only the flops of `have`; `asked` collects the flops it asks for */
+  const with_ = (have: number[], seed: number, config: Partial<PostConfig> = {}, asked: number[] = []) =>
+    createPostflopDrill({
+      config: { ...CONFIG, ...config },
+      repo: new MemoryRepo(),
+      rnd: mulberry32(seed),
+      now: () => NOW,
+      index: async () => PF_INDEX,
+      flop: async (s, f) => {
+        asked.push(f);
+        if (!have.includes(f)) throw new Error("no connection");
+        return load(s, f);
+      },
+    });
+
+  it("without a connection the questions come from the flops this device has", async () => {
+    for (const kind of ["spot", "through"] as const)
+      for (let seed = 1; seed <= 12; seed++) {
+        const asked: number[] = [];
+        const r = await with_([3, 7], seed, { kind }, asked).start();
+        expect([3, 7]).toContain(r!.flopIdx);
+        expect(new Set(asked).size, "none is asked for twice").toBe(asked.length);
+      }
+  });
+
+  it("with none to be had the start fails, so the screen can say so; the chosen flop is never replaced by another", async () => {
+    await expect(with_([], 1).start()).rejects.toThrow("no connection");
+    await expect(with_([3], 1, { flop: 5 }).start()).rejects.toThrow("no connection");
+  });
+
+  it("a question made ready ahead is the one that would have been dealt, and has nothing left to load", async () => {
+    for (const config of [{}, { hero: 1, rng: true }, { kind: "through" }] as Partial<PostConfig>[])
+      for (let seed = 1; seed <= 6; seed++) {
+        const plain = with_([...PF_INDEX.flops.keys()], seed, config);
+        const asked: number[] = [];
+        const ahead = with_([...PF_INDEX.flops.keys()], seed, config, asked);
+        expect(await ahead.start()).toEqual(await plain.start());
+        ahead.prepare!();
+        ahead.prepare!(); // asked again (the next street of the same hand): still that one
+        await new Promise((r) => setTimeout(r, 0));
+        const before = asked.length;
+        expect(await ahead.start()).toEqual(await plain.start());
+        expect(asked).toHaveLength(before);
+      }
+  });
+
+  it("the hand of a question made ready is drawn when it is asked: the answers given meanwhile count", async () => {
+    const config: Partial<PostConfig> = { flop: 0, streets: [0], hero: 0 };
+    let changed = 0;
+    for (let seed = 1; seed <= 10; seed++) {
+      const first = (await with_([0], seed, config).start())!;
+      const at = postflopRef("srp-btn-bb", first.flop, first.q!.nodeId);
+      // half of the range was missed and is due again
+      const missed = first.flop.nodes[first.q!.nodeId].data!.hands.filter((h) => h % 2).values();
+      const items = [...missed].map((h) => ({ ...updateSrs(undefined, at, first.q!.nodeId, h, "blunder", NOW - 1000), lapses: 3 }));
+      const [known, later] = [with_([0], seed, config), with_([0], seed, config)];
+      known.setSrs(items);
+      later.prepare!();
+      await new Promise((r) => setTimeout(r, 0));
+      later.setSrs(items);
+      const want = await known.start();
+      expect(await later.start()).toEqual(want);
+      changed += want!.combo !== first.combo ? 1 : 0;
+    }
+    expect(changed).toBeGreaterThan(0);
+  });
+
+  it("a question that could not be made ready is dealt again when it is asked for", async () => {
+    let online = false;
+    const d = createPostflopDrill({
+      config: CONFIG,
+      repo: new MemoryRepo(),
+      rnd: mulberry32(4),
+      index: async () => PF_INDEX,
+      flop: async (s, f) => {
+        if (!online) throw new Error("no connection");
+        return load(s, f);
+      },
+    });
+    d.prepare!();
+    await new Promise((r) => setTimeout(r, 0));
+    online = true;
+    expect((await d.start())!.q).not.toBeNull();
+  });
+});
+
 describe("post-flop drill: the table", () => {
   it("shows at every step what the screen showed", async () => {
     const phases: DrillPhase[] = ["animating", "asking", "answered", "handEnd", "loading"];
     let checked = 0;
     const rounds: PostflopRound[] = [];
+    // a hand that goes on: the steps before it. The screen knew nothing of them and went back to the flop until its first
+    // new step (6-8); it shows now what it showed when the same line was played in one go
+    const before = new Map<PostflopRound, PStep[]>();
     for (let seed = 1; seed <= 8; seed++) {
       rounds.push((await drill({}, seed).start())!);
       const d = drill({ kind: "through" }, seed);
@@ -384,15 +476,21 @@ describe("post-flop drill: the table", () => {
       if (r.q) {
         const edges = r.flop.nodes[r.q.nodeId].edges;
         const a = settle(d.answer(r, edges.findIndex((e) => e.kind === 1)));
-        if (a.nextNode !== null) rounds.push((await d.next(r, a))!);
+        if (a.nextNode !== null) {
+          const on = (await d.next(r, a))!;
+          rounds.push(on);
+          before.set(on, pathSteps(on.flop, a.nextNode));
+        }
       }
     }
+    expect(before.size).toBeGreaterThan(3);
     for (const r of rounds)
       for (let shown = 0; shown <= r.steps.length; shown++)
         for (const phase of phases) {
           const chosen: (number | null)[] = phase === "answered" && r.q ? r.flop.nodes[r.q.nodeId].edges.map((_, i) => i) : [null];
+          const past = before.get(r) ?? [];
           for (const c of chosen) {
-            expect(postTableView(r, shown, phase, c)).toEqual(oldView(r, shown, phase, c));
+            expect(postTableView(r, shown, phase, c)).toEqual(oldView({ ...r, steps: [...past, ...r.steps] }, past.length + shown, phase, c));
             checked++;
           }
         }
@@ -400,6 +498,73 @@ describe("post-flop drill: the table", () => {
     // a fold ends a hand on the table: the folded player and the moves are shown
     const folds = rounds.filter((r) => r.steps.some((s: PStep) => s.label?.key === "fold"));
     for (const r of folds) expect(postTableView(r, r.steps.length, "handEnd", null).foldedP).not.toBeNull();
+  });
+});
+
+describe("post-flop drill: a hand that goes on after an answer (REFACTOR_PLAN 6-8)", () => {
+  it("starts from the table the answer left: the board, the pot, the chips and the last moves", async () => {
+    const streets = new Map<number, number>();
+    for (let seed = 1; seed <= 16; seed++) {
+      const d = drill({ kind: "through" }, seed);
+      for (let r = await d.start(); r?.q; ) {
+        // bets where it can, so that there are chips and names to lose
+        const edges = r.flop.nodes[r.q.nodeId].edges;
+        const bet = edges.findIndex((e) => e.kind === 2 && e.code >= 0);
+        const a = settle(d.answer(r, bet >= 0 && seed % 2 ? bet : edges.findIndex((e) => e.kind === 1)));
+        if (a.nextNode === null) break;
+        const left = postTableView(r, r.steps.length, "answered", a.action);
+        r = await d.next(r, a);
+        const { ctx, pot, stacks, streetBets, last, foldedP } = postTableView(r!, 0, "animating", null);
+        expect({ board: ctx.board, pot, stacks, streetBets, last, foldedP }).toEqual({ board: left.ctx.board, pot: left.pot, stacks: left.stacks, streetBets: left.streetBets, last: left.last, foldedP: null });
+        streets.set(ctx.board.length, (streets.get(ctx.board.length) ?? 0) + 1);
+      }
+    }
+    expect(streets.get(3)).toBeGreaterThan(5);
+    expect(streets.get(4)).toBeGreaterThan(2);
+  });
+});
+
+describe("post-flop drill: the pace before a question, and what stays of the line (REFACTOR_PLAN 6-8)", () => {
+  /** follow actions from the root: x check, b bet (the first size), r raise (the first), c call, d2 the third card */
+  const at = (flop: PfFlop, moves: string) => {
+    let id = 0;
+    for (const x of moves.split(" ").filter(Boolean)) {
+      const n = flop.nodes[id];
+      const e = x[0] === "d" ? n.edges[Number(x.slice(1))] : n.edges.find((y) => y.kind === (x === "x" || x === "c" ? 1 : 2));
+      if (!e || e.code < 0) throw new Error(`no ${x} at ${id} (${moves})`);
+      id = e.code;
+    }
+    return id;
+  };
+  const [flop] = FLOPS;
+  /** the past streets in short: who did what, "x" where both checked */
+  const past = (f: PfFlop, moves: string) => {
+    const name = (l: EdgeLabel) => (l.key === "bet" || l.key === "raise" ? `${l.key} ${Math.round(l.pct * 100)}%` : l.key);
+    return pastStreets(f, at(f, moves)).map((s) => `${s.street}: ${s.moves.map((y) => `${y.actor} ${name(y.label)}`).join(", ") || "x"}`);
+  };
+
+  it("checks go by at once, chips and cards get the time to be seen", () => {
+    const d = drill();
+    const wait = (moves: string) => pathSteps(flop, at(flop, moves)).reduce((ms, s) => ms + d.pace(s), 0);
+    expect(wait("x")).toBe(130);
+    expect(wait("x b")).toBe(690);
+    expect(wait("x x d0")).toBe(820); // a turn card after two checks (it was 1,680 ms)
+    expect(wait("x b c d0")).toBe(1810);
+  });
+
+  it("names the streets that are over from their first bet on, and none while a street goes on", () => {
+    expect(past(flop, "")).toEqual([]);
+    expect(past(flop, "x b")).toEqual([]);
+    expect(past(flop, "x b c")).toEqual([]); // the card has not come yet: the moves are still on the table
+    expect(past(flop, "x b c d0")).toEqual(["0: 1 bet 32%, 0 call"]);
+    expect(past(flop, "x x d0")).toEqual(["0: x"]);
+    expect(past(flop, "x b r c d0 x")).toEqual([expect.stringMatching(/^0: 1 bet 32%, 0 raise \d+%, 1 call$/)]);
+  });
+
+  it("goes on over the turn to the river", () => {
+    // (the v2 file has river nodes of its own)
+    expect(past(FLOPS[3], "x x d2 b c d0")).toEqual(["0: x", expect.stringMatching(/^1: 0 bet \d+%, 1 call$/)]);
+    expect(past(FLOPS[3], "x x d0 x x d1 x")).toEqual(["0: x", "1: x"]);
   });
 });
 

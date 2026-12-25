@@ -6,7 +6,7 @@ import { weightedPick } from "../util/rng";
 import { toClassSolution } from "./aggregate";
 import { COMBOS, NC, cardOf, classOfCards } from "./combos";
 import { dense, PfFlop, PfNode } from "./decode";
-import { contextAt, labelEdge, EdgeLabel } from "./replay";
+import { boardsTo, contextAt, labelEdge, lineReach, EdgeLabel } from "./replay";
 
 /** one animated event on the postflop table */
 export interface PStep {
@@ -107,13 +107,23 @@ export function pathSteps(flop: PfFlop, nodeId: number): PStep[] {
   return out;
 }
 
-/** candidate decision nodes for a spot drill */
-export function spotCandidates(flop: PfFlop, opts: { hero: number | null; streets: number[]; minReach?: number }): number[] {
-  return flop.nodes.filter((n) => n.type === "decision" && n.data && n.reach >= (opts.minReach ?? 0.01) && (opts.hero === null || n.actor === opts.hero) && opts.streets.includes(n.street)).map((n) => n.id);
+/** a line is asked as a spot when it is played this often on its board */
+const SPOT_REACH = 0.01;
+
+/**
+ * The spots of a drill: the decisions of the chosen streets (and player), on lines that are played (`lineReach`). A v3
+ * flop has no river node: with `riverStarts` (the caller can solve a river) its river starts stand for the river's.
+ */
+export function spotCandidates(flop: PfFlop, opts: { hero: number | null; streets: number[]; minReach?: number; riverStarts?: boolean }): number[] {
+  const min = opts.minReach ?? SPOT_REACH;
+  const rivers = !!opts.riverStarts && opts.streets.includes(2);
+  const asked = (n: PfNode) => (n.riverStart ? rivers : n.type === "decision" && (opts.hero === null || n.actor === opts.hero) && opts.streets.includes(n.street));
+  return flop.nodes.filter((n) => asked(n) && lineReach(flop, n.id) >= min).map((n) => n.id);
 }
 
+/** one of `nodes`: a line by how often it is played (`flatten`: 0 as played, 1 every line alike), then any of its boards */
 export function pickSpotNode(flop: PfFlop, nodes: number[], flatten: number, rnd: () => number): number {
-  return nodes[weightedPick(nodes.map((id) => Math.pow(flop.nodes[id].reach, 1 - flatten)), rnd)];
+  return nodes[weightedPick(nodes.map((id) => Math.pow(lineReach(flop, id), 1 - flatten) / boardsTo(flop, id)), rnd)];
 }
 
 /** `itemOf`: the spaced-repetition item of a combo at this node (looked up by position, see SrsIndex.find) */

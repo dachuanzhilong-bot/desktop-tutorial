@@ -1,26 +1,25 @@
 import type { CSSProperties } from "react";
 
-const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-const lcm = (a: number, b: number) => (a / gcd(a, b)) * b;
-
 /**
- * A row of action buttons (globals.css `.action-bar`): one row of `n`, or – four or more buttons on a bar narrower than
- * 36rem, where a label such as 「フォールド」 would break – two rows: the first `floor(n / 2)` buttons (fold, call) above and
- * the rest below. The grid has a number of columns that one row and each of the two rows divide evenly; `one` and `two`
- * are a button's column span in each layout. The order of the buttons (and of the keyboard shortcuts) does not change.
+ * A row of action buttons (globals.css `.action-bar`): side by side, or – four or more buttons on a bar narrower than
+ * 36rem – on two rows: the first `floor(n / 2)` buttons (fold, call) above and the rest below. The buttons of a row share
+ * its width equally, except that a name is never broken: a long one takes room from the others, and the last button goes
+ * to a row of its own where even that is not enough (large text on a small phone). The order of the buttons (and of the
+ * keyboard shortcuts) does not change.
+ *
+ * `basis` is the part of the bar, in percent, that each button asks for when there are two rows: as little as possible
+ * (a long name then still finds room in its row), but so much that a row cannot take one button more.
  */
 export function barLayout(n: number) {
-  const top = Math.floor(n / 2);
-  const rows = n >= 4 ? 2 : 1;
-  const cols = rows === 2 ? lcm(n, lcm(top, n - top)) : Math.max(n, 1);
-  const spans = Array.from({ length: n }, (_, i) => ({ one: cols / n, two: rows === 2 ? cols / (i < top ? top : n - top) : cols / n }));
-  return { rows, cols, spans };
+  const top = n >= 4 ? Math.floor(n / 2) : 0;
+  const below = 100 / (n - top + 1);
+  return { rows: top ? 2 : 1, basis: Array.from({ length: n }, (_, i) => (i < top ? (100 - below) / top : below)) };
 }
 
 export type BarLayout = ReturnType<typeof barLayout>;
 
-/** props of the bar: `<div className="action-bar grid …" {...barProps(layout)}>` */
-export const barProps = (l: BarLayout) => ({ "data-rows": l.rows, style: { "--cols": l.cols } as CSSProperties });
+/** props of the bar: `<div className="action-bar gap-2" {...barProps(layout)}>` */
+export const barProps = (l: BarLayout) => ({ "data-rows": l.rows });
 
 /** style of the i-th button */
-export const barItemStyle = (l: BarLayout, i: number) => ({ "--one": l.spans[i].one, "--two": l.spans[i].two }) as CSSProperties;
+export const barItemStyle = (l: BarLayout, i: number) => ({ "--basis": `${l.basis[i]}%` }) as CSSProperties;

@@ -21,7 +21,7 @@ GitHub は `gh api`（REST）だけが使える。`R=repos/<owner>/<repo>`、`S`
 
 1. **生の Release を確かめる**: `gh api $R/releases --jq '.[0:3][] | .tag_name'` に `pc-postflop-<日時>` があり、`pc-postflop.tar.gz` が付いている。落として、空のディレクトリに `g1-summary.tsv` だけを取り出す（外から来たデータとして扱う）。
    `gh api $R/releases/tags/<生のtag> --jq '.assets[] | "\(.id) \(.name) \(.size)"'` → `gh api -H "Accept: application/octet-stream" $R/releases/assets/<id> > $S/pc-postflop.tar.gz` → `tar -xzf $S/pc-postflop.tar.gz -C $S --wildcards '*g1-summary.tsv'`
-2. **梱包する**: `gh api -X POST $R/actions/workflows/data-pack.yml/dispatches -f ref=main -f 'inputs[raw]=<生のtag>' -f 'inputs[tag]=data-postflop-v3-<YYYYMMDD>'`。走り終わるまで `gh api "$R/actions/workflows/data-pack.yml/runs?per_page=1"` で見る（数分）。できた Release の `index.json`・`postflop.tar.sha256`・`postflop.tar` を落とす。
+2. **梱包する**: `gh api -X POST $R/actions/workflows/data-pack.yml/dispatches -f ref=main -f 'inputs[raw]=<生のtag>' -f 'inputs[tag]=data-postflop-v3-<YYYYMMDD>'`。走り終わるまで `gh api "$R/actions/workflows/data-pack.yml/runs?per_page=1"` で見る（数分）。梱包の前に `flop_equity` が、フロップのエクイティ（`eq`）を正確な値に直す（2026-12-24 より前に解いた 252 個は標本の値。`docs/14` §27-7。今のソルバーが書いたファイルは変わらない）。できた Release の `index.json`・`postflop.tar.sha256`・`postflop.tar` を落とす。
 3. **差し替える前に確かめる**（`index.json` を置き換える前に流す。今の `index.json` と比べる）:
    `node web/scripts/check-new-data.mjs $S/index.json $S/g1-summary.tsv $S/postflop.tar`
    - 見るもの: 前のフロップの番号とビルド ID が変わっていない、シナリオ × フロップがすべてそろっている、G1 が 0 より大きく 0.3% 以下、index.json と PC の表の値が同じ、900 MB 以下。最後の行が `OK` でなければ出荷しない（900 MB を超えたら、後ろのフロップから減らして持ち主に聞く）。

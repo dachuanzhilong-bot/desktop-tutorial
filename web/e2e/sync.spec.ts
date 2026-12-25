@@ -1,5 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
 import { rejectBatch, schemaChecks } from "../src/lib/__tests__/fixtures/schemaChecks";
+import { hydrated } from "./ready";
 
 /** a tiny fake Supabase (GoTrue + PostgREST) behind page.route: the build is configured with https://e2e.supabase.test */
 const HOST = "https://e2e.supabase.test";
@@ -109,6 +110,7 @@ test.describe("login and cloud sync", () => {
     await page.goto("/settings/");
     const panel = page.getByTestId("sync-panel");
     await expect(panel).toBeVisible();
+    await hydrated(page);
     await page.getByTestId("sync-email").fill("me@example.com");
     await page.getByTestId("sync-send").click();
     await expect(page.getByTestId("sync-code")).toBeVisible();

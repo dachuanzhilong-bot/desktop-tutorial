@@ -1,4 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
+import { setOffline } from "./network";
+import { atNoon } from "./ready";
 
 const SETTINGS_KEY = "tessera.settings.v1";
 
@@ -117,10 +119,27 @@ test.describe("study", () => {
     await page.goto("/study/#n=1");
     await expect(page.getByTestId("study-pot")).toContainText("HJ");
   });
+
+  test("the page's own HTML starts loading the data, at the addresses the app then asks for", async ({ page, request }) => {
+    const html = await (await request.get("/study/")).text();
+    const early = [...html.matchAll(/<link[^>]*rel="preload"[^>]*as="fetch"[^>]*>/g)].map((m) => /href="([^"]+)"/.exec(m[0])![1]);
+    expect(early).toHaveLength(2);
+    const asked: string[] = [];
+    page.on("request", (r) => {
+      const u = new URL(r.url());
+      if (u.pathname.startsWith("/solutions/")) asked.push(u.pathname + u.search);
+    });
+    await page.goto("/study/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    expect(asked).toEqual(expect.arrayContaining(early));
+    // no file is loaded a second time under another address
+    expect(new Set(asked).size).toBe(new Set(asked.map((u) => u.split("?")[0])).size);
+  });
 });
 
 test.describe("practice", () => {
   test("answering shows the EV loss, grade and stores the attempt", async ({ page }) => {
+    await atNoon(page);
     await startPractice(page);
     await page.locator('[data-testid^="action-"]').first().click();
     const res = page.getByTestId("result");
@@ -218,7 +237,7 @@ test.describe("pwa", () => {
     for (const icon of m.icons) expect((await request.get(icon.src)).ok(), icon.src).toBe(true);
   });
 
-  test("works offline after the first visit", async ({ page, context }) => {
+  test("works offline after the first visit", { tag: "@sw" }, async ({ page, context }) => {
     await page.goto("/");
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
@@ -246,7 +265,7 @@ test.describe("pwa", () => {
     // a postflop flop is cached when it is first opened
     await page.goto("/study/postflop/");
     await expect(page.getByTestId("pf-actor")).toContainText("BB", { timeout: 20_000 });
-    await context.setOffline(true);
+    await setOffline(context, true);
     await page.goto("/practice/");
     await page.getByTestId("start-practice").click();
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 20_000 });
@@ -265,6 +284,6 @@ test.describe("pwa", () => {
     await page.getByTestId("acc-draft").click();
     await page.getByTestId("solve-run").click();
     await expect(page.getByTestId("solve-result")).toBeVisible({ timeout: 45_000 });
-    await context.setOffline(false);
+    await setOffline(context, false);
   });
 });

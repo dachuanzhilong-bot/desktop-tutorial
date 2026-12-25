@@ -9,11 +9,13 @@
 //! Payoffs are "share of the final pot minus chips put in postflop"; the initial pot `pot` therefore
 //! belongs to nobody, and `v0 + v1 = pot` at every terminal (constant sum).  With rake (`Config::rake_pct`,
 //! REFACTOR_PLAN 3-2) the rake of each terminal leaves the pot first: `v0 + v1 = pot - rake` (`Config::pot_paid`).
+use crate::allin::AllIn;
 use crate::engine::regret_match;
 use crate::eval::eval7;
 use crate::half::{sum_seed, Round, Row};
-use crate::river::{self, RiverPlans, RiverWalk, SubScratch, SubTrain};
+use crate::river::{self, RiverPlans, RiverWalk, Sink, SubScratch, Training, Valuing};
 use crate::rng::Rng;
+use crate::suits::Suits;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -72,6 +74,11 @@ pub fn zero_card(r: &[f32], card: u8) -> Vec<f32> {
         v[h as usize] = 0.0;
     }
     v
+}
+
+/// The reach of a player after an action: `r` times how often each hand plays it.
+fn played(r: &[f32], freq: &[f32]) -> Vec<f32> {
+    r.iter().zip(freq).map(|(r, f)| r * f).collect()
 }
 
 // ------------------------------------------------------------------ showdown
@@ -562,6 +569,14 @@ impl Res {
             }
         }
     }
+    /// `add_scaled` of the image of `o` in which hand `h` has become `map[h]` (`suits.rs`)
+    fn add_image(&mut self, o: &Res, w: f32, map: &[u16]) {
+        for (to, from) in self.v.iter_mut().chain(&mut self.m).zip(o.v.iter().chain(&o.m)) {
+            if !to.is_empty() {
+                map.iter().zip(from).for_each(|(&h, &x)| to[h as usize] += w * x);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -579,6 +594,14 @@ pub struct NodeEval {
     pub reach: f32,
 }
 
+impl NodeEval {
+    /// the evaluation of the image of this node in which hand `h` has become `map[h]` (`suits.rs`)
+    fn image(&self, map: &[u16]) -> NodeEval {
+        let of = |v: &[f32]| Suits::moved(map, v);
+        NodeEval { player: self.player, weight: of(&self.weight), freq: of(&self.freq), ev: of(&self.ev), eq: of(&self.eq), reach: self.reach }
+    }
+}
+
 /// How an iteration updates the regrets and strategy sums (REFACTOR_PLAN 4-1, `docs/15` §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Update {
@@ -593,6 +616,10 @@ pub enum Update {
     /// ((t-1)/t)^2; the strategy sums add the reach-weighted strategy with weight 1 (no linear weight).  Negative
     /// regrets are kept (regret matching uses the positive part).
     AltDcfr,
+    /// `AltDcfr` with beta 0.5 and gamma 4 (REFACTOR_PLAN 6-1, `docs/14` §27): a negative regret is multiplied by
+    /// (t-1)^0.5 / ((t-1)^0.5 + 1), so what was bad for long is not tried again after a few iterations, and the strategy
+    /// sums by ((t-1)/t)^4.
+    AltDcfrB05,
 }
 
 impl Update {
@@ -602,24 +629,42 @@ impl Update {
             Update::SimCfrPlus => "sim-cfr+",
             Update::AltCfrPlus => "alt-cfr+",
             Update::AltDcfr => "alt-dcfr",
+            Update::AltDcfrB05 => "alt-dcfr-b05",
         }
     }
 
     pub fn parse(s: &str) -> Option<Update> {
-        [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr].into_iter().find(|u| u.name() == s)
+        Update::ALL.into_iter().find(|u| u.name() == s)
+    }
+
+    pub const ALL: [Update; 4] = [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr, Update::AltDcfrB05];
+
+    /// The names of `ALL`, for a message about a name that is none of them
+    pub fn names() -> String {
+        Update::ALL.map(Update::name).join(", ")
+    }
+
+    /// Discounted CFR: it discounts the early iterations itself, so no restart of the average is needed
+    pub fn is_dcfr(self) -> bool {
+        self.discounts(1).is_some()
+    }
+
+    /// DCFR's discounts of iteration `t` (1, 2, ...): (positive regrets, negative regrets, strategy sums); none of CFR+
+    pub fn discounts(self, t: u32) -> Option<(f32, f32, f32)> {
+        let tm = (t - 1) as f32;
+        let ta = tm.powf(1.5);
+        let pos = ta / (ta + 1.0);
+        match self {
+            Update::SimCfrPlus | Update::AltCfrPlus => None,
+            Update::AltDcfr => Some((pos, 0.5, (tm / (tm + 1.0)).powi(2))),
+            Update::AltDcfrB05 => Some((pos, tm.sqrt() / (tm.sqrt() + 1.0), (tm / (tm + 1.0)).powi(4))),
+        }
     }
 
     /// walks of the tree per iteration
     pub fn walks(self) -> u32 {
         if self == Update::SimCfrPlus { 1 } else { 2 }
     }
-}
-
-/// The DCFR discounts of iteration `t` (1, 2, ...): (positive regrets, negative regrets, strategy sums).
-pub fn dcfr_discounts(t: u32) -> (f32, f32, f32) {
-    let tm = (t - 1) as f32;
-    let ta = tm.powf(1.5);
-    (ta / (ta + 1.0), 0.5, (tm / (tm + 1.0)).powi(2))
 }
 
 /// Options of a `Solver` that do not change the tree.
@@ -631,9 +676,10 @@ pub struct SolverOptions {
     /// See `Solver` for how such nodes are evaluated and exported.
     pub no_average_from: u8,
     /// Threads that walk the tree (REFACTOR_PLAN 3-3-2); 1 (default) = the calling thread only.
-    /// With more, the children of the first chance node met on the way down (on a flop tree: the turn card
-    /// subtrees under each flop chance node; on a turn tree: the river cards) are walked in parallel, and their
-    /// results are added in card order as before, so every result is bit for bit that of 1 thread.
+    /// With more, the children of the chance nodes met first on the way down (on a flop tree: the turn card subtrees of
+    /// every flop line; on a turn tree: the river cards) are walked in parallel from one queue, the longest first
+    /// (REFACTOR_PLAN 6-1), and their results are added in card order as before, so every result is bit for bit that of 1
+    /// thread.
     /// Always 1 on wasm32 (no threads there).
     pub threads: usize,
     /// Decision nodes of this street and later that keep a strategy average get no `avg` array from
@@ -658,11 +704,17 @@ pub struct SolverOptions {
     /// REFACTOR_PLAN 4-4): half the memory, each value rounded to 11 bits after every update.  2 = the river, which
     /// is nearly all of a 49 x 48 tree's; 3 (default) = none, every value in f32 as before.
     pub half_from: u8,
+    /// Solve only one of the turn and river cards that are mirror images of each other in the suits (`suits.rs`,
+    /// REFACTOR_PLAN 6-1; default false).  For a tree that deals every card, on a board and with ranges that leave some
+    /// suits alike; any other tree is solved as without it.  The regrets and strategy sums of the images are empty,
+    /// `avg` and `evaluate` fill them in, and a lock must be the same on the images (`lock_node`).  Up to rounding the
+    /// iterations are those of the whole tree.
+    pub fold_suits: bool,
 }
 
 impl Default for SolverOptions {
     fn default() -> Self {
-        SolverOptions { no_average_from: 3, threads: 1, avg_on_demand_from: 3, tremble: 0.0, update: Update::SimCfrPlus, half_from: 3 }
+        SolverOptions { no_average_from: 3, threads: 1, avg_on_demand_from: 3, tremble: 0.0, update: Update::SimCfrPlus, half_from: 3, fold_suits: false }
     }
 }
 
@@ -703,6 +755,10 @@ pub struct Solver<'a> {
     avg_start: u32,
     /// node-locking: a fixed strategy (na * NC) for a decision node; the node is then never updated
     locks: Vec<Option<Vec<f32>>>,
+    /// the cards that are mirror images of others (`SolverOptions::fold_suits`); `None`: every card is solved
+    suits: Option<Arc<Suits>>,
+    /// the locks have been found to be alike on the images since the last change (`check_locks`)
+    locks_checked: bool,
     pub prior: [Vec<f32>; 2],
     /// supports shared by the nodes of the same player and board: ascending combo indices
     pub supports: Arc<Vec<Vec<u16>>>,
@@ -734,45 +790,59 @@ pub struct Solver<'a> {
     update: Update,
     /// during an alternating walk: the player whose regrets and strategy sums it updates
     train_only: Option<usize>,
-    /// during a DCFR walk: `dcfr_discounts` of the iteration
+    /// during a DCFR walk: `Update::discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
     /// the river subtrees of a tree with chance nodes and their boards (REFACTOR_PLAN 4-2); `None` for other trees
     river_plans: Option<Arc<RiverPlans>>,
-    /// training walks take the river subtree walk where they can (default; `set_river_subtree_walk`)
+    /// walks take the river subtree walk where they can (default; `set_river_subtree_walk`)
     river_subtree_walk: bool,
-    /// the showdowns of an all-in with many run-outs, computed on the threads (REFACTOR_PLAN 4-3); kept between walks
-    allin_buf: std::sync::Mutex<Vec<f32>>,
+    /// per flop / turn board (its mask) with an all-in over every run-out: what the hands win there (REFACTOR_PLAN 6-1)
+    allins: HashMap<u64, AllIn>,
     /// tests: an alternating walk computes the other player's values too (they are not used; see `Shared::train_only`)
     #[cfg(test)]
     alt_full_values: bool,
 }
 
+/// A strategy over a support (`na * k`) in all the combos (`na * NC`): uniform for the others.
+fn spread(strategy: &[f32], na: usize, support: &[u16], sigma: &mut [f32]) {
+    sigma.iter_mut().for_each(|x| *x = 1.0 / na as f32);
+    for (to, from) in sigma.as_chunks_mut::<NC>().0.iter_mut().zip(strategy.chunks_exact(support.len().max(1))) {
+        support.iter().zip(from).for_each(|(&h, &x)| to[h as usize] = x);
+    }
+}
+
 /// `sigma` (`na * NC`) from the regrets of a support (`na * k`): regret matching on the support,
 /// uniform elsewhere (what regret matching gives for zero regrets).
 fn current_strategy(regret: &[f32], na: usize, support: &[u16], sigma: &mut [f32]) {
-    let k = support.len();
-    let mut sc = vec![0f32; na * k];
-    regret_match(regret, na, k, &mut sc);
-    sigma.iter_mut().for_each(|x| *x = 1.0 / na as f32);
-    for a in 0..na {
-        for (j, &h) in support.iter().enumerate() {
-            sigma[a * NC + h as usize] = sc[a * k + j];
-        }
-    }
+    let mut sc = vec![0f32; na * support.len()];
+    regret_match(regret, na, support.len(), &mut sc);
+    spread(&sc, na, support, sigma);
 }
 
 /// The average strategy (`na * NC`) of a node from its regrets and strategy sums (both `na * k` over the
 /// support): the normalized strategy sums, and the current strategy for a hand without strategy sums.
 /// `finalize_avg` and the averages made on demand (`SolverOptions::avg_on_demand_from`) both use this.
 fn average_strategy(regret: &[f32], ssum: &[f32], na: usize, support: &[u16], sigma: &mut [f32]) {
-    current_strategy(regret, na, support, sigma);
-    let k = support.len();
-    for (j, &h) in support.iter().enumerate() {
-        let h = h as usize;
-        let s: f32 = (0..na).map(|a| ssum[a * k + j]).sum();
-        if s > 1e-20 {
-            for a in 0..na {
-                sigma[a * NC + h] = ssum[a * k + j] / s;
+    let mut sc = vec![0f32; na * support.len()];
+    regret_match(regret, na, support.len(), &mut sc);
+    normalize_sums(ssum, na, support.len(), &mut sc);
+    spread(&sc, na, support, sigma);
+}
+
+/// The strategies of a support from its strategy sums (both `na * k`): a hand's sums over their total.  A hand without sums
+/// keeps what `sigma` holds.  In blocks of hands, as `regret_match`.
+pub(crate) fn normalize_sums(ssum: &[f32], na: usize, k: usize, sigma: &mut [f32]) {
+    const BLOCK: usize = 64;
+    for from in (0..k).step_by(BLOCK) {
+        let mut total = [0f32; BLOCK];
+        let total = &mut total[..BLOCK.min(k - from)];
+        for a in 0..na {
+            total.iter_mut().zip(&ssum[a * k + from..(a + 1) * k]).for_each(|(t, &s)| *t += s);
+        }
+        for a in 0..na {
+            for ((x, &s), &t) in sigma[a * k + from..(a + 1) * k].iter_mut().zip(&ssum[a * k + from..(a + 1) * k]).zip(&*total) {
+                let share = s / t;
+                *x = if t > 1e-20 { share } else { *x };
             }
         }
     }
@@ -823,8 +893,6 @@ pub fn pair_mass(board: &[u8], r0: &[f32], r1: &[f32]) -> f64 {
     (0..NC).map(|h| r0[h] as f64 * cm[h] as f64).sum()
 }
 
-/// A strategy (`na * NC`) as `Solver::lock_node` plays it: each hand's row with the negative entries set to 0, divided
-/// by its sum (uniform when the sum is about 0).
 /// `sigma` (`na * NC`, the actions `acts`) with a tremble: for every hand `(1 - eps) sigma + eps u`, `u` uniform
 /// over the actions that keep the hand going (check / call and bet / raise; not fold, not all-in).
 pub fn tremble_strategy(sigma: &mut [f32], acts: &[ActInfo], eps: f32) {
@@ -837,6 +905,8 @@ pub fn tremble_strategy(sigma: &mut [f32], acts: &[ActInfo], eps: f32) {
     }
 }
 
+/// A strategy (`na * NC`) as `Solver::lock_node` plays it: each hand's row with the negative entries set to 0, divided
+/// by its sum (uniform when the sum is about 0).
 pub fn normalize_strategy(strategy: Vec<f32>, na: usize) -> Vec<f32> {
     let mut s = strategy;
     for h in 0..NC {
@@ -857,17 +927,21 @@ impl<'a> Solver<'a> {
     pub fn with_options(tree: &'a Tree, ranges: &[Vec<f32>; 2], opts: SolverOptions) -> Self {
         let prior = starting_prior(tree, ranges);
         let (supports, support_of) = decision_supports(tree, &prior);
+        let suits = if opts.fold_suits { Suits::new(tree, &prior) } else { None };
+        // the flop and turn in 16 bits would round hands that are alike with different random numbers
+        assert!(suits.is_none() || opts.half_from >= 2, "fold_suits needs the flop and turn in f32");
         let mut has_avg = Vec::with_capacity(tree.nodes.len());
         let mut regret = Vec::with_capacity(tree.nodes.len());
         let mut ssum = Vec::with_capacity(tree.nodes.len());
-        for (n, &sid) in tree.nodes.iter().zip(&support_of) {
+        for (i, (n, &sid)) in tree.nodes.iter().zip(&support_of).enumerate() {
             if let PKind::Decision { children, .. } = &n.kind {
                 let (na, k) = (children.len(), supports[sid as usize].len());
                 let keep = n.street < opts.no_average_from;
                 let half = n.street >= opts.half_from;
+                let solved = !suits.as_ref().is_some_and(|s| s.is_image(i));
                 has_avg.push(keep);
-                regret.push(Row::zeros(na, k, half));
-                ssum.push(if keep { Row::zeros(na, k, half) } else { Row::default() });
+                regret.push(if solved { Row::zeros(na, k, half) } else { Row::default() });
+                ssum.push(if keep && solved { Row::zeros(na, k, half) } else { Row::default() });
             } else {
                 has_avg.push(false);
                 regret.push(Row::default());
@@ -876,10 +950,17 @@ impl<'a> Solver<'a> {
         }
         let z0 = pair_mass(&tree.board, &prior[0], &prior[1]);
         let locks = vec![None; tree.nodes.len()];
-        let river = river::applies(tree).then(|| Box::new(RiverWalk::new(tree, &prior, |i| &supports[support_of[i] as usize][..])));
+        let river = river::applies(tree).then(|| Box::new(RiverWalk::new(tree, &prior)));
         let supports = Arc::new(supports);
         let subtree_end = subtree_ends(tree);
-        let river_plans = RiverPlans::new(tree, &prior, &subtree_end).map(Arc::new);
+        let river_plans = RiverPlans::new(tree, &prior, &subtree_end, suits.as_ref()).map(Arc::new);
+        let mut allins = HashMap::new();
+        for (i, n) in tree.nodes.iter().enumerate() {
+            let PKind::AllIn { tables, .. } = &n.kind else { continue };
+            if tables.len() == AllIn::run_outs(&n.board) && !suits.as_ref().is_some_and(|s| s.is_image(i)) {
+                allins.entry(mask_of(&n.board)).or_insert_with(|| AllIn::new(&n.board, &prior, &tables.iter().map(|&t| &tree.tables[t as usize]).collect::<Vec<_>>()));
+            }
+        }
         let threads = opts.threads.max(1);
         Solver {
             tree,
@@ -889,6 +970,8 @@ impl<'a> Solver<'a> {
             iters: 0,
             avg_start: 0,
             locks,
+            suits: suits.map(Arc::new),
+            locks_checked: true,
             prior,
             supports,
             support_of,
@@ -908,7 +991,7 @@ impl<'a> Solver<'a> {
             dcfr: None,
             river_plans,
             river_subtree_walk: true,
-            allin_buf: std::sync::Mutex::new(Vec::new()),
+            allins,
             #[cfg(test)]
             alt_full_values: false,
         }
@@ -924,9 +1007,9 @@ impl<'a> Solver<'a> {
         self.update
     }
 
-    /// Whether training walks train the river subtrees of a tree with chance nodes over the supports
-    /// (`river::train_subtree`, REFACTOR_PLAN 4-2; the default) or with the general walk (the reference of the tests,
-    /// `measure_exploit --bench-allcards --reference`).  The regrets and strategy sums are bit for bit the same.
+    /// Whether the river subtrees of a tree with chance nodes are walked over the supports (`river::subtree`, REFACTOR_PLAN
+    /// 4-2, 6-1; the default) or by the general walk (the reference of the tests, `measure_exploit --bench-allcards
+    /// --reference`).  The regrets and strategy sums are bit for bit the same, the values up to rounding.
     pub fn set_river_subtree_walk(&mut self, on: bool) {
         self.river_subtree_walk = on;
     }
@@ -944,6 +1027,7 @@ impl<'a> Solver<'a> {
 
     /// Walk the subtree of node `ni` with the reaches `r0`, `r1` (the root with the starting ranges: `run`).
     fn run_from(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, ev: Option<&mut [Option<NodeEval>]>, want_mass: bool) -> Res {
+        self.check_locks();
         let threads = if cfg!(target_arch = "wasm32") { 1 } else { self.threads };
         let sh = Shared {
             tree: self.tree,
@@ -967,10 +1051,14 @@ impl<'a> Solver<'a> {
             dcfr: self.dcfr,
             iter: self.iters,
             river_plans: if self.river_subtree_walk { self.river_plans.as_deref() } else { None },
-            allin_buf: &self.allin_buf,
+            suits: self.suits.as_deref(),
+            allins: &self.allins,
         };
         let mut sub = SubScratch::default();
-        let mut part = Part { sh: &sh, base: 0, regret: &mut self.regret, ssum: &mut self.ssum, ev, extra: &mut self.extra, fork: threads > 1, sub: &mut sub };
+        let mut part = Part { sh: &sh, base: 0, regret: &mut self.regret, ssum: &mut self.ssum, ev, extra: &mut self.extra, dealt: HashMap::new(), sub: &mut sub };
+        if threads > 1 {
+            part.walk_dealt(ni, r0, r1, mode, want_mass);
+        }
         part.walk(ni, r0, r1, mode, want_mass)
     }
 
@@ -993,8 +1081,47 @@ impl<'a> Solver<'a> {
         f(&self.regret) + f(&self.ssum) + self.avg.iter().map(|x| x.len() * 4).sum::<usize>()
     }
 
+    /// Is node `ni` a decision that this solver solves: not one that `SolverOptions::fold_suits` leaves out as the image of
+    /// another?
+    pub fn is_solved(&self, ni: usize) -> bool {
+        matches!(self.tree.nodes[ni].kind, PKind::Decision { .. }) && !self.suits.as_ref().is_some_and(|s| s.is_image(ni))
+    }
+
+    /// the cards this solver leaves out as mirror images of others (`SolverOptions::fold_suits`)
+    #[cfg(test)]
+    pub(crate) fn suits(&self) -> Option<&Suits> {
+        self.suits.as_deref()
+    }
+
+    /// With the suits folded, a lock must not tell apart suits that are: a node's images carry the same lock with the
+    /// hands' suits changed, and hands that are alike at a node have the same strategy.  Panics if one does.
+    fn check_locks(&mut self) {
+        if self.locks_checked {
+            return;
+        }
+        self.locks_checked = true;
+        let Some(suits) = &self.suits else { return };
+        let locks = &self.locks;
+        let mut alike = true;
+        suits.each_image(self.tree, 3, &mut |from, to, map| {
+            alike &= match (&locks[from], &locks[to]) {
+                (Some(a), Some(b)) => Suits::moved(map, a) == *b,
+                (a, b) => a.is_none() && b.is_none(),
+            }
+        });
+        for (i, n) in self.tree.nodes.iter().enumerate().filter(|&(i, n)| n.street < 2 && !suits.is_image(i)) {
+            for v in locks[i].iter().flat_map(|l| l.as_chunks::<NC>().0) {
+                let mut w = v.to_vec();
+                suits.even_out(&n.board, &mut w);
+                alike &= w == v;
+            }
+        }
+        assert!(alike, "a lock tells suits apart that this solver folds: make it without SolverOptions::fold_suits");
+    }
+
     /// Fix the strategy at a decision node (`strategy` is na * NC, each hand's row must sum to 1).
     /// The opponent (and the locker's other nodes) keep adapting; this node is never updated.
+    /// With `SolverOptions::fold_suits` the locks must be alike where the suits are (`check_locks`, at the next walk).
     pub fn lock_node(&mut self, node: usize, strategy: Vec<f32>) -> Result<(), String> {
         match &self.tree.nodes.get(node).ok_or("no such node")?.kind {
             PKind::Decision { children, .. } => {
@@ -1003,6 +1130,7 @@ impl<'a> Solver<'a> {
                     return Err(format!("expected {} values, got {}", na * NC, strategy.len()));
                 }
                 self.locks[node] = Some(normalize_strategy(strategy, na));
+                self.locks_checked = false;
                 Ok(())
             }
             _ => Err("not a decision node".into()),
@@ -1012,6 +1140,7 @@ impl<'a> Solver<'a> {
     pub fn unlock_node(&mut self, node: usize) {
         if let Some(l) = self.locks.get_mut(node) {
             *l = None;
+            self.locks_checked = false;
         }
     }
 
@@ -1057,23 +1186,30 @@ impl<'a> Solver<'a> {
         if self.update != Update::SimCfrPlus {
             return self.iterate_alternating();
         }
-        let Some(river) = self.river.as_mut() else { return self.iterate_full_width() };
+        if self.river.is_none() {
+            return self.iterate_full_width();
+        }
         self.iters += 1;
-        let t = (self.iters - self.avg_start) as f32;
-        river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, None, None);
+        self.train_river(None);
     }
 
-    /// One iteration of an alternating update (`Update::AltCfrPlus` / `AltDcfr`): a walk that updates OOP, then one
+    /// A training walk of a river tree (`river.rs`) that updates the player `train_only` (`None`: both).
+    fn train_river(&mut self, train_only: Option<usize>) {
+        let t = (self.iters - self.avg_start) as f32;
+        let (regret, ssum) = (&mut self.regret, &mut self.ssum);
+        let training = Training { has_avg: &self.has_avg, locks: &self.locks, t, train_only, dcfr: self.dcfr, iter: self.iters, base: 0, regret, ssum };
+        self.river.as_mut().expect("a river tree").train(self.tree, training, &self.prior);
+    }
+
+    /// One iteration of an alternating update (all but `Update::SimCfrPlus`): a walk that updates OOP, then one
     /// that updates IP (against OOP's new strategy).  A river tree takes the river walk (the device's re-solve,
     /// REFACTOR_PLAN 3-3-4), any other tree the general walk; the same regrets and strategy sums, bit for bit.
     fn iterate_alternating(&mut self) {
         self.iters += 1;
         let t = (self.iters - self.avg_start) as f32;
-        self.dcfr = (self.update == Update::AltDcfr).then(|| dcfr_discounts(self.iters));
-        if let Some(river) = self.river.as_mut() {
-            for p in 0..2 {
-                river.train(self.tree, &mut self.regret, &mut self.ssum, &self.locks, &self.has_avg, t, self.iters, Some(p), self.dcfr);
-            }
+        self.dcfr = self.update.discounts(self.iters);
+        if self.river.is_some() {
+            (0..2).for_each(|p| self.train_river(Some(p)));
         } else {
             for p in 0..2 {
                 self.train_only = Some(p);
@@ -1099,7 +1235,7 @@ impl<'a> Solver<'a> {
         self.avg = Vec::with_capacity(self.tree.nodes.len());
         for (i, n) in self.tree.nodes.iter().enumerate() {
             match &n.kind {
-                PKind::Decision { children, .. } if self.has_avg[i] && n.street < self.avg_on_demand_from => {
+                PKind::Decision { children, .. } if self.has_avg[i] && n.street < self.avg_on_demand_from && self.is_solved(i) => {
                     let na = children.len();
                     let sup = &self.supports[self.support_of[i] as usize];
                     let mut sg = vec![0f32; na * NC];
@@ -1109,6 +1245,9 @@ impl<'a> Solver<'a> {
                 }
                 _ => self.avg.push(Vec::new()),
             }
+        }
+        if let Some(suits) = &self.suits {
+            suits.each_image(self.tree, self.avg_on_demand_from, &mut |from, to, map| self.avg[to] = Suits::moved(map, &self.avg[from]));
         }
     }
 
@@ -1169,6 +1308,9 @@ impl<'a> Solver<'a> {
     pub fn evaluate(&mut self) -> Vec<Option<NodeEval>> {
         let mut ev: Vec<Option<NodeEval>> = vec![None; self.tree.nodes.len()];
         self.run(Mode::Eval, Some(&mut ev), true);
+        if let Some(suits) = &self.suits {
+            suits.each_image(self.tree, self.eval_below, &mut |from, to, map| ev[to] = ev[from].as_ref().map(|e| e.image(map)));
+        }
         ev
     }
 
@@ -1184,9 +1326,7 @@ impl<'a> Solver<'a> {
 
     /// all-in equity of player `p`'s whole starting range against the other's, on the flop board
     pub fn range_equity(&mut self, p: usize) -> f32 {
-        let board = self.tree.board.clone();
-        let r_opp = self.prior[1 - p].clone();
-        let eq = self.equity_vs(&board, &r_opp);
+        let eq = equity_vs(&self.allins, &mut self.extra, p, &self.tree.board, &self.prior[1 - p]);
         let w = &self.prior[p];
         let (mut num, mut den) = (0f64, 0f64);
         for h in 0..NC {
@@ -1195,16 +1335,16 @@ impl<'a> Solver<'a> {
         }
         if den > 0.0 { (num / den) as f32 } else { 0.5 }
     }
-
-    /// all-in equity of every hand against `r_opp` on the node's board
-    fn equity_vs(&mut self, board: &[u8], r_opp: &[f32]) -> Vec<f32> {
-        equity_vs(&mut self.extra, board, r_opp)
-    }
 }
 
-/// all-in equity of every hand against `r_opp` on `board`; `extra` caches the hand strengths of the 5 card boards
-/// (a cache only: the result does not depend on what it holds)
-fn equity_vs(extra: &mut HashMap<u64, Strength>, board: &[u8], r_opp: &[f32]) -> Vec<f32> {
+/// All-in equity of every hand of player `p` (at least of those in the range) against `r_opp` on `board`: over every
+/// run-out on the river and the turn, and on a flop whose all-ins are valued over all of them (`Solver::allins`); over
+/// 80 sampled ones on another flop.  `extra` caches the hand strengths of the 5 card boards (a cache only: the result does
+/// not depend on what it holds).
+fn equity_vs(allins: &HashMap<u64, AllIn>, extra: &mut HashMap<u64, Strength>, p: usize, board: &[u8], r_opp: &[f32]) -> Vec<f32> {
+    if let Some(every) = allins.get(&mask_of(board)) {
+        return every.equities(p, board, r_opp);
+    }
     let mut share = vec![0f32; NC];
     let mut mass = vec![0f32; NC];
     let mut s_acc = vec![0f64; NC];
@@ -1297,14 +1437,16 @@ struct Shared<'w> {
     train_only: Option<usize>,
     /// tests: compute both players' values in an alternating walk anyway
     full_values: bool,
-    /// a DCFR walk: `dcfr_discounts` of the iteration
+    /// a DCFR walk: `Update::discounts` of the iteration
     dcfr: Option<(f32, f32, f32)>,
     /// `Solver::iters`: with the node, the seed of the stochastic rounding of 16 bit strategy sums (`half::sum_seed`)
     iter: u32,
-    /// training walks take `river::train_subtree` at these river subtrees (`Solver::set_river_subtree_walk`)
+    /// walks take `river::subtree` at these river subtrees (`Solver::set_river_subtree_walk`)
     river_plans: Option<&'w RiverPlans>,
-    /// `Solver::allin_buf`
-    allin_buf: &'w std::sync::Mutex<Vec<f32>>,
+    /// the cards that are not walked because they are images of others (`SolverOptions::fold_suits`)
+    suits: Option<&'w Suits>,
+    /// `Solver::allins`
+    allins: &'w HashMap<u64, AllIn>,
 }
 
 /// What a walk writes, for the nodes `base..base + regret.len()`: the whole tree, or one subtree that a thread
@@ -1318,15 +1460,36 @@ struct Part<'w> {
     ssum: &'w mut [Row],
     ev: Option<&'w mut [Option<NodeEval>]>,
     extra: &'w mut HashMap<u64, Strength>,
-    /// walk the children of the next chance node in parallel (`Shared::threads` > 1, and not already inside a
-    /// parallel walk)
-    fork: bool,
-    /// the buffers of the river subtree walk (`river::train_subtree`)
+    /// per chance node that the walk meets first, the results of its children in card order, if `walk_dealt` has walked them
+    dealt: HashMap<usize, Vec<Option<Res>>>,
+    /// the buffers of the river subtree walk (`river::subtree`)
     sub: &'w mut SubScratch,
 }
 
-/// one child subtree of a forked chance node: (child number, card, child node, its regrets, strategy sums, evaluations)
-type Job<'a> = (usize, u8, usize, &'a mut [Row], &'a mut [Row], Option<&'a mut [Option<NodeEval>]>);
+/// a chance node and the reaches (OOP, IP) that its cards are dealt to
+type Deal = (usize, [Vec<f32>; 2]);
+
+/// one child subtree of a chance node, for `Part::walk_dealt`
+struct Job<'a> {
+    /// which chance node (its place in the `Deal`s), and which of its children
+    deal: usize,
+    child: usize,
+    /// about how long it takes
+    size: f32,
+    /// the child's node, its card and the state of its nodes: regrets, strategy sums, evaluations
+    ni: usize,
+    card: u8,
+    regret: &'a mut [Row],
+    ssum: &'a mut [Row],
+    ev: Option<&'a mut [Option<NodeEval>]>,
+}
+
+/// `len` elements of `rest` after the first `skip`; `rest` keeps what comes after them
+fn cut<'a, T>(rest: &mut &'a mut [T], skip: usize, len: usize) -> &'a mut [T] {
+    let (mine, after) = std::mem::take(rest)[skip..].split_at_mut(len);
+    *rest = after;
+    mine
+}
 
 /// The floating point control word of the calling thread (x86-64 MXCSR: flush-to-zero / denormals-are-zero,
 /// which `gen_postflop` sets), so that a worker thread computes exactly as the thread that forked it.
@@ -1361,42 +1524,87 @@ fn set_fp_control(_: u32) {}
 const WORKER_STACK: usize = 8 << 20;
 
 impl<'w> Part<'w> {
-    /// Walk the children of chance node `ni` on `sh.threads` threads.  Child `i` owns the nodes
-    /// `children[i]..subtree_end[children[i]]` (consecutive ranges), which become the `Part`s of the jobs; a
-    /// thread takes the next job until none is left.  Returns the children's results in card order, whichever
-    /// thread computed them.
-    #[allow(clippy::too_many_arguments)] // the arguments of `walk`, plus the chance node's own
-    fn fork_children(&mut self, ni: usize, cards: &[u8], children: &[u32], r0: &[f32], r1: &[f32], mode: Mode, want_mass: bool) -> Vec<Res> {
-        let sh: &'w Shared<'w> = self.sh;
-        let n = children.len();
-        let lo = children[0] as usize - self.base;
-        let hi = sh.subtree_end[ni] as usize - self.base;
-        let mut regret = &mut self.regret[lo..hi];
-        let mut ssum = &mut self.ssum[lo..hi];
-        let mut ev = self.ev.as_deref_mut().map(|e| &mut e[lo..hi]);
-        let mut jobs: Vec<Job> = Vec::with_capacity(n);
-        for (i, (&c, &ch)) in cards.iter().zip(children).enumerate() {
-            let end = sh.subtree_end[ch as usize];
-            assert!(i + 1 == n || children[i + 1] == end, "child subtrees are consecutive");
-            let len = (end - ch) as usize;
-            let (r, rest) = std::mem::take(&mut regret).split_at_mut(len);
-            regret = rest;
-            let (s, rest) = std::mem::take(&mut ssum).split_at_mut(len);
-            ssum = rest;
-            let e = ev.take().map(|e| {
-                let (a, b) = e.split_at_mut(len);
-                ev = Some(b);
-                a
-            });
-            jobs.push((i, c, ch as usize, r, s, e));
+    /// The strategy that decision node `ni` plays in this walk (na * NC; 0 everywhere for the player who best-responds),
+    /// and with a tremble (`SolverOptions::tremble`) the one the player has chosen.
+    fn strategy(&self, ni: usize, mode: Mode) -> (Vec<f32>, Option<Vec<f32>>) {
+        let sh = self.sh;
+        let node = &sh.tree.nodes[ni];
+        let PKind::Decision { player, acts, children } = &node.kind else { unreachable!("a decision node") };
+        if let Some(l) = &sh.locks[ni] {
+            return (l.clone(), None);
         }
+        let na = children.len();
+        let sup: &[u16] = &sh.supports[sh.support_of[ni] as usize];
+        let (regret, ssum) = (&self.regret[ni - self.base], &self.ssum[ni - self.base]);
+        let mut sigma = vec![0f32; na * NC];
+        // the values of a 16 bit row in f32 (an f32 row lends its own and leaves these empty)
+        let (mut rbuf, mut sbuf) = (Vec::new(), Vec::new());
+        match mode {
+            Mode::Train(_) => current_strategy(regret.read(&mut rbuf), na, sup, &mut sigma),
+            Mode::Br(bp) if bp == *player as usize => {}
+            _ if !sh.has_avg[ni] || node.street >= sh.current_from => current_strategy(regret.read(&mut rbuf), na, sup, &mut sigma),
+            // an average made on demand (see `Solver`)
+            _ if sh.avg.get(ni).is_none_or(|a| a.is_empty()) => average_strategy(regret.read(&mut rbuf), ssum.read(&mut sbuf), na, sup, &mut sigma),
+            _ => sigma.copy_from_slice(&sh.avg[ni]),
+        }
+        if sh.tremble > 0.0 && node.street < 2 && matches!(mode, Mode::Train(_)) {
+            let chosen = sigma.clone();
+            tremble_strategy(&mut sigma, acts, sh.tremble);
+            return (sigma, Some(chosen));
+        }
+        (sigma, None)
+    }
+
+    /// The chance nodes that a walk from node `ni` meets first (the flop lines of a flop tree), in the order of their
+    /// numbers, with the reaches that the walk brings there.
+    fn deals(&self, ni: usize, r: [&[f32]; 2], mode: Mode, out: &mut Vec<Deal>) {
+        match &self.sh.tree.nodes[ni].kind {
+            PKind::Chance { .. } => out.push((ni, r.map(<[f32]>::to_vec))),
+            PKind::Decision { player, children, .. } => {
+                let p = *player as usize;
+                let (sigma, _) = self.strategy(ni, mode);
+                for (&c, freq) in children.iter().zip(sigma.as_chunks::<NC>().0) {
+                    let own = played(r[p], freq);
+                    self.deals(c as usize, if p == 0 { [&own, r[1]] } else { [r[0], &own] }, mode, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Walk the children of every chance node that the walk from node `ni` meets first on `sh.threads` threads, from one
+    /// queue, the longest first, so that the threads finish together (REFACTOR_PLAN 6-1).  Their results go to
+    /// `self.dealt`, where that walk takes them in card order, whichever thread computed them: the bits do not depend
+    /// on the threads.  (`None` for a card that is an image, `Shared::suits`.)
+    fn walk_dealt(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, want_mass: bool) {
+        let sh: &'w Shared<'w> = self.sh;
+        let mut deals = Vec::new();
+        self.deals(ni, [r0, r1], mode, &mut deals);
+        let mut jobs: Vec<Job> = Vec::new();
+        // the children own the nodes `child..subtree_end[child]`: ranges that follow one another
+        let mut at = self.base;
+        let (mut regret, mut ssum, mut ev) = (&mut *self.regret, &mut *self.ssum, self.ev.as_deref_mut());
+        for (deal, (chance, _)) in deals.iter().enumerate() {
+            let PKind::Chance { cards, children, .. } = &sh.tree.nodes[*chance].kind else { unreachable!("a chance node") };
+            for (child, (&card, &c)) in cards.iter().zip(children).enumerate() {
+                let c = c as usize;
+                if sh.suits.is_some_and(|s| s.is_image(c)) {
+                    continue;
+                }
+                let (skip, len) = (c - at, sh.subtree_end[c] as usize - c);
+                at = c + len;
+                let size = len as f32 * sh.suits.map_or(1.0, |s| s.solved_share(&sh.tree.nodes[c].board));
+                jobs.push(Job { deal, child, size, ni: c, card, regret: cut(&mut regret, skip, len), ssum: cut(&mut ssum, skip, len), ev: ev.as_mut().map(|e| cut(e, skip, len)) });
+            }
+            self.dealt.insert(*chance, cards.iter().map(|_| None).collect());
+        }
+        jobs.sort_by(|a, b| b.size.total_cmp(&a.size));
+        let threads = sh.threads.min(jobs.len());
         let queue = std::sync::Mutex::new(jobs.into_iter());
         let fpc = fp_control();
-        let mut out: Vec<Option<Res>> = (0..n).map(|_| None).collect();
-        let mut caches = Vec::new();
         std::thread::scope(|s| {
-            let queue = &queue;
-            let handles: Vec<_> = (0..sh.threads.min(n))
+            let (queue, deals) = (&queue, &deals);
+            let workers: Vec<_> = (0..threads)
                 .map(|_| {
                     std::thread::Builder::new()
                         .stack_size(WORKER_STACK)
@@ -1407,66 +1615,91 @@ impl<'w> Part<'w> {
                             let mut done = Vec::new();
                             loop {
                                 let job = queue.lock().expect("job queue").next();
-                                let Some((i, c, ch, regret, ssum, ev)) = job else { break };
-                                let mut part = Part { sh, base: ch, regret, ssum, ev, extra: &mut extra, fork: false, sub: &mut sub };
-                                let (a0, a1) = (zero_card(r0, c), zero_card(r1, c));
-                                done.push((i, part.walk(ch, &a0, &a1, mode, want_mass)));
+                                let Some(Job { deal, child, ni, card, regret, ssum, ev, .. }) = job else { break };
+                                let mut part = Part { sh, base: ni, regret, ssum, ev, extra: &mut extra, dealt: HashMap::new(), sub: &mut sub };
+                                let (chance, [r0, r1]) = &deals[deal];
+                                done.push((*chance, child, part.walk(ni, &zero_card(r0, card), &zero_card(r1, card), mode, want_mass)));
                             }
                             (done, extra)
                         })
                         .expect("start a solver thread")
                 })
                 .collect();
-            for h in handles {
-                let (done, extra) = h.join().expect("solver thread");
-                for (i, res) in done {
-                    out[i] = Some(res);
+            for w in workers {
+                let (done, extra) = w.join().expect("solver thread");
+                for (chance, child, res) in done {
+                    self.dealt.get_mut(&chance).expect("a chance node of this walk")[child] = Some(res);
                 }
-                caches.push(extra);
+                for (k, v) in extra {
+                    self.extra.entry(k).or_insert(v);
+                }
             }
         });
-        for c in caches {
-            for (k, v) in c {
-                self.extra.entry(k).or_insert(v);
+    }
+
+    /// Is node `ni` the root of a river subtree that this walk leaves to `river::subtree` (`Shared::river_plans`)?  Not if it
+    /// wants more of the river than its values: the evaluations of its nodes, or a best response that may not do everything.
+    fn is_river_subtree(&self, ni: usize, mode: Mode) -> bool {
+        let sh = self.sh;
+        sh.river_plans.is_some_and(|p| p.at(ni).is_some())
+            && match mode {
+                Mode::Train(_) => true,
+                Mode::Eval => self.ev.is_none() || sh.eval_below <= 2,
+                Mode::Br(_) => sh.br_forbid.is_empty(),
             }
-        }
-        out.into_iter().map(|r| r.expect("every child walked")).collect()
     }
 
-    /// Does a training walk take `river::train_subtree` at node `ni`: the root of a river subtree (`Shared::river_plans`)
-    /// with no locked node, values without masses.
-    fn is_river_subtree(&self, ni: usize, mode: Mode, want_mass: bool) -> bool {
-        let sh = self.sh;
-        matches!(mode, Mode::Train(_)) && !want_mass && sh.river_plans.is_some_and(|p| p.plan_of[ni] != u32::MAX) && sh.locks[ni..sh.subtree_end[ni] as usize].iter().all(|l| l.is_none())
-    }
-
-    /// Train the river subtree of `ni` over the supports (REFACTOR_PLAN 4-2; `river::train_subtree`): the regrets and
-    /// strategy sums of the general walk, bit for bit.  `r0` / `r1` may still hold the combos with the river card.
-    fn river_subtree(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, out: &mut [Vec<f32>; 2], w: Option<f32>) {
-        let sh = self.sh;
-        let (Mode::Train(t), Some(plans)) = (mode, sh.river_plans) else { unreachable!("a training walk with river plans") };
-        let ctx = SubTrain { tree: sh.tree, plans, has_avg: sh.has_avg, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter };
-        river::train_subtree(&ctx, ni, sh.subtree_end[ni] as usize, self.base, self.regret, self.ssum, [r0, r1], self.sub, out, w);
+    /// Walk the river subtree of `ni` over the supports (REFACTOR_PLAN 4-2, 6-1; `river::subtree`): the regrets and
+    /// strategy sums of the general walk, bit for bit, and its values up to rounding.  `r` may still hold the combos with the
+    /// river card.
+    fn river_subtree(&mut self, ni: usize, r: [&[f32]; 2], mode: Mode, sink: Sink) {
+        let (sh, base) = (self.sh, self.base);
+        let plan = sh.river_plans.and_then(|p| p.at(ni)).expect("the root of a river subtree");
+        let nodes = ni..sh.subtree_end[ni] as usize;
+        let best = match mode {
+            Mode::Train(t) => {
+                let mut training = Training { has_avg: sh.has_avg, locks: sh.locks, t, train_only: sh.train_only, dcfr: sh.dcfr, iter: sh.iter, base, regret: self.regret, ssum: self.ssum };
+                return river::subtree(sh.tree, &mut training, plan, nodes, r, self.sub, sink);
+            }
+            Mode::Eval => None,
+            Mode::Br(p) => Some(p),
+        };
+        let mut valuing = Valuing { has_avg: sh.has_avg, locks: sh.locks, avg: sh.avg, current: sh.current_from <= 2, best, base, regret: self.regret, ssum: self.ssum };
+        river::subtree(sh.tree, &mut valuing, plan, nodes, r, self.sub, sink);
     }
 
     fn walk(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, want_mass: bool) -> Res {
+        let mut res = self.walk_node(ni, r0, r1, mode, want_mass);
+        // where values enter the flop and turn nodes, hands that are alike get the same (`suits.rs`)
+        let node = &self.sh.tree.nodes[ni];
+        if let (Some(suits), 0..2, false) = (self.sh.suits, node.street, matches!(node.kind, PKind::Decision { .. })) {
+            res.v.iter_mut().chain(&mut res.m).filter(|v| !v.is_empty()).for_each(|v| suits.even_out(&node.board, v));
+        }
+        res
+    }
+
+    fn walk_node(&mut self, ni: usize, r0: &[f32], r1: &[f32], mode: Mode, want_mass: bool) -> Res {
         let sh: &'w Shared<'w> = self.sh;
         let tree: &'w Tree = sh.tree;
         let node = &tree.nodes[ni];
         // what a terminal pays out (the pot minus the rake; not used at other nodes)
         let pot_total = tree.cfg.pot_paid(node.inv);
         let need_mass = want_mass || !matches!(mode, Mode::Train(_));
-        // an alternating walk computes the values of the player it updates only (`Shared::train_only`)
+        // an alternating walk computes the values of the player it updates only (`Shared::train_only`), a best response
+        // those of the player who plays it
         let only: Option<usize> = match mode {
-            Mode::Train(_) if !sh.full_values => sh.train_only,
-            _ => None,
+            _ if sh.full_values => None,
+            Mode::Train(_) => sh.train_only,
+            Mode::Br(p) => Some(p),
+            Mode::Eval => None,
         };
         let wants = |q: usize| only.is_none_or(|o| o == q);
-        // the root of a river subtree (reached here when its chance node was forked): see `river_subtree`
-        if self.is_river_subtree(ni, mode, want_mass) {
-            let mut v = [vec![0f32; NC], vec![0f32; NC]];
-            self.river_subtree(ni, r0, r1, mode, &mut v, None);
-            return Res { v, m: [Vec::new(), Vec::new()] };
+        // the root of a river subtree (reached here from `walk_dealt`): see `river_subtree`
+        if self.is_river_subtree(ni, mode) {
+            let mut res = Res::zero(need_mass);
+            let Res { v, m } = &mut res;
+            self.river_subtree(ni, [r0, r1], mode, Sink { weight: 1.0, images: &[], v, m: need_mass.then_some(m) });
+            return res;
         }
         match &node.kind {
             PKind::Fold { winner } => {
@@ -1505,82 +1738,33 @@ impl<'w> Part<'w> {
                 let mut res = Res::zero(true);
                 let rs = [r0, r1];
                 let bm = mask_of(&node.board);
-                let players: Vec<usize> = (0..2).filter(|&p| wants(p)).collect();
-                // one run-out's showdown for one player: (share, mass), as `showdown` leaves them
-                let one = |ti: u32, p: usize, share: &mut [f32], mass: &mut [f32]| {
-                    let st = &tree.tables[ti as usize];
-                    let fresh = st.mask & !bm; // the cards of the run-out
-                    let mut r = rs[1 - p].to_vec();
-                    for h in 0..NC {
-                        if blocked(fresh, h) {
-                            r[h] = 0.0;
+                let every = sh.allins.get(&bm);
+                let (mut share, mut mass) = (vec![0f32; NC], vec![0f32; NC]);
+                for p in (0..2).filter(|&p| wants(p)) {
+                    let r = rs[1 - p];
+                    if let Some(every) = every {
+                        // over every run-out: the values of p's support (nothing reads those of a hand outside p's range)
+                        compat_mass(bm, r, &mut res.m[p]);
+                        every.shares(p, r, &res.m[p], &mut share);
+                        for h in 0..NC {
+                            res.v[p][h] = pot_total * share[h] - node.inv[p] * res.m[p][h];
                         }
+                        continue;
                     }
-                    showdown(st, &r, share, mass);
-                };
-                // adds one run-out's showdown, in the order of the run-outs whichever thread computed it
-                let mut add = |ti: u32, p: usize, share: &[f32], mass: &[f32]| {
-                    for &h in &tree.tables[ti as usize].order {
-                        let h = h as usize;
-                        res.v[p][h] += weight * (pot_total * share[h] - node.inv[p] * mass[h]);
-                        res.m[p][h] += weight * mass[h];
-                    }
-                };
-                if self.fork && sh.threads > 1 && tables.len() >= 4 * sh.threads {
-                    // many run-outs (a flop all-in: 1,176) above the parallel part of the walk: their showdowns are computed
-                    // on the threads (one contiguous range of run-outs each, one thread start per node) and added here in
-                    // order (REFACTOR_PLAN 4-3), so the values are bit for bit those of one thread.  A showdown keeps only
-                    // the entries `add` reads (`Strength::order`), as (share, mass) pairs.
-                    let jobs: Vec<(u32, usize)> = tables.iter().flat_map(|&ti| players.iter().map(move |&p| (ti, p))).collect();
-                    let len = |&(ti, _): &(u32, usize)| tree.tables[ti as usize].order.len();
-                    // the solver's buffer (`Solver::allin_buf`): kept from node to node and walk to walk, since faulting in
-                    // ~20 MB of new pages for every node took longer than the showdowns (the threads wait on each other there)
-                    let need = 2 * jobs.iter().map(len).sum::<usize>();
-                    let mut guard = sh.allin_buf.lock().expect("all-in buffer");
-                    if guard.len() < need {
-                        guard.resize(need, 0.0);
-                    }
-                    let buf: &mut [f32] = &mut guard[..need];
-                    let per = jobs.len().div_ceil(sh.threads);
-                    let fpc = fp_control();
-                    std::thread::scope(|s| {
-                        let mut rest: &mut [f32] = &mut *buf;
-                        for js in jobs.chunks(per) {
-                            let (mine, more) = std::mem::take(&mut rest).split_at_mut(2 * js.iter().map(len).sum::<usize>());
-                            rest = more;
-                            let one = &one;
-                            s.spawn(move || {
-                                set_fp_control(fpc);
-                                let (mut share, mut mass) = (vec![0f32; NC], vec![0f32; NC]);
-                                let mut at = 0;
-                                for &(ti, p) in js {
-                                    one(ti, p, &mut share, &mut mass);
-                                    for &h in &tree.tables[ti as usize].order {
-                                        mine[at] = share[h as usize];
-                                        mine[at + 1] = mass[h as usize];
-                                        at += 2;
-                                    }
-                                }
-                            });
-                        }
-                    });
-                    let mut at = 0;
-                    for &(ti, p) in &jobs {
-                        for &h in &tree.tables[ti as usize].order {
-                            let h = h as usize;
-                            let (sh_h, ms_h) = (buf[at], buf[at + 1]);
-                            res.v[p][h] += weight * (pot_total * sh_h - node.inv[p] * ms_h);
-                            res.m[p][h] += weight * ms_h;
-                            at += 2;
-                        }
-                    }
-                } else {
-                    let mut share = vec![0f32; NC];
-                    let mut mass = vec![0f32; NC];
                     for &ti in tables {
-                        for &p in &players {
-                            one(ti, p, &mut share, &mut mass);
-                            add(ti, p, &share, &mass);
+                        let st = &tree.tables[ti as usize];
+                        let fresh = st.mask & !bm; // the cards of the run-out
+                        let mut r = r.to_vec();
+                        for h in 0..NC {
+                            if blocked(fresh, h) {
+                                r[h] = 0.0;
+                            }
+                        }
+                        showdown(st, &r, &mut share, &mut mass);
+                        for &h in &st.order {
+                            let h = h as usize;
+                            res.v[p][h] += weight * (pot_total * share[h] - node.inv[p] * mass[h]);
+                            res.m[p][h] += weight * mass[h];
                         }
                     }
                 }
@@ -1588,28 +1772,36 @@ impl<'w> Part<'w> {
             }
             PKind::Chance { cards, children, weight } => {
                 let mut acc = Res::zero(need_mass);
-                if self.fork && children.len() > 1 {
-                    // the same sum in the same (card) order as below, only the children are computed in parallel
-                    for res in self.fork_children(ni, cards, children, r0, r1, mode, want_mass) {
-                        acc.add_scaled(&res, *weight);
+                // the children that the threads have walked (`walk_dealt`) are added in the same (card) order
+                let mut dealt = self.dealt.remove(&ni).unwrap_or_default();
+                let fold = sh.suits.map(|s| (s, s.fold(&node.board)));
+                for (i, (&c, &ch)) in cards.iter().zip(children.iter()).enumerate() {
+                    let ch = ch as usize;
+                    // the maps of the cards that are images of this one; a card that is an image itself is not walked
+                    let images: Vec<&[u16]> = match fold {
+                        None => Vec::new(),
+                        Some((suits, fold)) => match &fold[i] {
+                            Some(images) => images.iter().map(|im| suits.hands(im.map)).collect(),
+                            None => continue,
+                        },
+                    };
+                    if dealt.is_empty() && self.is_river_subtree(ch, mode) {
+                        // adds what `add_scaled` would add, on the supports (off them the subtree's values are 0, or of
+                        // combos outside the range, which nothing reads; `acc` is never -0, so adding 0 is a no-op)
+                        let Res { v, m } = &mut acc;
+                        self.river_subtree(ch, [r0, r1], mode, Sink { weight: *weight, images: &images, v, m: need_mass.then_some(m) });
+                        continue;
                     }
-                } else {
-                    for (&c, &ch) in cards.iter().zip(children.iter()) {
-                        let ch = ch as usize;
-                        if self.is_river_subtree(ch, mode, want_mass) {
-                            // adds what `add_scaled` would add, on the supports (off them the subtree's values are 0, or of
-                            // combos outside the range, which nothing reads; `acc` is never -0, so adding 0 is a no-op)
-                            self.river_subtree(ch, r0, r1, mode, &mut acc.v, Some(*weight));
-                            continue;
-                        }
-                        let (a0, a1) = (zero_card(r0, c), zero_card(r1, c));
-                        let res = self.walk(ch, &a0, &a1, mode, want_mass);
-                        acc.add_scaled(&res, *weight);
-                    }
+                    let res = match dealt.get_mut(i) {
+                        Some(res) => res.take().expect("every card that is solved is walked"),
+                        None => self.walk(ch, &zero_card(r0, c), &zero_card(r1, c), mode, want_mass),
+                    };
+                    acc.add_scaled(&res, *weight);
+                    images.iter().for_each(|map| acc.add_image(&res, *weight, map));
                 }
                 acc
             }
-            PKind::Decision { player, acts, children } => {
+            PKind::Decision { player, children, .. } => {
                 let p = *player as usize;
                 let o = 1 - p;
                 let na = children.len();
@@ -1619,27 +1811,8 @@ impl<'w> Part<'w> {
                 let locked = sh.locks[ni].is_some();
                 let has_avg = sh.has_avg[ni];
                 let sup: &[u16] = &sh.supports[sh.support_of[ni] as usize];
-                let mut sigma = vec![0f32; na * NC];
-                // the values of a 16 bit row in f32 (an f32 row lends its own and leaves these empty)
-                let (mut rbuf, mut sbuf) = (Vec::new(), Vec::new());
-                if let Some(l) = &sh.locks[ni] {
-                    sigma.copy_from_slice(l);
-                } else {
-                    match mode {
-                        Mode::Train(_) => current_strategy(self.regret[li].read(&mut rbuf), na, sup, &mut sigma),
-                        Mode::Br(bp) if bp == p => {}
-                        _ if !has_avg || node.street >= sh.current_from => current_strategy(self.regret[li].read(&mut rbuf), na, sup, &mut sigma),
-                        // an average made on demand (see `Solver`)
-                        _ if sh.avg.get(ni).is_none_or(|a| a.is_empty()) => average_strategy(self.regret[li].read(&mut rbuf), self.ssum[li].read(&mut sbuf), na, sup, &mut sigma),
-                        _ => sigma.copy_from_slice(&sh.avg[ni]),
-                    }
-                }
-                // training with a tremble (`SolverOptions::tremble`): the node plays `sigma'`; `chosen` keeps `sigma`
-                let mut chosen: Option<Vec<f32>> = None;
-                if sh.tremble > 0.0 && node.street < 2 && !locked && matches!(mode, Mode::Train(_)) {
-                    chosen = Some(sigma.clone());
-                    tremble_strategy(&mut sigma, acts, sh.tremble);
-                }
+                // training with a tremble (`SolverOptions::tremble`): the node plays `sigma`; `chosen` is without it
+                let (mut sigma, chosen) = self.strategy(ni, mode);
                 let mut cfv_p = vec![0f32; NC];
                 let mut cfv_o = vec![0f32; NC];
                 let mut m_p = if need_mass { vec![0f32; NC] } else { Vec::new() };
@@ -1655,7 +1828,7 @@ impl<'w> Part<'w> {
                 let own_avg: Option<&[f32]> = if forbid != 0 { sh.avg.get(ni).filter(|a| a.len() == na * NC).map(|a| a.as_slice()) } else { None };
                 let mut mix: Option<Vec<f32>> = own_avg.map(|_| vec![0f32; NC]);
                 for a in 0..na {
-                    let new_rp: Vec<f32> = (0..NC).map(|h| rp[h] * sigma[a * NC + h]).collect();
+                    let new_rp = played(rp, &sigma[a * NC..(a + 1) * NC]);
                     let res = if p == 0 { self.walk(children[a] as usize, &new_rp, ro, mode, want_mass) } else { self.walk(children[a] as usize, ro, &new_rp, mode, want_mass) };
                     if wants(o) {
                         for h in 0..NC {
@@ -1723,7 +1896,7 @@ impl<'w> Part<'w> {
                             sigma.copy_from_slice(chosen);
                         }
                         let cfv_own: &[f32] = cfv_p_chosen.as_deref().unwrap_or(&cfv_p);
-                        self.regret[li].update(&mut rbuf, Round::Nearest, |regret| {
+                        self.regret[li].update(&mut Vec::new(), Round::Nearest, |regret| {
                             for a in 0..na {
                                 for (j, &h) in sup.iter().enumerate() {
                                     let h = h as usize;
@@ -1739,7 +1912,7 @@ impl<'w> Part<'w> {
                             }
                         });
                         if has_avg {
-                            self.ssum[li].update(&mut sbuf, Round::Stochastic(sum_seed(sh.iter, ni)), |ssum| {
+                            self.ssum[li].update(&mut Vec::new(), Round::Stochastic(sum_seed(sh.iter, ni)), |ssum| {
                                 for a in 0..na {
                                     for (j, &h) in sup.iter().enumerate() {
                                         let h = h as usize;
@@ -1765,7 +1938,7 @@ impl<'w> Part<'w> {
                         let pair: f64 = (0..NC).map(|h| rp[h] as f64 * cm[h] as f64).sum();
                         e.reach = (node.chance_p as f64 * pair / sh.z0.max(1e-30)) as f32;
                         if e.reach > 1e-5 {
-                            e.eq = equity_vs(self.extra, &node.board, ro);
+                            e.eq = equity_vs(sh.allins, self.extra, p, &node.board, ro);
                         }
                         if let Some(ev) = self.ev.as_deref_mut() {
                             ev[li] = Some(e);
@@ -1922,7 +2095,7 @@ pub fn river_starts<'s>(tree: &Tree, prior: &[Vec<f32>; 2], strategy: &dyn Fn(us
                 let p = *player as usize;
                 for (a, &c) in children.iter().enumerate() {
                     let rp = if p == 0 { r0 } else { r1 };
-                    let new_rp: Vec<f32> = (0..NC).map(|h| rp[h] * sigma[a * NC + h]).collect();
+                    let new_rp = played(rp, &sigma[a * NC..(a + 1) * NC]);
                     if p == 0 {
                         go(w, c as usize, &new_rp, r1)?;
                     } else {
@@ -2449,8 +2622,16 @@ mod tests {
         [one(), one()]
     }
 
-    fn solve_for_fingerprint<'t>(tree: &'t Tree, iters: u32, ranges: &[Vec<f32>; 2]) -> Solver<'t> {
+    /// A solver without the faster ways of REFACTOR_PLAN 6-1: the general walk on the river, a showdown for every run-out of
+    /// an all-in.  They are what the faster ones are compared with, and still give the bits of the full-width solver.
+    fn plain<'t>(tree: &'t Tree, ranges: &[Vec<f32>; 2]) -> Solver<'t> {
         let mut s = Solver::new(tree, ranges);
+        s.set_river_subtree_walk(false);
+        s.allins.clear();
+        s
+    }
+
+    fn solve_for_fingerprint(mut s: Solver, iters: u32) -> Solver {
         for i in 0..iters {
             if i == iters / 2 {
                 s.reset_average();
@@ -2465,7 +2646,7 @@ mod tests {
     fn river_results_match_the_full_width_solver() {
         let cfg = Config { pot: 10.0, stack: 40.0, bets: [vec![], vec![], vec![0.5, 1.0]], raise_sizes: [false, false, true], allow_allin: true, ..Config::default() };
         let tree = build_tree(&cfg, &board("Ah 8d 7c 2s 3d"));
-        let mut s = solve_for_fingerprint(&tree, 200, &mixed_ranges(1));
+        let mut s = solve_for_fingerprint(Solver::new(&tree, &mixed_ranges(1)), 200);
         assert_eq!(fingerprint(&tree, &mut s), [15487618981337517224, 14948454361802919539, 2450223270168397083, 3658067780336906346]);
         // a locked node takes the same path in both layouts
         let mut s = Solver::new(&tree, &mixed_ranges(1));
@@ -2486,16 +2667,23 @@ mod tests {
     fn turn_results_match_the_full_width_solver() {
         let cfg = Config { pot: 8.0, stack: 20.0, bets: [vec![], vec![0.5], vec![0.75]], raise_sizes: [false; 3], allow_allin: true, river_cards: 48, ..Config::default() };
         let tree = build_tree(&cfg, &board("Ks 9h 5h 2d"));
-        let mut s = solve_for_fingerprint(&tree, 40, &mixed_ranges(2));
+        let mut s = solve_for_fingerprint(plain(&tree, &mixed_ranges(2)), 40);
         assert_eq!(fingerprint(&tree, &mut s), [4668632911533140705, 14385437003168876600, 12427464498391449646, 10132772966205058396]);
+        // as it is solved since REFACTOR_PLAN 6-1: other roundings (`all_ins_as_a_product_*` and `river_subtrees_are_worth_*`
+        // compare the numbers)
+        let mut s = solve_for_fingerprint(Solver::new(&tree, &mixed_ranges(2)), 40);
+        assert_eq!(fingerprint(&tree, &mut s), [3500299437582761130, 8680337807347200730, 3624372847852102168, 14086121616233141427]);
     }
 
     #[test]
     fn flop_results_match_the_full_width_solver() {
         let cfg = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: true, turn_cards: 3, river_cards: 2, flop_runouts: 24, ..Config::default() };
         let tree = build_tree(&cfg, &board("Ks 7d 2c"));
-        let mut s = solve_for_fingerprint(&tree, 40, &mixed_ranges(3));
+        let mut s = solve_for_fingerprint(plain(&tree, &mixed_ranges(3)), 40);
         assert_eq!(fingerprint(&tree, &mut s), [12371070372254420016, 8577233353959569927, 7758034386023338362, 12683480788134467501]);
+        // as it is solved since REFACTOR_PLAN 6-1 (see `turn_results_*`)
+        let mut s = solve_for_fingerprint(Solver::new(&tree, &mixed_ranges(3)), 40);
+        assert_eq!(fingerprint(&tree, &mut s), [3432781705816102016, 164494525021283211, 9814129153938837436, 17395152755667355424]);
     }
 
     /// the supports: the actor's starting range minus the node's board, shared by nodes of the same board
@@ -2532,7 +2720,7 @@ mod tests {
         let cfg = Config { pot: 8.0, stack: 20.0, bets: [vec![], vec![0.5], vec![0.75]], raise_sizes: [false; 3], allow_allin: true, river_cards: 48, ..Config::default() };
         let tree = build_tree(&cfg, &board("Ks 9h 5h 2d"));
         let ranges = mixed_ranges(2);
-        let mut full = solve_for_fingerprint(&tree, 40, &ranges);
+        let mut full = solve_for_fingerprint(Solver::new(&tree, &ranges), 40);
         let mut s = Solver::with_options(&tree, &ranges, SolverOptions { no_average_from: 2, ..Default::default() });
         for i in 0..40 {
             if i == 20 {
@@ -2561,7 +2749,7 @@ mod tests {
 
         // the same values as the all-average solver whose river averages are replaced by the current strategy
         let e_full = full.exploitability();
-        let mut mixed = solve_for_fingerprint(&tree, 40, &ranges);
+        let mut mixed = solve_for_fingerprint(Solver::new(&tree, &ranges), 40);
         for (i, n) in tree.nodes.iter().enumerate() {
             if let PKind::Decision { children, .. } = &n.kind {
                 if n.street == 2 {
@@ -2736,16 +2924,82 @@ mod tests {
         assert!(n_allin > 0);
     }
 
+    /// Where the tree has every run-out of a flop (an all-in there, `flop_runouts: 1176`), the equities of its nodes and
+    /// ranges are over all of them, not over a sample.
+    #[test]
+    fn equities_are_exact_where_the_tree_has_every_run_out() {
+        let b = board("Js 9h 2h");
+        let cfg = Config { pot: 6.0, stack: 9.0, bets: [vec![0.5], vec![], vec![]], raise_sizes: [false; 3], allow_allin: true, turn_cards: 2, river_cards: 2, flop_runouts: 1176, ..Config::default() };
+        let tree = build_tree(&cfg, &b);
+        let ranges = mixed_ranges(3);
+        let mut s = Solver::new(&tree, &ranges);
+        s.finalize_avg();
+        let tables = tree.nodes.iter().find_map(|n| match &n.kind {
+            PKind::AllIn { tables, .. } if n.board.len() == 3 => Some(tables),
+            _ => None,
+        });
+        // the mass that every hand of the player to act beats, and meets, over the 1,176 run-outs
+        let exact = |p: usize| {
+            let (mut won, mut met) = (vec![0f64; NC], vec![0f64; NC]);
+            for &t in tables.expect("an all-in on the flop") {
+                let st = &tree.tables[t as usize];
+                let r: Vec<f32> = (0..NC).map(|h| if blocked(st.mask, h) { 0.0 } else { s.prior[1 - p][h] }).collect();
+                let (mut share, mut mass) = (vec![0f32; NC], vec![0f32; NC]);
+                showdown(st, &r, &mut share, &mut mass);
+                for h in 0..NC {
+                    won[h] += share[h] as f64;
+                    met[h] += mass[h] as f64;
+                }
+            }
+            (won, met)
+        };
+        let (won, met) = exact(0);
+        let sum = |x: &[f64]| (0..NC).map(|h| s.prior[0][h] as f64 * x[h]).sum::<f64>();
+        let range = (0..NC).map(|h| if met[h] > 0.0 { s.prior[0][h] as f64 * won[h] / met[h] } else { 0.0 }).sum::<f64>() / s.prior[0].iter().map(|&x| x as f64).sum::<f64>();
+        assert!(sum(&met) > 0.0);
+        assert!((s.range_equity(0) as f64 - range).abs() < 1e-5, "{} and {}", s.range_equity(0), range);
+        let ev = s.evaluate();
+        let root = ev[0].as_ref().unwrap();
+        assert_eq!(root.player, 0);
+        for h in (0..NC).filter(|&h| root.weight[h] > 0.0) {
+            assert!((root.eq[h] as f64 - won[h] / met[h]).abs() < 1e-5, "hand {}: {} and {}", h, root.eq[h], won[h] / met[h]);
+        }
+    }
+
+    /// An all-in as a product (`Solver::allins`) is worth what the showdowns on its run-outs are: training with either ends in
+    /// the same place (simultaneous CFR+: in alternating DCFR a rounding error of 1e-7 is a few % of the exploitability
+    /// after 40 iterations, whatever makes it), and the same strategies are worth the same.
+    #[test]
+    fn all_ins_as_a_product_change_nothing_but_the_rounding() {
+        let flop = Config { pot: 6.0, stack: 20.0, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: true, turn_cards: 3, river_cards: 2, flop_runouts: 1176, ..Config::default() };
+        let turn = Config { pot: 8.0, stack: 20.0, bets: [vec![], vec![0.5, 1.0], vec![0.75]], allow_allin: true, river_cards: 5, ..Config::default() };
+        for (cfg, b, boards) in [(flop, "Ks 7d 2c", 4), (turn, "Ks 9h 5h 2d", 1)] {
+            let tree = build_tree(&cfg, &board(b));
+            let ranges = mixed_ranges(3);
+            let solve = |run_outs: bool| {
+                let mut s = Solver::new(&tree, &ranges);
+                assert_eq!(s.allins.len(), boards, "a product per board that has an all-in");
+                if run_outs {
+                    s.allins.clear();
+                }
+                (0..30).for_each(|_| s.iterate());
+                s.finalize_avg();
+                s
+            };
+            let (mut product, mut run_outs) = (solve(false), solve(true));
+            let (x, y) = (product.exploitability(), run_outs.exploitability());
+            assert!((x - y).abs() < 1e-4 * y, "{}: exploitability {} and {}", b, x, y);
+            let v = product.root_values();
+            product.allins.clear();
+            let (y, w) = (product.exploitability(), product.root_values());
+            assert!((x - y).abs() < 1e-4 * y && (0..2).all(|p| (v[p] - w[p]).abs() < 1e-5), "{}: {} {:?} and {} {:?}", b, x, v, y, w);
+        }
+    }
+
     #[test]
     fn allin_equity_matches_enumeration() {
         // AhAd vs KhKd on 2c 7d 9s: all-in equity by exact enumeration of the run-outs
         let b = board("2c 7d 9s");
-        let cfg = Config { flop_runouts: 1176, ..Config::default() };
-        let tree = build_tree(&cfg, &b);
-        let mut s = Solver::new(&tree, &[vec![0.0; NC], vec![0.0; NC]]);
-        let mut r_opp = vec![0f32; NC];
-        r_opp[combo("Kh", "Kd")] = 1.0;
-        let eq = s.equity_vs(&b, &r_opp);
         // brute force
         let (aa, kk) = ([card("Ah"), card("Ad")], [card("Kh"), card("Kd")]);
         let mut rem: Vec<u8> = (0..52u8).filter(|c| !b.contains(c) && !aa.contains(c) && !kk.contains(c)).collect();
@@ -2761,10 +3015,16 @@ mod tests {
             }
         }
         let exact = win / tot;
-        let got = eq[combo("Ah", "Ad")] as f64;
-        // the flop estimate uses 80 sampled run-outs: ~±4%
-        assert!((got - exact).abs() < 0.06, "equity {} vs exact {}", got, exact);
         assert!(exact > 0.85 && exact < 0.95);
+        let only = |h: usize| (0..NC).map(|x| (x == h) as u8 as f32).collect::<Vec<f32>>();
+        let ranges = [only(combo("Ah", "Ad")), only(combo("Kh", "Kd"))];
+        // a tree with a sample of the run-outs: the flop estimate uses 80 of its own, ~±4%; a tree with all of them: exact
+        for (flop_runouts, within) in [(120, 0.06), (1176, 1e-6)] {
+            let tree = build_tree(&Config { flop_runouts, ..Config::default() }, &b);
+            let mut s = Solver::new(&tree, &ranges);
+            let got = s.range_equity(0) as f64;
+            assert!((got - exact).abs() < within, "{} run-outs: equity {} vs exact {}", flop_runouts, got, exact);
+        }
     }
 
     // ---- the river walk (REFACTOR_PLAN 3-3-4): `river.rs` against the general walk
@@ -2860,7 +3120,7 @@ mod tests {
         let ip = (1..tree.nodes.len()).find(|&i| matches!(tree.nodes[i].kind, PKind::Decision { player: 1, .. })).unwrap();
         let locks = [(0, uneven_lock(actions(&tree, 0))), (ip, uneven_lock(actions(&tree, ip)))];
         let default_tree = build_tree(&Config::default(), &board("Kd Kh 9c 4s 4d"));
-        for update in [Update::AltCfrPlus, Update::AltDcfr] {
+        for update in ALTERNATING {
             let opts = SolverOptions { update, ..Default::default() };
             assert_river_walk_matches(&tree, &mixed_ranges(1), opts, 200, &[]);
             assert_river_walk_matches(&default_tree, &mixed_ranges(5), opts, 200, &[]);
@@ -2982,7 +3242,7 @@ mod tests {
 
     // ---- alternating updates and DCFR (REFACTOR_PLAN 4-1)
 
-    const ALTERNATING: [Update; 2] = [Update::AltCfrPlus, Update::AltDcfr];
+    const ALTERNATING: [Update; 3] = [Update::AltCfrPlus, Update::AltDcfr, Update::AltDcfrB05];
 
     /// the tree and ranges of `three_street_solve_converges`
     fn three_street_game() -> (Tree, [Vec<f32>; 2]) {
@@ -3018,16 +3278,40 @@ mod tests {
 
     #[test]
     fn update_names_round_trip_and_the_default_is_the_solver_as_it_was() {
-        for u in [Update::SimCfrPlus, Update::AltCfrPlus, Update::AltDcfr] {
+        for u in Update::ALL {
             assert_eq!(Update::parse(u.name()), Some(u));
         }
         assert_eq!(Update::parse("cfr"), None);
         assert_eq!(SolverOptions::default().update, Update::SimCfrPlus);
         assert_eq!((Update::SimCfrPlus.walks(), Update::AltCfrPlus.walks()), (1, 2));
         // DCFR: nothing of iteration 0 is kept, the discounts approach 1
-        assert_eq!(dcfr_discounts(1), (0.0, 0.5, 0.0));
-        let (pos, neg, keep) = dcfr_discounts(1001);
+        assert_eq!(Update::AltDcfr.discounts(1), Some((0.0, 0.5, 0.0)));
+        let (pos, neg, keep) = Update::AltDcfr.discounts(1001).unwrap();
         assert!(pos > 0.9999 && neg == 0.5 && (keep - (1000f32 / 1001.0).powi(2)).abs() < 1e-6);
+        // b05: the negative regrets are forgotten ever more slowly, the early strategies sooner
+        assert_eq!(Update::AltDcfrB05.discounts(1), Some((0.0, 0.0, 0.0)));
+        let b05 = Update::AltDcfrB05.discounts(1025).unwrap();
+        assert_eq!((b05.0, b05.1), (Update::AltDcfr.discounts(1025).unwrap().0, 32.0 / 33.0));
+        assert!((b05.2 - (1024f32 / 1025.0).powi(4)).abs() < 1e-6);
+        assert_eq!(Update::ALL.map(Update::is_dcfr), [false, false, true, true]);
+        assert_eq!(Update::ALL.map(|u| u.discounts(7).is_some()), Update::ALL.map(Update::is_dcfr));
+    }
+
+    /// `alt-dcfr-b05` needs fewer iterations than `alt-dcfr` on a flop tree (`docs/14` §27-3)
+    #[test]
+    fn slower_forgetting_of_negative_regrets_gets_there_sooner_on_a_flop_tree() {
+        let (bets, raise_sizes) = size_set("plan").unwrap();
+        let cfg = Config { pot: 22.5, stack: 89.0, bets, raise_sizes, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let tree = build_tree(&cfg, &board("Ks Qh 4s"));
+        let after_100 = |update: Update| {
+            let mut s = Solver::with_options(&tree, &mixed_ranges(3), SolverOptions { update, half_from: 2, threads: 2, ..Default::default() });
+            (0..100).for_each(|_| s.iterate());
+            s.finalize_avg();
+            100.0 * s.exploitability() / cfg.pot
+        };
+        let (old, new) = (after_100(Update::AltDcfr), after_100(Update::AltDcfrB05));
+        // 2.04% and 1.06%
+        assert!(new < 0.8 * old, "after 100 iterations {}% of the pot with alt-dcfr, {}% with b05", old, new);
     }
 
     /// the river game of `river_clairvoyant_game_matches_theory`, solved with alternating updates
@@ -3122,7 +3406,7 @@ mod tests {
                 s.lock_node(*n, l.clone()).unwrap();
             }
             for i in 0..iters {
-                if i == iters / 2 && opts.update != Update::AltDcfr {
+                if i == iters / 2 && !opts.update.is_dcfr() {
                     s.reset_average();
                 }
                 s.iterate();
@@ -3146,14 +3430,15 @@ mod tests {
         let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
         let tree = build_tree(&flop, &board("Ks 7d 2c"));
         let ranges = mixed_ranges(7);
-        let solve = |half_from: u8, threads: usize, fast: bool| {
-            let mut s = Solver::with_options(&tree, &ranges, SolverOptions { half_from, threads, update: Update::AltDcfr, avg_on_demand_from: 2, ..Default::default() });
+        let solve_ranges = |ranges: &[Vec<f32>; 2], half_from: u8, threads: usize, fast: bool| {
+            let mut s = Solver::with_options(&tree, ranges, SolverOptions { half_from, threads, update: Update::AltDcfr, avg_on_demand_from: 2, ..Default::default() });
             s.set_river_subtree_walk(fast);
             for _ in 0..300 {
                 s.iterate();
             }
             s
         };
+        let solve = |half_from: u8, threads: usize, fast: bool| solve_ranges(&ranges, half_from, threads, fast);
         let (mut f, mut h) = (solve(3, 1, true), solve(2, 1, true));
         let mut river_bytes = 0;
         for (i, n) in tree.nodes.iter().enumerate() {
@@ -3176,7 +3461,16 @@ mod tests {
         let (general, four) = (solve(2, 1, false), solve(2, 4, true));
         assert!(words(&general) == words(&h), "the general walk rounds as the river subtree walk");
         assert!(words(&four) == words(&h), "4 threads round as 1");
-        let (ef, eh) = (f.exploitability(), h.exploitability());
+        // where alternating DCFR ends hangs on the rounding of any number: between ranges that differ by 1e-7 the
+        // exploitability of the f32 solves has a standard deviation of 1.2 %.  So the means of three solves are compared.
+        let nearly: Vec<[Vec<f32>; 2]> = (1..3u64)
+            .map(|seed| {
+                let mut rng = Rng::new(seed);
+                ranges.clone().map(|r| r.iter().map(|&x| x * (1.0 + 2e-7 * (rng.unit() as f32 - 0.5))).collect())
+            })
+            .collect();
+        let mean = |s: &mut Solver, half_from: u8| (s.exploitability() + nearly.iter().map(|r| solve_ranges(r, half_from, 2, true).exploitability()).sum::<f32>()) / 3.0;
+        let (ef, eh) = (mean(&mut f, 3), mean(&mut h, 2));
         assert!(ef > 0.0 && (eh - ef).abs() <= 0.02 * ef, "exploitability {} in 16 bits, {} in f32", eh, ef);
         let (vf, vh) = (f.root_values(), h.root_values());
         assert!((0..2).all(|p| (vf[p] - vh[p]).abs() <= 1e-3 * flop.pot), "root values {:?} in 16 bits, {:?} in f32", vh, vf);
@@ -3202,7 +3496,7 @@ mod tests {
     }
 
     #[test]
-    fn river_subtree_walk_leaves_locked_subtrees_to_the_general_walk() {
+    fn locked_nodes_train_the_same_with_the_river_subtree_walk() {
         let cfg = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: true, turn_cards: 3, river_cards: 2, flop_runouts: 24, ..Config::default() };
         let tree = build_tree(&cfg, &board("Ks 7d 2c"));
         let ranges = mixed_ranges(3);
@@ -3226,6 +3520,74 @@ mod tests {
             let opts = SolverOptions { update, ..Default::default() };
             assert_river_subtree_walk_matches(&tree, &ranges, opts, 10, &[(river, lock(na(river)))]);
             assert_river_subtree_walk_matches(&tree, &ranges, opts, 10, &[(turn, lock(na(turn))), (0, lock(na(0)))]);
+        }
+    }
+
+    /// The values of the strategies and of a best response on the river subtrees (`river::subtree`, `river::Valuing`) are the
+    /// general walk's: with the averages kept or made on demand, with current strategies, 16 bit rows, locks, rake and threads.
+    #[test]
+    fn river_subtrees_are_worth_what_the_general_walk_says() {
+        let flop = Config { pot: 6.0, stack: 30.0, bets: [vec![0.5], vec![0.75], vec![0.5, 1.0]], allow_allin: true, turn_cards: 4, river_cards: 3, flop_runouts: 24, ..Config::default() };
+        let turn = Config { pot: 8.0, stack: 20.0, bets: [vec![], vec![0.5], vec![0.75]], raise_sizes: [false; 3], allow_allin: true, river_cards: 48, rake_pct: 5.0, rake_cap: 3.0, ..Config::default() };
+        let (flop, turn) = (build_tree(&flop, &board("Ks 7d 2c")), build_tree(&turn, &board("Ks 9h 5h 2d")));
+        let ranges = mixed_ranges(7);
+        let kept = SolverOptions { update: Update::AltDcfr, ..Default::default() };
+        let cases = [
+            ("averages kept", &flop, kept, 3, false),
+            ("on demand, 16 bits, threads", &flop, SolverOptions { avg_on_demand_from: 2, half_from: 2, threads: 4, ..kept }, 3, false),
+            ("no river average", &flop, SolverOptions { no_average_from: 2, ..kept }, 3, false),
+            ("current strategies", &flop, kept, 2, false),
+            ("locks", &flop, SolverOptions { avg_on_demand_from: 2, ..kept }, 3, true),
+            ("a turn tree with rake", &turn, SolverOptions { avg_on_demand_from: 2, ..kept }, 3, true),
+        ];
+        for (what, tree, opts, current_from, locks) in cases {
+            let mut s = Solver::with_options(tree, &ranges, opts);
+            if locks {
+                // the second river node and the last one, and the root
+                let river: Vec<usize> = (0..tree.nodes.len()).filter(|&i| tree.nodes[i].street == 2 && matches!(tree.nodes[i].kind, PKind::Decision { .. })).collect();
+                for i in [river[1], *river.last().unwrap(), 0] {
+                    let PKind::Decision { children, .. } = &tree.nodes[i].kind else { unreachable!() };
+                    s.lock_node(i, (0..children.len() * NC).map(|x| 0.1 + (x % 7) as f32 * 0.1).collect()).unwrap();
+                }
+            }
+            (0..12).for_each(|_| s.iterate());
+            s.finalize_avg();
+            s.set_current_strategy_from(current_from);
+            let mut results = Vec::new();
+            for fast in [false, true] {
+                s.set_river_subtree_walk(fast);
+                // which walk is it: only the general one has the masses that hands outside the range meet on a river
+                let start = tree.nodes.iter().position(is_river_start).unwrap();
+                let on_board = mask_of(&tree.nodes[start].board);
+                let r = [0, 1].map(|p| (0..NC).map(|h| if blocked(on_board, h) { 0.0 } else { s.prior[p][h] }).collect::<Vec<f32>>());
+                for p in 0..2 {
+                    let outside = (0..NC).find(|&h| s.prior[p][h] == 0.0 && !blocked(on_board, h)).unwrap();
+                    for mode in [Mode::Eval, Mode::Br(p)] {
+                        let met = s.run_from(start, &r[0], &r[1], mode, None, true).m[p][outside];
+                        assert_eq!(met == 0.0, fast, "{}: which walk was it", what);
+                    }
+                }
+                let base = s.root_values();
+                results.push((base, [0, 1].map(|p| s.best_response_delta(p, base)), s.evaluate_upstream()));
+            }
+            let [(v, br, ev), (w, bs, ew)] = &results[..] else { unreachable!() };
+            assert!(br[0] > 0.01 && br[1] > 0.01, "{}: something to gain: {:?}", what, br);
+            for p in 0..2 {
+                assert!((v[p] - w[p]).abs() < 1e-5 && (br[p] - bs[p]).abs() < 1e-5, "{}: {:?} {:?} and {:?} {:?}", what, v, br, w, bs);
+            }
+            let mut compared = 0;
+            for (e, f) in ev.iter().zip(ew) {
+                let (Some(e), Some(f)) = (e, f) else {
+                    assert_eq!(e.is_some(), f.is_some());
+                    continue;
+                };
+                assert!(e.weight == f.weight && e.freq == f.freq && e.eq == f.eq && e.reach == f.reach);
+                for (x, (a, b)) in e.ev.iter().zip(&f.ev).enumerate().filter(|(x, _)| e.weight[x % NC] >= 0.01) {
+                    compared += 1;
+                    assert!((a - b).abs() < 1e-3, "{}: hand {} EV {} and {}", what, x % NC, a, b);
+                }
+            }
+            assert!(compared > 1000);
         }
     }
 

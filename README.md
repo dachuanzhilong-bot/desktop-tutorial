@@ -31,6 +31,8 @@ npm test                             # Vitest（ロジック・解データの�
 npm run validate:data                # 同梱の解データを検証（6-max の全5深度・全252フロップ・エクイティ表、全部の解のビルドID）
 npm run e2e                          # ビルド(偽のSupabaseを設定) → Playwright（モバイル/デスクトップ、axe・タップ領域・コンソールエラー0）
 npm run e2e:subpath                  # サブパス（/desktop-tutorial/）でビルド・配信して、データ・Worker・オフラインを確認（GitHub Pages 用）
+npm run e2e:webkit                   # 同じ e2e を iPhone のブラウザのエンジン（WebKit）で。先に npx playwright install webkit
+npm run monkey -- 180 1              # ビルドしたものを、遅い回線ででたらめに押し続けて、壊れる所を探す（秒数、乱数の種）
 
 # ソルバー（Rust 1.7x+, 依存crateなし）
 cd solver

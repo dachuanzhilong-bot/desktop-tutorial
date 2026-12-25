@@ -20,20 +20,23 @@
 //!
 //! Production with the all-card value looked at (REFACTOR_PLAN 3-3-7): `--g1-target 0.5` replaces the fixed `--iters` with
 //! "iterate, look at the all-card exploitability (G1, % of the pot, the whole tree under the average strategy, the
-//! river's average made on demand) every `--check-every 500` iterations, stop at the first value at most the target, give
+//! river's average made on demand) every `--check-every 500` iterations and, in between, where it is due to reach the
+//! target (`allcards::Looks::next`, REFACTOR_PLAN 6-1), stop at the first value at most the target, give
 //! up at `--max-iters 5000`".  The strategy average restarts once, before iteration `--avg-restart 500` + 1 (the first look
-//! is at 1,000), so the river's `ssum` is kept (about 8 GB for an SRP flop, against 4.6 GB without it).  Each flop's
+//! is at 1,000), so the river's `ssum` is kept, half of the solver's memory.  Each flop's
 //! `<n>.g1.json` (written before its `.bin`) holds the iterations, the values looked at and whether the target was met; a flop
 //! that is not met is written all the same and listed at the end (the exit code is 3), so that the hours are not lost.
-//! `index.json` names `--max-iters` as the scenario's `iterations`.  `--checkpoint` works as above (its tag does not name
+//! `index.json` names `--max-iters` as the scenario's `iterations`.  `--checkpoint` saves before a look, if the last save (or
+//! the start) is `--checkpoint-minutes 10` ago, and only then unless `--checkpoint-every` is given (its tag does not name
 //! the iteration count).  Without `--g1-target` nothing of this exists: the output is what it was.
 //!
 //! How an iteration updates (REFACTOR_PLAN 4-1, `docs/15` §2): `--update sim-cfr+` (CFR+ updating both players in one
 //! walk, the solver as it always was; the default without `--all-cards`), `alt-cfr+` (CFR+ updating one player per walk,
-//! two walks per iteration) or `alt-dcfr` (discounted CFR, alternating; it restarts no average unless `--avg-restart` is
-//! given, and `--check-every` defaults to 125).  **With `--all-cards` the default is `alt-dcfr`** (2026-11-22,
-//! `docs/14` §18: with the device's `alt-dcfr` re-solve, G2' 0.098 / 0.260 / 0.383% against 0.303 / 0.334 / 0.405% for
-//! `sim-cfr+`, in about a fifth of the time); `--update sim-cfr+` makes the solve of 3-3-7.  The iteration counts
+//! two walks per iteration), `alt-dcfr` (discounted CFR, alternating; it restarts no average unless `--avg-restart` is
+//! given, and `--check-every` defaults to 125) or `alt-dcfr-b05` (the same with other discounts).  **With `--all-cards` the
+//! default is `alt-dcfr-b05`** (REFACTOR_PLAN 6-1, `docs/14` §27-3: about 30% fewer iterations to the same
+//! exploitability than `alt-dcfr`, the default since 2026-11-22 and what the first 252 flops are solved with, `docs/14`
+//! §18); `--update sim-cfr+` makes the solve of 3-3-7.  The iteration counts
 //! (`--iters`, `--check-every`, `--max-iters`, `.g1.json`) are iterations, so an alternating iteration costs about two
 //! of the default.  The checkpoints of another update are not continued (their tag names it).
 //!
@@ -41,6 +44,11 @@
 //! 2): 16 bit integers with a power of two scale per hand (`half::Row`), at most 5/8 of the bytes of the river (nearly all
 //! of an all-card tree); after every update regrets are rounded to nearest, strategy sums stochastically (`half::Round`,
 //! `docs/14` §20).  Its checkpoints are not continued by a run without it, nor the other way round.
+//!
+//! Suits (REFACTOR_PLAN 6-1, `docs/14` §27): `--all-cards` solves only one of the turn and river cards that are mirror images
+//! of each other in the suits (`SolverOptions::fold_suits`): 3/5 of the run-outs of a two-tone flop, 3/10 of a monotone one's,
+//! all of a rainbow one's.  Up to rounding it is the same solve; the files hold every turn, as before.  `--no-fold` solves every card.
+//! The checkpoints of one are not continued by the other.
 //!
 //! Bet sizes (REFACTOR_PLAN 3-4): `--sizes current|plan|two` (`postflop::size_set`; default `plan`, what the shipped
 //! data is solved with since 2026-12-13; `current` is the data before).  Every scenario of `index.json` names them as `"bets"` (flop, turn, river; fractions of the
@@ -53,7 +61,7 @@
 //! `--threads 1 --solve-threads 4`).  Memory grows with N (one tree per flop being solved), not with M.
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tessera_solver::allcards::{checked_exploitability, run_iterations, run_until, Checkpoints, Looks, Plan};
 use tessera_solver::cards::{class_info, RANK_CHARS, NUM_CLASSES};
 use tessera_solver::postflop::*;
@@ -286,32 +294,35 @@ fn main() {
     let no_average_from: u8 = arg(&args, "--no-average-from", if all_cards { 2 } else { SolverOptions::default().no_average_from });
     // --all-cards: save each flop's solver every K iterations to DIR/<scenario>-<flop>/ and resume from there
     let checkpoint: String = arg(&args, "--checkpoint", String::new());
-    let checkpoint_every: u32 = arg(&args, "--checkpoint-every", 100);
     assert!(all_cards || checkpoint.is_empty(), "--checkpoint needs --all-cards");
     // --g1-target (see the top of the file): 0 = off
     let g1_target: f32 = arg(&args, "--g1-target", 0.0);
+    let checkpoint_every: u32 = arg(&args, "--checkpoint-every", if g1_target > 0.0 { 0 } else { 100 });
+    let checkpoint_minutes: f32 = arg(&args, "--checkpoint-minutes", 10.0);
     // the river subtrees with the general walk instead of the walk over the supports (REFACTOR_PLAN 4-2; the same bits, slower):
     // the reference of a speed measurement
     let general_walk = args.iter().any(|a| a == "--general-walk");
     // the river's regrets and strategy sums in 16 bits (REFACTOR_PLAN 4-4, see the top of the file)
     let half_from: u8 = if args.iter().any(|a| a == "--half") { 2 } else { SolverOptions::default().half_from };
-    // how an iteration updates (REFACTOR_PLAN 4-1): alt-dcfr for the all-card production (docs/14 §18), sim-cfr+
-    // otherwise (as before); alt-cfr+
-    let default_update = if all_cards { Update::AltDcfr } else { Update::SimCfrPlus };
+    // one of the cards that are images of each other in the suits (REFACTOR_PLAN 6-1, see the top of the file)
+    let fold_suits = all_cards && !args.iter().any(|a| a == "--no-fold");
+    // how an iteration updates (REFACTOR_PLAN 4-1, 6-1): alt-dcfr-b05 for the all-card production (docs/14 §27-3), sim-cfr+
+    // otherwise (as before)
+    let default_update = if all_cards { Update::AltDcfrB05 } else { Update::SimCfrPlus };
     let update_name: String = arg(&args, "--update", default_update.name().to_string());
-    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: sim-cfr+, alt-cfr+ or alt-dcfr", update_name));
+    let update = Update::parse(&update_name).unwrap_or_else(|| panic!("--update {}: one of {}", update_name, Update::names()));
     // DCFR gets there in a few hundred iterations (375 for As7d2c at 0.3%, docs/14 §15-3): look more often
-    let check_every: u32 = arg(&args, "--check-every", if update == Update::AltDcfr { 125 } else { 500 });
+    let check_every: u32 = arg(&args, "--check-every", if update.is_dcfr() { 125 } else { 500 });
     let max_iters: u32 = arg(&args, "--max-iters", 5000);
     // DCFR discounts the early iterations itself: no restart of the average unless asked for
-    let avg_restart: u32 = arg(&args, "--avg-restart", if update == Update::AltDcfr { 0 } else { 500 });
+    let avg_restart: u32 = arg(&args, "--avg-restart", if update.is_dcfr() { 0 } else { 500 });
     // in a checkpoint's tag only when not the default, so that the checkpoints of a run made before keep their tag
     let update_tag = if update == Update::SimCfrPlus { String::new() } else { format!(" update={}", update.name()) };
     assert!(g1_target == 0.0 || all_cards, "--g1-target needs --all-cards");
     assert!(g1_target == 0.0 || (check_every > 0 && max_iters > avg_restart), "--max-iters must be more than --avg-restart (and --check-every more than 0)");
     let g1_mode = g1_target > 0.0;
     if g1_mode {
-        eprintln!("--g1-target {}%: looking every {} iterations from {} (the average restarts before iteration {}), at most {}; the river's average is kept (about 8 GB for an SRP flop)", g1_target, check_every, avg_restart + 1, avg_restart + 1, max_iters);
+        eprintln!("--g1-target {}%: looking every {} iterations from {} (the average restarts before iteration {}) and where the target is due, at most {}; the river's average is kept", g1_target, check_every, avg_restart + 1, avg_restart + 1, max_iters);
     }
     if update != Update::SimCfrPlus {
         eprintln!("--update {}: {} walks of the tree per iteration", update.name(), update.walks());
@@ -419,20 +430,23 @@ fn main() {
                 let cfg = Config { pot: sc.pot, stack: sc.stack, bets: bets.clone(), raise_sizes, turn_cards, river_cards, flop_runouts, seed: 11 + fi as u64, rake_pct, rake_cap, ..Config::default() };
                 let t = Instant::now();
                 let tree = build_tree(&cfg, &board);
-                let opts = if g1_mode { SolverOptions { no_average_from: 3, avg_on_demand_from: 2, threads: solve_threads, update, half_from, ..Default::default() } } else { SolverOptions { no_average_from, threads: solve_threads, update, half_from, ..Default::default() } };
+                let opts = SolverOptions { threads: solve_threads, update, half_from, fold_suits, ..Default::default() };
+                let opts = if g1_mode { SolverOptions { no_average_from: 3, avg_on_demand_from: 2, ..opts } } else { SolverOptions { no_average_from, ..opts } };
                 let mut solver = Solver::with_options(&tree, &ranges[si], opts);
                 if general_walk {
                     solver.set_river_subtree_walk(false);
                 }
                 let t_build = t.elapsed().as_secs_f32();
                 let n_dec = tree.nodes.iter().filter(|n| matches!(n.kind, PKind::Decision { .. })).count();
-                eprintln!("{} flop {:2} {:<9} built: {} nodes ({} decisions), {:.2} GB regret+ssum, {:.1}s, peak RSS {}", sc.id, fi, FLOPS[fi], tree.nodes.len(), n_dec, solver.strategy_bytes() as f64 / 1e9, t_build, peak_rss());
+                let n_solved = (0..tree.nodes.len()).filter(|&ni| solver.is_solved(ni)).count();
+                eprintln!("{} flop {:2} {:<9} built: {} nodes ({} decisions, {} solved), {:.2} GB regret+ssum, {:.1}s, peak RSS {}", sc.id, fi, FLOPS[fi], tree.nodes.len(), n_dec, n_solved, solver.strategy_bytes() as f64 / 1e9, t_build, peak_rss());
                 let mut ck = None;
                 let mut until = None;
                 if all_cards && g1_mode {
                     // looking at G1 every `check_every` iterations; the checkpoint's tag does not name the iteration count
                     if !checkpoint.is_empty() {
-                        ck = Some(Checkpoints::new(format!("{}/{}-{}", checkpoint, sc.id, fi), format!("gen_postflop g1 reset_at={}{}", avg_restart, update_tag)).expect("checkpoint directory"));
+                        let new = Checkpoints::new(format!("{}/{}-{}", checkpoint, sc.id, fi), format!("gen_postflop g1 reset_at={}{}", avg_restart, update_tag)).expect("checkpoint directory");
+                        ck = Some(Checkpoints { apart: Duration::from_secs_f32(60.0 * checkpoint_minutes), ..new });
                     }
                     let mut log = |m: &str| eprintln!("{} flop {:2} {:<9} {}", sc.id, fi, FLOPS[fi], m);
                     let pot = sc.pot;
@@ -471,8 +485,13 @@ fn main() {
                 let done_iters = if g1_mode { solver.iters } else { iters };
                 let t_iter = (t.elapsed().as_secs_f32() - t_build) / done_iters.max(1) as f32;
                 eprintln!("{} flop {:2} {:<9} {} iterations: {:.2} s/iteration, peak RSS {}", sc.id, fi, FLOPS[fi], done_iters, t_iter, peak_rss());
-                solver.finalize_avg();
-                let expl = checked_exploitability(&mut solver);
+                let expl = if let Some(info) = &until {
+                    // the last look was at these iterations
+                    info.history.last().expect("a look").1 / 100.0 * sc.pot
+                } else {
+                    solver.finalize_avg();
+                    checked_exploitability(&mut solver)
+                };
                 if !expl.is_finite() {
                     broken(sc.id, fi, &format!("the exploitability is {}", expl));
                 }

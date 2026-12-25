@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
+import { LoadFailed } from "@/components/LoadFailed";
 import { GridSkeleton, Skeleton } from "@/components/Skeleton";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
@@ -23,6 +24,7 @@ import { parseBoard } from "@/lib/postflop/combos";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
+import { useLatest } from "@/lib/util/hooks";
 
 /** a solve made on the Solve screen, opened by #solve=<id> (at a position of it with &p=<flop>@<line>, e.g. from the mistake notebook) */
 function SavedView({ id, pos }: { id: string; pos: string | null }) {
@@ -77,6 +79,7 @@ function SavedView({ id, pos }: { id: string; pos: string | null }) {
   );
 }
 
+const NO_RIVER = { busy: null, last: null, error: false } as const;
 const SUIT_GLYPH = { s: "♠", h: "♥", d: "♦", c: "♣" } as const;
 const SUIT_NAME = { s: "spades", h: "hearts", d: "diamonds", c: "clubs" } as const;
 
@@ -85,7 +88,6 @@ function PostflopStudy() {
   // (No preload of the flop file: 270 KB would compete with the app's scripts, and the worker fetches it itself.)
   const { t, settings } = useSettings();
   const index = PF_INDEX;
-  const [error, setError] = useState<string | null>(null);
   const [scenario, setScenario] = useState<string>(PF_INDEX.scenarios[0]?.id ?? "");
   const [flopIdx, setFlopIdx] = useState(0);
   /** the kind of board the row of flops shows (null: every flop); the chosen flop is always one of them */
@@ -95,16 +97,26 @@ function PostflopStudy() {
   const [loaded, setLoaded] = useState<{ key: string; flop: PfFlop } | null>(null);
   const flopKey = `${scenario}#${flopIdx}`;
   const flop = loaded?.key === flopKey ? loaded.flop : null;
+  /** the last flop that could not be loaded; it is asked for again when it is chosen again, or with the button (`tries`) */
+  const [failed, setFailed] = useState<{ key: string; reason: string } | null>(null);
+  const [tries, setTries] = useState(0);
   const [nodeId, setNodeId] = useState(0);
   const [solveId, setSolveId] = useState<string | null | undefined>(undefined);
   /** the position of a saved solve's address (#solve=…&p=…) */
   const [solvePos, setSolvePos] = useState<string | null>(null);
   /** the line of a deep link (the part of `p=` after the flop): looked up once its flop has loaded; null = nothing to look up */
   const [wantLine, setWantLine] = useState<string | null>(null);
-  /** a v3 flop's river solved on this device (lib/postflop/river.ts): the one being solved, how the last one opened */
-  const [riverBusy, setRiverBusy] = useState<RiverControls["busy"]>(null);
-  const [riverLast, setRiverLast] = useState<RiverControls["last"]>(null);
-  const [riverError, setRiverError] = useState(false);
+  /** the last river solved on this device (lib/postflop/river.ts), with its flop: being solved, how it opened, or failed */
+  const [solving, setSolving] = useState<{ key: string } & Pick<RiverControls, "busy" | "last" | "error">>({ key: "", ...NO_RIVER });
+
+  /** another flop or scenario, from its first decision */
+  const choose = (scenario: string, flop: number) => {
+    setScenario(scenario);
+    setFlopIdx(flop);
+    setNodeId(0);
+    setWantLine(null);
+    setFailed(null);
+  };
 
   useEffect(() => {
     const want = parsePostflopHash(location.hash);
@@ -139,11 +151,11 @@ function PostflopStudy() {
           setWantLine(null);
         });
       })
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
+      .catch((e) => alive && setFailed({ key: flopKey, reason: e instanceof Error ? e.message : String(e) }));
     return () => {
       alive = false;
     };
-  }, [scenario, flopIdx, flopKey, haveFlop, wantLine]);
+  }, [scenario, flopIdx, flopKey, haveFlop, wantLine, tries]);
 
   // deep link in the URL once the user moves; the default view writes nothing right after load (Next mirrors
   // history.replaceState into its router state, which could cancel a navigation the user has already started)
@@ -171,24 +183,30 @@ function PostflopStudy() {
   const sc = index?.scenarios.find((s) => s.id === scenario);
 
   const warmRiver = useCallback(() => riverLayer().warm(), []);
+  const shown = useLatest(`${flopKey}/${nodeId}`);
+  const deals = useRef(0);
   // a card picked at a river start of a v3 flop: its river is solved on this device (or read from the cache) and grafted
   const onDeal = (node: number, card: number) => {
-    if (!flop || riverBusy) return;
+    if (!flop) return;
     const layer = riverLayer();
     const key = flopKey;
-    setRiverError(false);
-    setRiverBusy({ node, card, done: 0, total: layer.iterations });
+    const deal = ++deals.current;
+    // what an earlier deal still tells is not of this river
+    const tell = (r: Partial<typeof solving>) => deal === deals.current && setSolving((cur) => ({ ...cur, ...r }));
+    setSolving({ key, busy: { node, card, done: 0, total: layer.iterations }, last: null, error: false });
     layer
-      .open(flop, node, card, (done, total) => setRiverBusy({ node, card, done, total }))
+      .open(flop, node, card, (done, total) => tell({ busy: { node, card, done, total } }))
       .then((o) => {
-        setLoaded((cur) => (cur?.key === key ? { key, flop: o.flop } : cur));
+        tell({ busy: null, last: { source: o.source, ms: o.ms, solveMs: o.solveMs, computed: layer.computed } });
+        // it opens where it was asked for; if something else is on screen by now, it is only kept (in the layer)
+        if (deal !== deals.current || shown.current !== `${key}/${node}`) return;
+        setLoaded({ key, flop: o.flop });
         setNodeId(o.root);
-        setRiverLast({ source: o.source, ms: o.ms, solveMs: o.solveMs, computed: layer.computed });
       })
-      .catch(() => setRiverError(true))
-      .finally(() => setRiverBusy(null));
+      .catch(() => tell({ busy: null, error: true }));
   };
-  const river: RiverControls | undefined = flop?.version === 3 ? { onDeal, onShow: warmRiver, busy: riverBusy, last: riverLast, error: riverError } : undefined;
+  const { busy, last, error } = solving.key === flopKey ? solving : NO_RIVER;
+  const river: RiverControls | undefined = flop?.version === 3 ? { onDeal, onShow: warmRiver, busy, last, error } : undefined;
 
   const header = (
     <>
@@ -208,15 +226,6 @@ function PostflopStudy() {
       </div>
     );
 
-  if (error)
-    return (
-      <div className="space-y-4">
-        {header}
-        <p role="alert" className="rounded-card border border-line bg-surface p-4 text-sm">
-          {t("pf.missing")} {error}
-        </p>
-      </div>
-    );
   // the page frame is in the static HTML; only the data part waits
   if (!sc)
     return (
@@ -240,10 +249,7 @@ function PostflopStudy() {
           scenarios={index.scenarios}
           value={scenario}
           testid="scenario"
-          onChange={(id) => {
-            setScenario(id);
-            setNodeId(0);
-          }}
+          onChange={(id) => choose(id, flopIdx)}
         />
         <label className="flex items-center gap-3">
           <span className="shrink-0 text-xs font-bold text-muted">{t("practice.boardKind")}</span>
@@ -255,9 +261,7 @@ function PostflopStudy() {
             onChange={(k) => {
               setKind(k);
               const flops = flopsMatching(index.flops, k);
-              if (flops.includes(flopIdx)) return;
-              setFlopIdx(flops[0]);
-              setNodeId(0);
+              if (!flops.includes(flopIdx)) choose(scenario, flops[0]);
             }}
           />
         </label>
@@ -272,10 +276,7 @@ function PostflopStudy() {
                 role="option"
                 aria-selected={i === flopIdx}
                 data-testid={`flop-${i}`}
-                onClick={() => {
-                  setFlopIdx(i);
-                  setNodeId(0);
-                }}
+                onClick={() => choose(scenario, i)}
                 data-deck={settings.deck4 ? "4" : "2"}
                 className={`card relative flex min-h-tap shrink-0 items-center gap-1.5 rounded-control border-2 bg-white px-3 text-base font-extrabold leading-none ${i === flopIdx ? "border-accent" : "border-transparent"}`}
               >
@@ -310,6 +311,14 @@ function PostflopStudy() {
 
       {flop ? (
         <PostflopViewer key={`${scenario}/${flopIdx}`} flop={flop} oopName={sc.oop} ipName={sc.ip} exploit={index.stats[`${scenario}/${flopIdx}`]?.exploit ?? 0} nodeId={nodeId} onNode={setNodeId} river={river} />
+      ) : failed?.key === flopKey ? (
+        <LoadFailed
+          reason={failed.reason}
+          onRetry={() => {
+            setFailed(null);
+            setTries((n) => n + 1);
+          }}
+        />
       ) : (
         <div className="space-y-3">
           <Skeleton className="h-16 w-full" />

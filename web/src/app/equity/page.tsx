@@ -137,10 +137,10 @@ export default function EquityPage() {
 
       {seats.map((s, i) => (
         <section key={i} className="space-y-2 rounded-card border border-line bg-surface p-3" aria-label={who(i)} data-testid={`seat-${i}`}>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-bold">{who(i)}</h2>
             <div className="flex items-center gap-2">
-              <div role="group" aria-label={t("equity.mode", { who: who(i) })} className="grid grid-cols-2 gap-1 rounded-control bg-surface-2 p-1">
+              <div role="group" aria-label={t("equity.mode", { who: who(i) })} className="grid even-cols-2 gap-1 rounded-control bg-surface-2 p-1">
                 {(["hand", "range"] as const).map((m) => (
                   <button
                     key={m}
@@ -171,7 +171,7 @@ export default function EquityPage() {
                 ),
               )}
               {s.cards.length > 0 && (
-                <button type="button" onClick={() => setSeats(seats.map((x, j) => (j === i ? { ...x, cards: [] } : x)))} className="ml-auto min-h-tap rounded-control border border-line px-3 text-sm font-semibold">
+                <button type="button" onClick={() => setSeats(seats.map((x, j) => (j === i ? { ...x, cards: [] } : x)))} className="ml-auto min-h-tap whitespace-nowrap rounded-control border border-line px-3 text-sm font-semibold">
                   {t("equity.clear")}
                 </button>
               )}
@@ -192,14 +192,14 @@ export default function EquityPage() {
           <h2 className="font-bold">{t("equity.board")}</h2>
           <span className="text-xs text-muted">{t("equity.boardHint")}</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[0, 1, 2, 3, 4].map((n) => (
             <span key={n} className={n === 3 ? "ml-2" : n === 4 ? "ml-1" : ""}>
               {slot(board[n], t("equity.boardSlot", { n: n + 1, card: board[n] === undefined ? "" : cardLabel(cardOf(board[n])) }), t("equity.boardSlotEmpty", { n: n + 1 }))}
             </span>
           ))}
           {board.length > 0 && (
-            <button type="button" onClick={() => setBoard([])} className="ml-auto min-h-tap rounded-control border border-line px-3 text-sm font-semibold">
+            <button type="button" onClick={() => setBoard([])} className="ml-auto min-h-tap whitespace-nowrap rounded-control border border-line px-3 text-sm font-semibold">
               {t("equity.clear")}
             </button>
           )}
