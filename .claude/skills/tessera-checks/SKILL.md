@@ -16,7 +16,7 @@ CLAUDE.md の「コマンド」「作業のルール」の実務版。確かめ�
 | 画面の動き | `npm run e2e`（ビルド込み 約 12 分。2026-12-25 で約 540 通過・17 スキップ。失敗 0） |
 | 文字の大きさ・折れ方・並べ方 | 上に加えて、CI と同じ幅の広いフォントでも: `FONTCONFIG_FILE=$PWD/e2e/ci-fonts.conf npx playwright test e2e/ergonomics.spec.ts e2e/fit.spec.ts`（2 分） |
 | 画面の動き・見た目（iPhone） | `npm run e2e:webkit`（同じ e2e を iPhone のブラウザのエンジンで。CI では必ず流れる。手元では WebKit が要る。`HANDOFF.md` の「WebKit の e2e の落とし穴」） |
-| 画面の状態の持ち方（何を選んでいて、何が届いたか）、読み込み | `npm run build` の後に `npm run monkey -- 180 1` と `-- 180 2 10`（通信の 10% を失敗させる）。3 分ずつ。種（2 つ目の数）は毎回変える。失敗 0。見つけた物は、手順から普通の試験を 1 つ書いて、落ちるのを見てから直す |
+| 画面の状態の持ち方（何を選んでいて、何が届いたか）、局面のアドレス、読み込み | `npm run build` の後に `npm run monkey -- 180 1` と `-- 180 2 10`（通信の 10% を失敗させる）。3 分ずつ。種（2 つ目の数）は毎回変える。失敗 0。見つけた物は、手順から普通の試験を 1 つ書いて、落ちるのを見てから直す |
 | ルーティング・`sw.js` | `npm run e2e:subpath` |
 | `solver/`（毎回） | `cargo clippy --release --all-targets -- -D warnings` と `cargo test --release`（4〜6 分）。CI の Rust は最新の stable なので、手元で通っても新しい lint で赤くなることがある（CI と同じ版を `rustup toolchain install` で入れて、同じ失敗を出してから直す） |
 | 端末で動くソルバー（`ffi.rs`・`postflop.rs`・`river.rs` など） | 上に加えて `cd web && npm run wasm`（SIMD つき）で `web/public/wasm/tessera_solver.wasm` を作り直してコミットし、`npm test` |

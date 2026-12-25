@@ -6,6 +6,7 @@ import type { Key } from "@/lib/i18n/ja";
 import { keepData } from "@/lib/pwa/keepData";
 import { useSettings } from "@/lib/settings";
 import { withBase } from "@/lib/util/base";
+import { useKnownEntries } from "@/lib/util/hooks";
 import { isInstalled } from "@/lib/util/install";
 import { IconBolt, IconChart, IconGear, IconGrid, IconHome, IconTarget } from "./icons";
 import { CrashProbe } from "./CrashProbe";
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { t, ready } = useSettings();
   const registered = useRef(false);
   const { immersive } = useShell();
+  useKnownEntries(path);
 
   // offline support: the service worker is only registered in production builds
   useEffect(() => {
