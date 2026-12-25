@@ -41,6 +41,10 @@ jobs:
       - name: exact equities on the flop
         working-directory: solver
         run: cargo run --release --bin flop_equity -- "$SRC"
+      # to less than half of what gzip alone makes of them, without changing a number (REFACTOR_PLAN 6-4)
+      - name: make the files small
+        working-directory: solver
+        run: cargo run --release --bin pack_flops -- "$SRC"
       - name: pack
         working-directory: web
         # node built-ins only (scripts/pack-postflop.mjs, scripts/build-id.mjs): no npm ci

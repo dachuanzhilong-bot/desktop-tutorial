@@ -20,6 +20,7 @@ CLAUDE.md の「コマンド」「作業のルール」の実務版。確かめ�
 | ルーティング・`sw.js` | `npm run e2e:subpath` |
 | `solver/`（毎回） | `cargo clippy --release --all-targets -- -D warnings` と `cargo test --release`（4〜6 分）。CI の Rust は最新の stable なので、手元で通っても新しい lint で赤くなることがある（CI と同じ版を `rustup toolchain install` で入れて、同じ失敗を出してから直す） |
 | 端末で動くソルバー（`ffi.rs`・`postflop.rs`・`river.rs` など） | 上に加えて `cd web && npm run wasm`（SIMD つき）で `web/public/wasm/tessera_solver.wasm` を作り直してコミットし、`npm test` |
+| フロップのファイルの詰め方（`packed.rs`・`symbols.rs`・`unpacker.rs`） | **前に詰めたファイルが開けなくなる**（`docs/03` の `TSPK`）。版の番号を上げて前の版も読めるようにし、`cd solver && TESSERA_WRITE_FIXTURES=1 cargo test --release the_apps_fixture`、`cd web && npm run wasm`（開く側は `src/lib/postflop/unpacker.wasm.json`。`public/wasm/tessera_solver.wasm` も書き直されるので、計算を変えていなければ `git checkout` で戻す）、`npm test` |
 | 端末のリバーの計算そのもの | 固定ファイルを作り直す: `cd solver && TESSERA_WRITE_FIXTURES=1 cargo test --release v3_e2e_fixture`。WebAssembly の解とバイト一致するかは `postflop.river.test.ts` が見る |
 | 端末の速さ | `node web/scripts/bench-river-wasm.mjs --ranges <SRP のレンジ> --iters 1000 --update alt-dcfr`（レンジは `measure_exploit --bench-river ... --ranges-out` で作る） |
 
