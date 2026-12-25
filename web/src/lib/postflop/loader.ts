@@ -111,7 +111,7 @@ const fetchFlop = (url: string) =>
       return r.arrayBuffer();
     })
     .then(gunzip)
-    .then(async (b) => (await import("./unpack")).unpackFlop(b)); // 113 KB that a page needs only here: the worker has its own
+    .then(async (b) => (await import("./unpack")).unpackFlop(b)); // 105 KB that a page needs only here: the worker has its own
 
 /** the build ID of a flop file ("" when the index does not know it) */
 export const flopBuild = (scenario: string, flop: number): string => PF_INDEX.build[`${scenario}/${flop}`] ?? "";
