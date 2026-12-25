@@ -1,7 +1,4 @@
 /** the strategy by kind of hand (lib/study/breakdown.ts, lib/postflop/breakdown.ts; REFACTOR_PLAN 5-3, docs/17 G3) */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_CLASSES, classByName, classInfo } from "../poker/hands";
 import { mixOf, rangeCombos } from "../postflop/aggregate";
@@ -9,13 +6,13 @@ import { POSTFLOP_KINDS, postflopBreakdown, postflopKind } from "../postflop/bre
 import { classify, matchesCategory } from "../postflop/categories";
 import type { CategoryId, HandInfo } from "../postflop/categories";
 import { COMBOS, NC } from "../postflop/combos";
-import { decodeFlop, dense } from "../postflop/decode";
+import { dense } from "../postflop/decode";
 import type { DenseNode } from "../postflop/decode";
 import { contextAt } from "../postflop/replay";
 import { breakdownRows, PREFLOP_KINDS, preflopBreakdown, preflopKind } from "../study/breakdown";
 import type { BreakdownRow } from "../study/breakdown";
 import { actionMix, rangeCombos as preRangeCombos } from "../study/summary";
-import { loadManifest, loadNode, walk } from "./helpers";
+import { loadManifest, loadNode, shippedFlop, walk } from "./helpers";
 
 /** the rows put back together: shares add up to 1, and the mixes weighted by them are `whole` */
 function expectWhole<T extends string>(rows: BreakdownRow<T>[], whole: number[]) {
@@ -109,12 +106,7 @@ describe("post-flop: by what the hands make", () => {
     expect(postflopKind(info("nopair"))).toBe("air");
   });
 
-  const DIR = path.resolve(__dirname, "../../../public/postflop");
-  const flops = [
-    ["srp-btn-bb", 2],
-    ["3bp-btn-bb", 0],
-    ["srp-co-bb", 5],
-  ].map(([s, f]) => decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, String(s), `${f}.bin.gz`))))));
+  const flops = [shippedFlop("srp-btn-bb", 2), shippedFlop("3bp-btn-bb", 0), shippedFlop("srp-co-bb", 5)];
 
   /** the mix of the combos a Study filter shows, as the viewer weighs them */
   function filteredMix(d: DenseNode, board: number[], keep: (i: HandInfo) => boolean): { combos: number; mix: number[] } {

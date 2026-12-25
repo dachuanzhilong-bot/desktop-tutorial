@@ -1,15 +1,10 @@
 /** the equity bands and the EV distribution of a postflop range (lib/postflop/distribution.ts; REFACTOR_PLAN 5-10, docs/17 G13) */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { NC } from "../postflop/combos";
-import { decodeFlop, dense } from "../postflop/decode";
+import { dense } from "../postflop/decode";
 import type { DenseNode } from "../postflop/decode";
 import { comboEv, EQ_BANDS, equityHistogram, evCurve, inEqBand, niceStep } from "../postflop/distribution";
-
-const DIR = path.resolve(__dirname, "../../../public/postflop");
-const flop = (scenario: string, i: number) => decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, scenario, `${i}.bin.gz`)))));
+import { shippedFlop } from "./helpers";
 
 /** the decision nodes with data of a few shipped flops */
 const nodes: DenseNode[] = [];
@@ -18,7 +13,7 @@ for (const [sc, i] of [
   ["srp-btn-bb", 8],
   ["3bp-btn-bb", 4],
 ] as const) {
-  const f = flop(sc, i);
+  const f = shippedFlop(sc, i);
   for (const n of f.nodes.slice(0, 400)) if (n.type === "decision" && n.data) nodes.push(dense(n)!);
 }
 

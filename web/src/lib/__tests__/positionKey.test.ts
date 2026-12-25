@@ -7,8 +7,6 @@ import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { cardText, parseBoard } from "../postflop/combos";
-import { decodeFlop } from "../postflop/decode";
-import type { PfFlop } from "../postflop/decode";
 import { flopKey, postflopKey, resolvePostflopKey } from "../postflop/positionKey";
 import { contextAt, labelEdge, stepsTo } from "../postflop/replay";
 import { parseManifest } from "../solution/decode";
@@ -18,7 +16,7 @@ import { BB_SEAT, history, stateAt } from "../solution/tree";
 import { ActionKind } from "../solution/types";
 import type { Manifest } from "../solution/types";
 import { renumberFlop, renumberManifest } from "./fixtures/renumber";
-import { loadV2Flop } from "./helpers";
+import { loadV2Flop, shippedFlop } from "./helpers";
 
 const PUBLIC = path.resolve(__dirname, "../../../public");
 const TIMEOUT = 60_000;
@@ -34,8 +32,6 @@ const BROKEN = ["", " ", "-", "/", "--", "F-", "-F", "F--F", "f", "root-F", "F-r
 
 const loadManifest = (depth: number): Manifest =>
   parseManifest(JSON.parse(gunzipSync(readFileSync(path.join(PUBLIC, "solutions", solutionId(depth), "manifest.json.gz"))).toString("utf8")));
-const loadFlop = (scenario: string, flop: number): PfFlop =>
-  decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(PUBLIC, "postflop", scenario, `${flop}.bin.gz`)))));
 
 describe("keyAmount", () => {
   it("drops trailing zeros and is stable against floating-point noise", () => {
@@ -210,14 +206,14 @@ describe("postflop position keys", () => {
     }
     // the board stored in each file is the flop of the index at that position
     for (const { scenario, flop } of files) {
-      expect(flopKey(loadFlop(scenario, flop).board), `${scenario}/${flop}`).toBe(keys[flop]);
+      expect(flopKey(shippedFlop(scenario, flop).board), `${scenario}/${flop}`).toBe(keys[flop]);
       await yieldNow();
     }
   }, ALL_FILES_TIMEOUT);
 
   it("every node of every flop: key -> id -> key, well-formed, unique in the flop, independent of node ids", async () => {
     for (const { scenario, flop } of files) {
-      const f = loadFlop(scenario, flop);
+      const f = shippedFlop(scenario, flop);
       const where = `${scenario}/${flop}`;
       const { f: f2, map } = renumberFlop(f);
       const seen = new Map<string, number>();
@@ -264,7 +260,7 @@ describe("postflop position keys", () => {
 
   it("returns null (and never throws) for keys that are not in the tree", async () => {
     for (const { scenario, flop } of files) {
-      const f = loadFlop(scenario, flop);
+      const f = shippedFlop(scenario, flop);
       for (const k of [...BROKEN, "X-Td", "X-X-Td", "X/B1.75", "X-X/Td/", "/X", "X-X/td", "X-X/Tx", "X-X/1d"]) expect(resolvePostflopKey(f, k), `${scenario}/${flop} ${JSON.stringify(k)}`).toBeNull();
       expect(resolvePostflopKey(f, undefined as unknown as string)).toBeNull();
       expect(resolvePostflopKey(f, null as unknown as string)).toBeNull();
@@ -297,9 +293,9 @@ describe("postflop position keys", () => {
   }, ALL_FILES_TIMEOUT);
 
   it("a key of another flop or scenario resolves only to the same line, or to null", () => {
-    const a = loadFlop("srp-btn-bb", 0);
-    const b = loadFlop("srp-btn-bb", 1);
-    const c = loadFlop("3bp-btn-bb", 0);
+    const a = shippedFlop("srp-btn-bb", 0);
+    const b = shippedFlop("srp-btn-bb", 1);
+    const c = shippedFlop("3bp-btn-bb", 0);
     let missing = 0;
     for (const [from, to] of [[a, b], [b, a], [a, c], [c, a]] as const) {
       for (const n of from.nodes) {

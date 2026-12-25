@@ -38,11 +38,11 @@ const hooks = process.env.E2E_HOOKS === "1";
  *                really different worker
  *   net=off      no network: every connection is cut; net=noindex: those for the index files of the solutions only;
  *                net=nostatic: those for the app's scripts and styles only
- *   flop=small   the first flop of srp-btn-bb is the small one of the solver's tests (3 turn cards)
+ *   flop=small   the first flop of srp-btn-bb is the small one of the solver's tests (3 turn cards), in the packed form
  *   worker=<id>  the connection for the script a Web Worker starts from is cut, once per <id>
  */
 const hook = (req, name) => (hooks ? (new RegExp(`(?:^|;\\s*)tessera-e2e-${name}=([A-Za-z0-9]+)`).exec(String(req.headers.cookie ?? ""))?.[1] ?? "") : "");
-const SMALL_FLOP = "src/lib/__tests__/fixtures/tsp1-v3-e2e.bin";
+const SMALL_FLOP = "src/lib/__tests__/fixtures/tspk-e2e.bin";
 const cutWorkers = new Set();
 
 createServer((req, res) => {

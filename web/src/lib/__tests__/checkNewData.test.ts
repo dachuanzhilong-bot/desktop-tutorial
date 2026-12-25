@@ -1,8 +1,10 @@
 /** the check of a new set of postflop data before it replaces the shipped one (scripts/check-new-data.mjs, REFACTOR_PLAN 5-14) */
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { flopTable, G1Row, parseSummary, problems, scenarioTable, SITE_LIMIT } from "../../../scripts/check-new-data.mjs";
+import { flopTable, G1Row, onlyRepacked, parseSummary, problems, scenarioTable, SITE_LIMIT } from "../../../scripts/check-new-data.mjs";
 import type { DataIndex } from "../../../scripts/check-new-data.mjs";
 import { PF_INDEX } from "../postflop/loader";
 
@@ -38,6 +40,26 @@ describe("a new set of postflop data", () => {
     const gone = good();
     delete gone.next.build["a/2"];
     expect(problems(gone)).toEqual([expect.stringMatching(/a\/2.*build/)]);
+  });
+
+  it("an old flop whose file only changed its form is fine: the solution inside is compared", () => {
+    const fixture = (name: string) => readFileSync(path.resolve(__dirname, "fixtures", name));
+    const dir = mkdtempSync(path.join(tmpdir(), "tessera-new-data-"));
+    const put = (key: string, bytes: Uint8Array) => {
+      mkdirSync(path.dirname(path.join(dir, key)), { recursive: true });
+      writeFileSync(path.join(dir, `${key}.bin.gz`), gzipSync(bytes));
+    };
+    // the same flop, before and after packing (REFACTOR_PLAN 6-4); another flop
+    for (const key of ["old/a/0", "old/a/1", "old/b/0"]) put(key, fixture("tsp1-v3-e2e.bin"));
+    put("new/a/0", fixture("tspk-e2e.bin"));
+    put("new/a/1", fixture("tsp1-v3.bin"));
+    const x = good();
+    x.next.build["a/0"] = "packed";
+    x.next.build["a/1"] = "solved again";
+    const repacked = onlyRepacked(x.old, x.next, path.join(dir, "old"), path.join(dir, "new"));
+    rmSync(dir, { recursive: true });
+    expect(repacked).toEqual(new Set(["a/0"])); // b/0 kept its build ID: its new file is not even looked at
+    expect(problems({ ...x, repacked })).toEqual([expect.stringMatching(/a\/1 changed.*id-a\/1.*solved again/)]);
   });
 
   it("a flop that is above the target, not finished, zero, missing or twice in the summary is named", () => {

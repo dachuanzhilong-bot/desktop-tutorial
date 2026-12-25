@@ -5,7 +5,7 @@
  * of one scenario came to hold hundreds of MB.
  */
 import { readFileSync } from "node:fs";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 import v8 from "node:v8";
 import vm from "node:vm";
@@ -18,9 +18,10 @@ import { FLOPS_KEPT, loadFlop, PF_INDEX } from "../postflop/loader";
 import type { PostConfig } from "../postflop/types";
 import { MemoryRepo } from "../storage/memory";
 import { mulberry32 } from "../util/rng";
+import { shippedFlop, shippedFlopFile } from "./helpers";
 
-const file = (scenario: string, flop: number) => new Uint8Array(gunzipSync(readFileSync(path.resolve(__dirname, `../../../public/postflop/${scenario}/${flop}.bin.gz`))));
 const small = new Uint8Array(readFileSync(path.resolve(__dirname, "fixtures/tsp1-v3-e2e.bin")));
+const smallPacked = new Uint8Array(readFileSync(path.resolve(__dirname, "fixtures/tspk-e2e.bin")));
 
 /** every number of a file, read in one pass straight from the format (docs/03 "TSP1" v3): what the nodes must give */
 function readAll(b: Uint8Array) {
@@ -72,7 +73,7 @@ describe("a flop file is read where it is looked at", () => {
       const m = process.memoryUsage();
       return (m.heapUsed + m.arrayBuffers) / 1e6;
     };
-    const bytes = file("srp-btn-bb", 11);
+    const bytes = shippedFlopFile("srp-btn-bb", 11);
     const before = used();
     const f = decodeFlop(bytes);
     const more = used() - before;
@@ -81,7 +82,7 @@ describe("a flop file is read where it is looked at", () => {
   });
 
   it("every node gives the file's numbers, whichever is looked at first", () => {
-    for (const bytes of [small, file("3bp-btn-bb", 3), file("srp-btn-bb-40bb", 0)]) {
+    for (const bytes of [small, shippedFlopFile("3bp-btn-bb", 3), shippedFlopFile("srp-btn-bb-40bb", 0)]) {
       const want = readAll(bytes);
       const f = decodeFlop(bytes);
       expect(f.nodes).toHaveLength(want.length);
@@ -108,7 +109,7 @@ describe("a flop file is read where it is looked at", () => {
   });
 
   it("a practice spot reads the node it asks about, not the whole tree", async () => {
-    const f = decodeFlop(file("srp-btn-bb", 0));
+    const f = shippedFlop("srp-btn-bb", 0);
     const read = new Set<number>();
     const watched: PfFlop = { ...f, nodes: f.nodes.map((n): PfNode => Object.defineProperty({ ...n }, "data", { enumerable: true, get: () => (read.add(n.id), n.data) })) };
     const config: PostConfig = { kind: "spot", scenario: "srp-btn-bb", hero: null, streets: [0, 1], rng: false, timer: 0, flop: 0 };
@@ -139,17 +140,23 @@ describe("the flops kept in memory", () => {
 describe("the flop worker", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("hands over the unzipped file without copying it, and says when it cannot", async () => {
+  it("hands over the opened file without copying it, packed or not, and says when it cannot", async () => {
     const posted: { m: { id: number; bytes?: Uint8Array; error?: string }; transfer?: Transferable[] }[] = [];
     const scope: { postMessage: unknown; onmessage?: (e: { data: { id: number; url: string } }) => Promise<void> } = { postMessage: (m: (typeof posted)[number]["m"], transfer?: Transferable[]) => posted.push({ m, transfer }) };
     vi.stubGlobal("self", scope);
-    vi.stubGlobal("fetch", async (url: string) => (url.endsWith("ok") ? new Response(new Uint8Array(gzipSync(small))) : new Response("", { status: 404 })));
+    const files: Record<string, Uint8Array> = { plain: small, packed: smallPacked, damaged: smallPacked.slice(0, 9000) };
+    vi.stubGlobal("fetch", async (url: string) => {
+      const file = files[url.split("/").pop()!];
+      return file ? new Response(new Uint8Array(gzipSync(file))) : new Response("", { status: 404 });
+    });
     await import("../../workers/flop.worker");
-    await scope.onmessage!({ data: { id: 7, url: "https://x/ok" } });
-    await scope.onmessage!({ data: { id: 8, url: "https://x/gone" } });
-    expect(posted[0].m.id).toBe(7);
-    expect(same(posted[0].m.bytes!, small)).toBe(true);
-    expect(posted[0].transfer).toEqual([posted[0].m.bytes!.buffer]);
-    expect(posted[1].m).toEqual({ id: 8, error: "flop 404" });
+    for (const [id, name] of ["plain", "packed", "damaged", "gone"].entries()) await scope.onmessage!({ data: { id, url: `https://x/${name}` } });
+    for (const id of [0, 1]) {
+      expect(posted[id].m.id).toBe(id);
+      expect(same(posted[id].m.bytes!, small)).toBe(true);
+      expect(posted[id].transfer).toEqual([posted[id].m.bytes!.buffer]);
+    }
+    expect(posted[2].m).toEqual({ id: 2, error: "flop file damaged" });
+    expect(posted[3].m).toEqual({ id: 3, error: "flop 404" });
   });
 });

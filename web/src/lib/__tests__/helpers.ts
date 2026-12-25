@@ -4,6 +4,7 @@ import path from "node:path";
 import { decodeChunk, parseManifest } from "../solution/decode";
 import { decodeFlop } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
+import { unpackFlop } from "../postflop/unpack";
 import type { Manifest, NodeSolution } from "../solution/types";
 import { solutionIdWithRake } from "../solution/catalog";
 import { NO_RAKE_KEY } from "../solution/rake";
@@ -97,6 +98,12 @@ export function loadNodeFor(depth: number, m: Manifest, id: number): NodeSolutio
   }
   return map.get(id)!;
 }
+
+/** the file of a shipped flop (public/postflop), opened as the app opens it: its `TSP1` bytes */
+export const shippedFlopFile = (scenario: string, flop: number) => unpackFlop(new Uint8Array(gunzipSync(readFileSync(path.resolve(__dirname, `../../../public/postflop/${scenario}/${flop}.bin.gz`)))));
+
+/** a shipped flop */
+export const shippedFlop = (scenario: string, flop: number): PfFlop => decodeFlop(shippedFlopFile(scenario, flop));
 
 /**
  * A flop of the data shipped before REFACTOR_PLAN 3-3-7 (`TSP1` v2: sampled turn and river cards, river nodes stored), kept as

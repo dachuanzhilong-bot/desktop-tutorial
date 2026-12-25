@@ -1,24 +1,19 @@
 /** the turn report (lib/postflop/turnReport.ts; REFACTOR_PLAN 5-5, docs/17 G4) */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { mixOf, rangeCombos, rangeEquity } from "../postflop/aggregate";
 import { NC } from "../postflop/combos";
-import { decodeFlop, dense } from "../postflop/decode";
+import { dense } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { contextAt } from "../postflop/replay";
 import { sortTurns, turnReport } from "../postflop/turnReport";
 import type { TurnRow } from "../postflop/turnReport";
-
-const DIR = path.resolve(__dirname, "../../../public/postflop");
-const load = (s: string, f: number) => decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, s, `${f}.bin.gz`)))));
+import { shippedFlop } from "./helpers";
 
 /** the turn deals of a flop */
 const turnDeals = (flop: PfFlop) => flop.nodes.filter((n) => n.type === "chance" && contextAt(flop, n.id).board.length === 3);
 
 describe("the turn report of a flop's line", () => {
-  const flops = [load("srp-btn-bb", 2), load("3bp-btn-bb", 0)];
+  const flops = [shippedFlop("srp-btn-bb", 2), shippedFlop("3bp-btn-bb", 0)];
 
   it("every turn card of the deal, each with the numbers Study shows when that turn is opened", () => {
     for (const flop of flops) {

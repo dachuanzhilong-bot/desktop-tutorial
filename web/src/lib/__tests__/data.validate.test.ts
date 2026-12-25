@@ -23,6 +23,7 @@ import { NO_RAKE_KEY, rakeKey } from "../solution/rake";
 import { applyAction, history as historyOf, initialState, stateAt as stateAtNode } from "../solution/tree";
 import { ActionKind } from "../solution/types";
 import type { Manifest, NodeSolution, PublicState } from "../solution/types";
+import { shippedFlopFile } from "./helpers";
 
 const PUBLIC = path.resolve(__dirname, "../../../public");
 const K = NUM_CLASSES;
@@ -245,7 +246,7 @@ describe("postflop solutions", () => {
     // sync tests run back to back without giving the runner a turn: 252 of them (REFACTOR_PLAN 3-5) outlast its 60 s
     // report timeout on CI, so each one lets it answer first
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const bytes = new Uint8Array(gunzipSync(readFileSync(path.join(dir, scenario, `${flop}.bin.gz`))));
+    const bytes = shippedFlopFile(scenario, flop);
     const f = decodeFlop(bytes);
     const { check, done } = checker();
     expect(new Set(f.board).size).toBe(3);

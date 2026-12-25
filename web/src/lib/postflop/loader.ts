@@ -72,7 +72,7 @@ export function loadIndex(): Promise<PfIndex> {
   return Promise.resolve(PF_INDEX);
 }
 
-// a flop file (0.5-4 MB, 2-7 MB unzipped) is fetched and unzipped in a Web Worker when one is available
+// a flop file (0.3-2.4 MB, 1-9 MB unpacked) is fetched and unpacked in a Web Worker when one is available
 let worker: Worker | null | undefined;
 let nextId = 1;
 const waiting = new Map<number, { resolve: (bytes: Uint8Array) => void; reject: (e: Error) => void }>();
@@ -110,7 +110,8 @@ const fetchFlop = (url: string) =>
       if (!r.ok) throw new Error(`flop ${r.status}`);
       return r.arrayBuffer();
     })
-    .then(gunzip);
+    .then(gunzip)
+    .then(async (b) => (await import("./unpack")).unpackFlop(b)); // 113 KB that a page needs only here: the worker has its own
 
 /** the build ID of a flop file ("" when the index does not know it) */
 export const flopBuild = (scenario: string, flop: number): string => PF_INDEX.build[`${scenario}/${flop}`] ?? "";
