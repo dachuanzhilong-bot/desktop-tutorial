@@ -21,7 +21,7 @@ import { COMBOS, COMBOS_OF_CLASS, NC, cardOf, cardText, comboCards } from "@/lib
 import { dense, DenseNode, PfFlop, PfNode } from "@/lib/postflop/decode";
 import { EQ_BANDS, equityHistogram, evCurve, inEqBand } from "@/lib/postflop/distribution";
 import { comboStats } from "@/lib/postflop/practice";
-import { contextAt, EdgeLabel, labelEdge, lineReach, stepsTo } from "@/lib/postflop/replay";
+import { cardsNote, contextAt, EdgeLabel, labelEdge, lineReach, stepsTo } from "@/lib/postflop/replay";
 import { RIVER_ITERATIONS, riverCards } from "@/lib/postflop/river";
 import type { RiverSource } from "@/lib/postflop/river";
 import { fmtBB } from "@/lib/solution/tree";
@@ -138,6 +138,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
   }, [onNode]);
 
 
+  const note = cardsNote(flop);
   const seatName = (a: number) => (a === 0 ? oopName : ipName);
   const nodeEnded = (code: number) => (code === -1 ? t("pf.end.fold") : code === -3 ? t("pf.end.showdown") : code === -4 ? t("pf.end.allin") : t("pf.end.pruned"));
 
@@ -336,7 +337,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
           )}
       {river?.last && node.street === 2 && <RiverStatus last={river.last} />}
       {flop.version === 3 && node.street === 2 && <ApproxNote testId="river-approx">{t("pf.riverApprox", { n: RIVER_ITERATIONS.toLocaleString() })}</ApproxNote>}
-      <ApproxNote>{t(flop.version === 3 ? "pf.approxAll" : "pf.approx")}</ApproxNote>
+      {note && <ApproxNote>{t(note)}</ApproxNote>}
     </>
   );
 }

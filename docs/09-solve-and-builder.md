@@ -40,6 +40,7 @@ wasm-bindgen を使わない（crate取得が不要）。JSがWASMメモリにf3
 `{req, type, ...}` を送ると、同じ `req` で `REPLY[type]`（`ready`・`created`・`run-done`・…）か `error` が1回返る。`run` は途中で `progress {done,total,exploit}` を送る。型は `protocol.ts` だけに書き、Worker（`src/workers/solver.worker.ts` → `lib/solve/host.ts`）と `SolverClient`・`IcmClient`（共通の `SolverRpc`）の両方がそれを import する。クライアントは `REPLY` と違う種類の返事を受け取らない。
 
 - 読み込み: `new Worker(new URL("../../workers/solver.worker.ts", import.meta.url))`（`flop.worker.ts` と同じ）。Worker は `/_next/static/chunks/` に置かれるので、`.wasm` は自分の場所からではなく `withBase("/wasm/tessera_solver.wasm")`（ビルド時の basePath）で取る。
+- **動かなくなった Worker には頼まない**: スクリプトが届かなかった Worker は、エラーを 1 回出したあと、何を頼んでも黙ったままになる。`SolverRpc` は `ended` になり、待っているものも後から頼むものも、すぐ失敗にする。次の計算は新しい Worker で始める（リバーの `riverSolver.ts`、Solve の `useSolveRun.ts`、ICM。フロップを読む `loader.ts` も同じ）。2026-12-24 までは、電波が一瞬切れて Worker が届かないと、読み込み直すまで「計算中」「読み込み中」のままだった。
 - オフライン: bundle された Worker のファイルはどのページの HTML にも出てこないので、`scripts/prepare-static-export.mjs` の `workerFiles()` が書き出しから見つけて `sw.js` の `PRECACHE` に入れる（見つからなければビルドが落ちる）。
 
 - `run`: `chunk` 反復ごとにイベントループへ戻る（`cancel` を受け付け、UIが固まらない）。`restartAt`（その反復で平均を取り直す）、`target`（exploitabilityがこれを下回ったら早期終了）、`checkEvery`（exploitabilityを測る間隔。測定は反復より重いので間引く）。
@@ -86,6 +87,8 @@ wasm-bindgen を使わない（crate取得が不要）。JSがWASMメモリにf3
 ## 保存と下書き
 
 - IndexedDB v2: `solves`（ボード・設定・レンジ文字列・結果のTSP1バイト列）、`ranges`（名前＋レンジ文字列）。書き出しJSONには `ranges` だけ含める（solvesは大きく、再計算できる）。
+- 結果は、**計算を始めたときの入力**（`SolveRun.form`）と一緒に保存する。2026-12-24 までは保存ボタンを押したときの入力欄で保存していて、次の計算の準備をした後に押すと、名前・ポット・レンジが中身と食い違った（ボードの違う名前の解があれば、それ。消して計算し直す）。
+- 計算の後で入力を変えると、結果の上に「変える前の入力で計算した結果」と出す（`ResultOfBefore`。Solve と ICM）。
 - Solve画面の入力は `localStorage`（`tessera.solveDraft.v1`）に下書き保存され、Range Builderとの往復や再訪で消えない。
 - 保存した結果は `/study/postflop/#solve=<id>` で Study 形式（ライン移動・13×13・フィルター）で開ける（`&p=<局面>` でその局面から）。
 - 保存した結果で練習できる（REFACTOR_PLAN 5-10）: 保存した一覧と Study の「この解で練習」→ `/practice/#solve=<id>`。ポストフロップのスポット練習・通しプレイで、その解だけから出題する（ストリートは解のボードから選べるものだけ。リバーから解いた解はリバーだけ）。サイズをまとめて答える（5-2）も使える。ボードの種類（5-7）は出さない（フロップは 1 つ）。条件の保存（5-7）は出荷したシナリオのためのものなので、解から練習するときは出さない。記録の形は [03](03-solution-format.md)「記録が持つ局面」。

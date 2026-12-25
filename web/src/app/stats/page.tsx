@@ -130,7 +130,17 @@ export default function StatsPage() {
             <button type="button" onClick={() => fileRef.current?.click()} className="min-h-tap flex-1 rounded-control border border-line font-semibold">
               {t("stats.import")}
             </button>
-            <input ref={fileRef} type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importData(e.target.files[0])} />
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = ""; // the same file chosen again is a change only then
+                if (file) void importData(file);
+              }}
+            />
           </div>
           {note && (
             <p role="status" className="mt-2 text-sm text-accent-text">

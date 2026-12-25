@@ -48,6 +48,8 @@ export function newSolverWorker(): Worker {
 export class SolverRpc {
   private next = 1;
   private pending = new Map<number, Pending>();
+  /** why the worker answers no more (its script did not arrive, it failed, or it was ended here) */
+  private end: Error | null = null;
 
   constructor(private worker: Worker = newSolverWorker()) {
     this.worker.onmessage = (e: MessageEvent<SolverReply>) => {
@@ -60,13 +62,16 @@ export class SolverRpc {
       else if (m.type !== p.expect) p.reject(new Error(`unexpected reply ${m.type} (expected ${p.expect})`));
       else p.resolve(m);
     };
-    this.worker.onerror = (e) => {
-      for (const p of this.pending.values()) p.reject(new Error(e.message || "worker error"));
-      this.pending.clear();
-    };
+    this.worker.onerror = (e) => this.terminate(e.message || "worker error");
+  }
+
+  /** the worker answers no more: what is to be solved next needs a new connection */
+  get ended() {
+    return this.end !== null;
   }
 
   call<K extends SolverCall>(msg: { type: K } & SolverCalls[K]["args"], transfer: Transferable[] = [], onProgress?: (p: Progress) => void): Promise<ReplyOf<K>> {
+    if (this.end) return Promise.reject(this.end);
     const req = this.next++;
     return new Promise<ReplyOf<K>>((resolve, reject) => {
       this.pending.set(req, { expect: REPLY[msg.type], resolve: resolve as (v: SolverReply) => void, reject, onProgress });
@@ -79,9 +84,10 @@ export class SolverRpc {
     this.worker.postMessage({ type: "cancel" } satisfies CancelMessage);
   }
 
-  terminate() {
+  terminate(why = "terminated") {
+    this.end ??= new Error(why);
     this.worker.terminate();
-    for (const p of this.pending.values()) p.reject(new Error("terminated"));
+    for (const p of this.pending.values()) p.reject(this.end);
     this.pending.clear();
   }
 }
@@ -151,6 +157,10 @@ export class SolverClient {
   async destroy() {
     if (this.handle >= 0) await this.rpc.call({ type: "destroy", handle: this.handle });
     this.handle = -1;
+  }
+
+  get ended() {
+    return this.rpc.ended;
   }
 
   terminate() {

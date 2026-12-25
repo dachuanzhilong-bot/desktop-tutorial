@@ -10,7 +10,7 @@ import { useSavedSolves } from "@/components/solve/useSavedSolves";
 import { useSolveForm } from "@/components/solve/useSolveForm";
 import { useSolveRun } from "@/components/solve/useSolveRun";
 import { parseRange, rangeCombos } from "@/lib/ranges/range";
-import { fullConfig, potOf, stackOf } from "@/lib/solve/form";
+import { potOf, sameQuestion, stackOf } from "@/lib/solve/form";
 import { isBusy, savedSolveOf } from "@/lib/solve/run";
 import { useSettings } from "@/lib/settings";
 import type { SavedSolve } from "@/lib/storage/types";
@@ -44,7 +44,7 @@ export default function SolvePage() {
   const save = async () => {
     if (!run.result) return null;
     const id = run.savedId ?? newId("s");
-    await saved.put(savedSolveOf(form, run.result, id, Date.now()));
+    await saved.put(savedSolveOf({ ...run.form, title: form.title }, run.result, id, Date.now()));
     markSaved(id, t("solve.savedOk"));
     return id;
   };
@@ -64,14 +64,13 @@ export default function SolvePage() {
 
       <SolveInputs form={form} set={set} pickAcc={pickAcc} quick={quick} can3bp={can3bp} savedRanges={saved.ranges} busy={busy} />
 
-      <RunPanel run={run} canRun={canRun} haveRanges={haveRanges} onRun={() => start({ board: form.board, cfg: fullConfig(form), ranges: [oopR, ipR] }, form.iterations, form.target)} onStop={stop} />
+      <RunPanel run={run} canRun={canRun} haveRanges={haveRanges} onRun={() => start(form, [oopR, ipR])} onStop={stop} />
 
       {run.result && (
         <SolveResultView
           result={run.result}
           run={run}
-          oopName={form.oopName}
-          ipName={form.ipName}
+          changed={!sameQuestion(form, run.form)}
           title={form.title}
           onTitle={(title) => set({ title })}
           onSave={save}

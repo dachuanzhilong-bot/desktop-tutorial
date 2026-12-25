@@ -1,14 +1,15 @@
 "use client";
 import { LockPanel } from "@/components/solve/LockPanel";
 import { PostflopViewer } from "@/components/postflop/PostflopViewer";
+import { ResultOfBefore } from "@/components/solve/ResultOfBefore";
 import { useSettings } from "@/lib/settings";
 import type { SolveResult, SolveRun } from "@/lib/solve/run";
 
 interface Props {
   result: SolveResult;
   run: SolveRun;
-  oopName: string;
-  ipName: string;
+  /** the fields ask for something else by now */
+  changed: boolean;
   title: string;
   onTitle: (title: string) => void;
   onSave: () => void;
@@ -19,9 +20,10 @@ interface Props {
 }
 
 /** a finished solve: how far it converged, saving it, the node locks and the strategy viewer */
-export function SolveResultView({ result, run, oopName, ipName, title, onTitle, onSave, onOpenStudy, onView, onRelock }: Props) {
+export function SolveResultView({ result, run, changed, title, onTitle, onSave, onOpenStudy, onView, onRelock }: Props) {
   const { t } = useSettings();
   const { locks } = run;
+  const { oopName, ipName } = run.form;
   return (
     <section className="space-y-3" aria-label={t("solve.result")} data-testid="solve-result">
       <div className="rounded-card border border-line bg-surface p-4">
@@ -29,6 +31,7 @@ export function SolveResultView({ result, run, oopName, ipName, title, onTitle, 
         <p className="text-sm text-muted" data-testid="solve-exploit">
           {t("solve.exploitLead", { x: result.exploit.toFixed(2) })} · {t("solve.iterCount", { n: result.iterations })}
         </p>
+        {changed && <ResultOfBefore />}
         <div className="mt-3 flex flex-wrap gap-2">
           <input aria-label={t("solve.saveName")} placeholder={t("solve.saveName")} value={title} onChange={(e) => onTitle(e.target.value)} className="min-h-tap min-w-0 flex-1 rounded-control border border-line bg-surface-2 px-3" />
           <button type="button" data-testid="solve-save" onClick={onSave} className="min-h-tap rounded-control bg-accent px-4 font-bold text-accent-ink">

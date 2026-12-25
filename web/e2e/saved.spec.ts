@@ -171,12 +171,12 @@ test.describe("saved positions", () => {
     await expect(page.getByTestId("save-position")).toHaveAttribute("aria-pressed", "false");
     await page.getByRole("navigation", { name: "Study" }).getByRole("link", { name: "保存" }).click();
     await expect(page.getByTestId("saved-count")).toContainText("1件");
-    await page.getByTestId("saved-delete").click();
+    await page.getByTestId("delete").click();
     await expect(page.getByText("削除しますか？")).toBeVisible();
     await page.getByRole("button", { name: "やめる" }).click();
     await expect(page.getByTestId("saved-item")).toHaveCount(1);
-    await page.getByTestId("saved-delete").click();
-    await page.getByTestId("saved-delete-yes").click();
+    await page.getByTestId("delete").click();
+    await page.getByTestId("delete-yes").click();
     await expect(page.getByTestId("saved-empty")).toBeVisible();
   });
 

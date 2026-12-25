@@ -4,6 +4,7 @@ import { IcmDrill } from "@/components/icm/IcmDrill";
 import { ApproxNote } from "@/components/ApproxNote";
 import { Term } from "@/components/Term";
 import { RangeCells } from "@/components/ranges/RangeCells";
+import { ResultOfBefore } from "@/components/solve/ResultOfBefore";
 import { SolveTabs } from "@/components/solve/SolveTabs";
 import { IcmClient } from "@/lib/icm/client";
 import type { IcmProgress } from "@/lib/icm/client";
@@ -68,6 +69,7 @@ export default function IcmPage() {
   const payouts = useMemo(() => parsePayouts(d.payoutText), [d.payoutText]);
   const stacks = d.stacks.map((s) => Number(s));
   const stacksOk = stacks.length === d.n && stacks.every((s) => Number.isFinite(s) && s > 0);
+  const table: IcmInput = { stacks, sb: 0.5, bb: 1, ante: Number(d.ante) || 0, payouts: payouts ?? [] };
   const canRun = wasmOk && !busy && !!payouts && stacksOk && Number(d.ante) >= 0 && Number(d.ante) < 5;
   const estSeconds = (ITERS[d.acc] * 0.07 * d.n * d.n) / 1000;
 
@@ -83,20 +85,21 @@ export default function IcmPage() {
   };
 
   const run = async () => {
-    if (!canRun || !payouts) return;
+    if (!canRun) return;
     setError(null);
     setBusy(true);
     setProgress(null);
     setResult(null);
     setSelected(null);
     started.current = Date.now();
-    const input: IcmInput = { stacks, sb: 0.5, bb: 1, ante: Number(d.ante) || 0, payouts };
     try {
-      const c = (clientRef.current ??= new IcmClient());
-      const r = await c.solve(input, { iterations: ITERS[d.acc], target: d.acc === "fast" ? 1.5 : d.acc === "std" ? 0.6 : 0.25, onProgress: setProgress });
-      setResult({ sol: r.solution, input, exploit: r.exploit, iterations: r.iterations, stopped: r.cancelled });
+      if (clientRef.current?.ended ?? true) clientRef.current = new IcmClient();
+      const c = clientRef.current!;
+      const r = await c.solve(table, { iterations: ITERS[d.acc], target: d.acc === "fast" ? 1.5 : d.acc === "std" ? 0.6 : 0.25, onProgress: setProgress });
+      setResult({ sol: r.solution, input: table, exploit: r.exploit, iterations: r.iterations, stopped: r.cancelled });
       setView({ player: d.hero, facing: null });
     } catch (e) {
+      clientRef.current?.terminate(); // the next one gets a new worker: this one may answer nothing any more
       setError(t("icm.error", { msg: String((e as Error)?.message ?? e) }));
     } finally {
       setBusy(false);
@@ -253,6 +256,7 @@ export default function IcmPage() {
             <p className="text-sm text-muted" data-testid="icm-exploit">
               {t("icm.exploit", { x: result.exploit.toFixed(2) })} · {t("solve.iterCount", { n: result.iterations })}
             </p>
+            {JSON.stringify(table) !== JSON.stringify(result.input) && <ResultOfBefore />}
             <table className="w-full text-sm" data-testid="icm-equity">
               <caption className="sr-only">{t("icm.equity")}</caption>
               <thead>

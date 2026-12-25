@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { PokerTable } from "@/components/PokerTable";
+import type { LastAction } from "@/components/PokerTable";
 import { DecisionRow, useManifestOf } from "@/components/analyze/DecisionRow";
 import { solutionOf } from "@/lib/analyze/aggregate";
 import { handSeatNames } from "@/lib/analyze/normalize";
@@ -89,10 +90,13 @@ function Replay({ h }: { h: StoredHand }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [go, i]);
 
+  const said = (a: NormAction): LastAction => ({
+    name: a.allIn ? t("act.allin") : a.kind === "bet" ? t("pf.bet") : t(`act.${a.kind}` as Key),
+    amount: a.kind === "bet" || a.kind === "raise" || a.kind === "call" ? fmtBB(a.bb) : undefined,
+  });
   const actText = (a: NormAction) => {
-    const what = a.kind === "bet" ? t("pf.bet") : t(`act.${a.kind}` as Key);
-    const amount = a.kind === "bet" || a.kind === "raise" || a.kind === "call" ? ` ${fmtBB(a.bb)}` : "";
-    return `${a.allIn ? t("act.allin") : what}${amount}`;
+    const { name, amount } = said(a);
+    return amount ? `${name} ${amount}` : name;
   };
   const state: PublicState = { inv: step.bets, folded: step.folded, pot: step.pot, cur: Math.max(...step.bets), level: 0, lastRaiser: null, callers: [], limped: false };
   const isEnd = step.kind === "end";
@@ -113,7 +117,7 @@ function Replay({ h }: { h: StoredHand }) {
         stack={0}
         stacks={step.stacks}
         actor={step.action ? step.action.seat : null}
-        lastAction={step.last.map((a) => (a ? actText(a) : null))}
+        lastAction={step.last.map((a) => (a ? said(a) : null))}
         heroCards={[cardOf(h.hand.heroCards[0]), cardOf(h.hand.heroCards[1])]}
         dealer={h.hand.names[buttonSeat(n)] ? buttonSeat(n) : sbSeat(n)}
         potLabel={t("practice.pot")}

@@ -1,5 +1,6 @@
-import { expect, test, Page } from "@playwright/test";
-import { reportsFailedLoad } from "./network";
+import { expect, test } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { exceptionsOf, failNextWorker } from "./network";
 import { hydrated } from "./ready";
 
 test.beforeEach(async ({ context }) => {
@@ -12,6 +13,24 @@ test.beforeEach(async ({ context }) => {
 async function presetsLoaded(page: Page) {
   await expect(page.getByTestId("range-oop-size")).not.toContainText("0コンボ", { timeout: 15_000 });
   await expect(page.getByTestId("range-ip-size")).not.toContainText("0コンボ");
+}
+
+/** in a list of saved things: "delete" asks first, "no" keeps it, "yes" deletes it */
+async function deletesAfterAsking(page: Page, list: Locator) {
+  const items = list.getByRole("listitem");
+  await expect(items).toHaveCount(1);
+  await items.getByTestId("delete").dblclick(); // the second tap takes the question back
+  await expect(items.getByText("削除しますか？")).toHaveCount(0);
+  await items.getByTestId("delete").click();
+  await expect(items.getByText("削除しますか？")).toBeVisible();
+  await items.getByRole("button", { name: "やめる" }).click();
+  await expect(items.getByText("削除しますか？")).toHaveCount(0);
+  await expect(items.getByTestId("delete")).toBeFocused();
+  await items.getByTestId("delete").click();
+  await items.getByTestId("delete-yes").click();
+  await expect(items).toHaveCount(0);
+  await page.reload();
+  await expect(items).toHaveCount(0);
 }
 
 async function centre(page: Page, cls: number) {
@@ -68,6 +87,15 @@ test.describe("range builder", () => {
     await page.getByLabel("名前").fill("my range");
     await page.getByTestId("range-save").click();
     await expect(page.getByTestId("saved-ranges")).toContainText("my range");
+  });
+
+  test("a saved range is deleted only after a question", async ({ page }) => {
+    await page.goto("/builder/");
+    await hydrated(page.getByTestId("range-text"));
+    await page.getByTestId("range-text").fill("QQ+");
+    await page.getByTestId("range-import").click();
+    await page.getByTestId("range-save").click();
+    await deletesAfterAsking(page, page.getByTestId("saved-ranges"));
   });
 
   test("undo / redo: buttons and keyboard, one drag = one step", async ({ page }) => {
@@ -138,6 +166,7 @@ test.describe("solve", () => {
     await expect(page.getByTestId("solve-result")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("solve-exploit")).toContainText("Exploitability");
     await expect(page.getByTestId("solve-result").locator(".cell")).toHaveCount(169);
+    await expect(page.getByTestId("approx-note")).toHaveCount(0); // five cards are known: no card was sampled
 
     // node lock: force the first player to check with the whole range
     await expect(page.getByTestId("lock-panel")).toBeVisible();
@@ -160,6 +189,61 @@ test.describe("solve", () => {
     // it also shows up in the list on the Solve screen
     await page.goto("/solve/");
     await expect(page.getByTestId("saved-solves")).toContainText("river test");
+  });
+
+  // The record was made of the fields as they were when "save" was tapped: the solution of one board under the name, pot
+  // and ranges of the next one.
+  test("a result is saved with the inputs it was solved from, whatever the fields say by then", async ({ page }) => {
+    await page.goto("/solve/");
+    await presetsLoaded(page);
+    const board = async (cards: string[]) => {
+      await page.getByRole("button", { name: "クリア" }).click();
+      for (const c of cards) await page.getByTestId(`pick-${c}`).click();
+    };
+    await board(["Ks", "7d", "2c", "9h", "3s"]);
+    await page.getByTestId("range-oop-text").fill("QQ,JJ,TT");
+    await page.getByTestId("range-ip-text").fill("AA,KK,A5s");
+    await page.getByTestId("pot-input").fill("10");
+    await page.getByTestId("stack-input").fill("30");
+    await page.getByTestId("acc-draft").click();
+    await page.getByTestId("solve-run").click();
+    await expect(page.getByTestId("solve-result")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId("result-of-before")).toHaveCount(0);
+
+    // the next one is being prepared: the screen says that the result is of the inputs before
+    await board(["Ah", "Kd", "5c", "4h", "2s"]);
+    await page.getByTestId("range-oop-text").fill("AA");
+    await page.getByTestId("pot-input").fill("40");
+    await expect(page.getByTestId("result-of-before")).toContainText("変える前");
+    await page.getByTestId("solve-save").click();
+    const saved = page.getByTestId("saved-solves");
+    await expect(saved).toContainText("Ks 7d 2c 9h 3s · BB vs BTN");
+    await expect(saved).not.toContainText("Ah Kd 5c");
+    // opened again, it is what was solved
+    await saved.getByRole("button", { name: "設定を読み込む" }).click();
+    await expect(page.getByTestId("pot-input")).toHaveValue("10");
+    await expect(page.getByTestId("range-oop-text")).toHaveValue("QQ,JJ,TT");
+    // it took a calculation: it is deleted only after a question
+    await deletesAfterAsking(page, saved);
+  });
+
+  test.describe("a worker whose script did not arrive", () => {
+    test.use({ serviceWorkers: "block" });
+
+    test("says so, and the next try solves", async ({ page }) => {
+      await page.goto("/solve/");
+      await presetsLoaded(page);
+      await page.getByRole("button", { name: "クリア" }).click();
+      for (const c of ["Ks", "7d", "2c", "9h", "3s"]) await page.getByTestId(`pick-${c}`).click();
+      await page.getByTestId("range-oop-text").fill("QQ,JJ,TT");
+      await page.getByTestId("range-ip-text").fill("AA,KK,A5s");
+      await page.getByTestId("acc-draft").click();
+      await failNextWorker(page);
+      await page.getByTestId("solve-run").click();
+      await expect(page.getByRole("alert").filter({ hasText: "計算に失敗しました" })).toBeVisible();
+      await page.getByTestId("solve-run").click();
+      await expect(page.getByTestId("solve-result")).toBeVisible({ timeout: 60_000 });
+    });
   });
 
   test("practises a saved solve; a mistake there opens the solve at its position (REFACTOR_PLAN 5-10)", async ({ page }) => {
@@ -285,11 +369,7 @@ test.describe("when the preset ranges do not load", () => {
   test.use({ serviceWorkers: "block" });
 
   test("the field stays empty, without an error, and choosing the range again loads it", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => {
-      const text = [e.name, e.message].filter(Boolean).join(": ");
-      if (!reportsFailedLoad(text)) errors.push(text);
-    });
+    const errors = exceptionsOf(page);
     let cut = true;
     await page.route(/\/solutions\/.*\/chunk-/, (r) => (cut ? r.abort() : r.continue()));
     await page.goto("/solve/");

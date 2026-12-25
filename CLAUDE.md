@@ -30,6 +30,7 @@ npm run validate:data                            # 解データを触ったら
 npm run e2e                                      # 画面の動きを変えたら（ビルド込みで数分）
 npm run e2e:subpath                              # ルーティングや sw.js を触ったら
 npm run e2e:webkit                               # 同じ e2e を iPhone のブラウザのエンジンで（CI でも流れる。WebKit が要る）
+npm run monkey -- 300 7                          # 画面の状態の持ち方を変えたら。でたらめに押して壊れる所を探す（秒数、種。build の後で）
 
 cd solver
 cargo clippy --release --all-targets -- -D warnings

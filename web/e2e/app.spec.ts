@@ -1,5 +1,6 @@
 import { expect, test, Page } from "@playwright/test";
 import { setOffline } from "./network";
+import { atNoon } from "./ready";
 
 const SETTINGS_KEY = "tessera.settings.v1";
 
@@ -138,6 +139,7 @@ test.describe("study", () => {
 
 test.describe("practice", () => {
   test("answering shows the EV loss, grade and stores the attempt", async ({ page }) => {
+    await atNoon(page);
     await startPractice(page);
     await page.locator('[data-testid^="action-"]').first().click();
     const res = page.getByTestId("result");

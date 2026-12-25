@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { exceptionsOf } from "./network";
 
 // REFACTOR_PLAN 3-6: heads-up and 9-seat tables next to the 6-seat one. The table picker sits above the depth picker on Study and
 // Practice; an address or a record of the 6-seat table keeps opening the 6-seat table.
@@ -65,6 +66,28 @@ test.describe("table sizes", () => {
     });
   }
 
+  // The position was kept by its number while the solution under it changed: a number the other tree does not have
+  // ended in "something went wrong", one it has showed some other position for a moment.
+  test("Study changes the table from an opened position: the first decision of the other table", async ({ page }) => {
+    const crashes = exceptionsOf(page);
+    for (const [from, to, name] of [
+      ["#d=100&p=R2.5", "table-2", "ヘッズアップ キャッシュ · 100bb"],
+      ["#d=100&t=9&p=R2.5", "table-2", "ヘッズアップ キャッシュ · 100bb"],
+      ["#d=100&t=9&p=R2.5", "table-6", "6-max キャッシュ · 100bb"],
+    ]) {
+      await page.goto(`/study/${from}`);
+      await expect(page).toHaveURL(new RegExp(`${from.replace(".", "\\.")}$`));
+      await expect(page.locator(".cell")).toHaveCount(169);
+      await expect(page.locator("nav:has([aria-current=step]) li")).toHaveCount(3); // root, UTG's raise, who is to act
+      await page.getByTestId(to).click();
+      await expect(page.getByTestId("study-sub")).toContainText(name, { timeout: 15_000 });
+      await expect(page).toHaveURL(/&p=root$/);
+      await expect(page.locator(".cell")).toHaveCount(169);
+      await page.goto("/glossary/"); // (so that the next address opens the page anew)
+    }
+    expect(crashes).toEqual([]);
+  });
+
   test("Study and Practice open the heads-up table under its own name", async ({ page }) => {
     await page.goto("/study/");
     await page.waitForSelector(".cell");
@@ -119,5 +142,129 @@ test.describe("table sizes", () => {
     await page.goto("/practice/#seat=3&spot=rfi");
     await expect(page.getByTestId("table-6")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("seat-BTN")).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+// A table just chosen (or a depth, a game) can still be on its way when "start" is tapped: on a slow connection the drill
+// began with the solution chosen before, which was then changed under it (stacks of NaN, "something went wrong").
+test.describe("a solution that is slow to come, or does not", () => {
+  test.use({ serviceWorkers: "block" }); // (what a worker asks for, a test cannot hold back)
+
+  for (const tables of [1, 2]) {
+    test(`Practice at ${tables} table${tables > 1 ? "s" : ""}, started before the chosen solution is there, waits for it`, async ({ page }) => {
+      let arrive = () => {};
+      const arrived = new Promise<void>((done) => (arrive = done));
+      await page.route("**/solutions/cash9max-100bb/**", async (route) => {
+        await arrived;
+        await route.continue();
+      });
+      const crashes = exceptionsOf(page);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto("/practice/");
+      if (tables > 1) await page.getByTestId(`tables-${tables}`).click();
+      await page.getByTestId("table-9").click();
+      await page.getByTestId("start-practice").click();
+      await expect(page.getByTestId("start-practice")).toHaveCount(0);
+      await page.waitForTimeout(700); // (a question of the 6-seat table was here by now)
+      await expect(page.getByTestId("session")).toHaveCount(0);
+      arrive();
+      const session = page.getByTestId("session").first();
+      const answer = session.locator('[data-testid^="action-"]').first();
+      for (let i = 0; i < 3; i++) {
+        await expect(answer).toBeVisible({ timeout: 25_000 });
+        await expect(session.getByText("UTG+1", { exact: true })).toBeVisible();
+        await expect(session).not.toContainText("NaN");
+        await answer.click();
+        await session.getByTestId("next-hand").click();
+      }
+      expect(crashes).toEqual([]);
+    });
+  }
+
+  test("Study: an action tapped while another table is on its way is left behind with its table", async ({ page }) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((done) => (arrive = done));
+    await page.route("**/solutions/cash2max-100bb/**", async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    const crashes = exceptionsOf(page);
+    await page.goto("/study/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("table-2").click();
+    await page.getByTestId("next-2").click(); // UTG raises, still at the 6-seat table
+    await expect(page.getByTestId("study-pot")).toContainText("HJ");
+    arrive();
+    await expect(page.getByTestId("study-sub")).toContainText("ヘッズアップ キャッシュ · 100bb", { timeout: 15_000 });
+    await expect(page.getByTestId("study-pot")).toContainText("SB");
+    await expect(page).toHaveURL(/#d=100&t=2&p=root$/);
+    await expect(page.locator(".cell")).toHaveCount(169);
+    expect(crashes).toEqual([]);
+  });
+
+  // The picker said 40bb above the chart of 100bb, and nothing else told them apart but the small line of its name.
+  test("Study: a depth that cannot be loaded is not covered by the chart of the one before", async ({ page }) => {
+    await page.route("**/solutions/cash6max-40bb/**", (route) => route.abort());
+    await page.goto("/study/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("next-2").click(); // UTG raises
+    await expect(page.getByTestId("study-pot")).toContainText("HJ");
+    await page.getByTestId("depth-40").click();
+    const alert = page.getByRole("main").getByRole("alert");
+    await expect(alert).toContainText("読み込みに失敗しました");
+    await expect(page.locator(".cell")).toHaveCount(0);
+    // the depth before is there again, where it was left
+    await page.getByTestId("depth-100").click();
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await expect(page.getByTestId("study-pot")).toContainText("HJ");
+    await expect(alert).toHaveCount(0);
+    // a position of the depth that is missing, from a link: there once the connection is back
+    await page.goto("/study/#d=40&p=F-R2.5");
+    await expect(alert).toContainText("読み込みに失敗しました");
+    await expect(page.locator(".cell")).toHaveCount(0);
+    await page.unroute("**/solutions/cash6max-40bb/**");
+    await alert.getByRole("button", { name: "再試行" }).click();
+    await expect(page.getByTestId("study-sub")).toContainText("6-max キャッシュ · 40bb");
+    await expect(page.getByTestId("study-pot")).toContainText("CO");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await expect(page).toHaveURL(/#d=40&p=F-R2\.5$/);
+  });
+
+  test("Study: a flop that cannot be loaded says so in its place; another flop, and trying again, go on", async ({ page }) => {
+    await page.route("**/postflop/srp-btn-bb/1.bin.gz**", (route) => route.abort());
+    await page.goto("/study/postflop/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await page.getByTestId("flop-1").click();
+    const alert = page.getByRole("main").getByRole("alert");
+    await expect(alert).toContainText("読み込みに失敗しました");
+    await expect(page.locator(".cell")).toHaveCount(0);
+    await page.getByTestId("flop-2").click();
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await expect(alert).toHaveCount(0);
+    await page.getByTestId("flop-1").click();
+    await expect(alert).toContainText("読み込みに失敗しました");
+    await page.unroute("**/postflop/srp-btn-bb/1.bin.gz**");
+    await alert.getByRole("button", { name: "再試行" }).click();
+    await expect(page.locator(".cell")).toHaveCount(169);
+    await expect(page.getByTestId("flop-1")).toHaveAttribute("aria-selected", "true");
+  });
+
+  test("Practice says so when the chosen solution cannot be loaded; the menu is there, and trying again goes on", async ({ page }) => {
+    await page.route("**/solutions/cash9max-100bb/**", (route) => route.abort());
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/practice/");
+    await expect(page.getByTestId("start-practice")).toBeVisible();
+    await page.waitForLoadState("networkidle"); // the 6-seat solution is there
+    await page.getByTestId("table-9").click();
+    await page.getByTestId("start-practice").click();
+    const alert = page.getByRole("main").getByRole("alert");
+    await expect(alert).toContainText("読み込みに失敗しました");
+    await expect(page.getByTestId("session")).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible(); // (hidden while practising)
+    await page.unroute("**/solutions/cash9max-100bb/**");
+    await alert.getByRole("button", { name: "再試行" }).click();
+    await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 25_000 });
+    await expect(page.getByTestId("session").getByText("UTG+1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Primary" })).toBeHidden();
   });
 });

@@ -74,7 +74,13 @@ test.describe("saved practice setups", () => {
     }
 
     await page.getByTestId("finish").click();
-    await page.getByRole("button", { name: /^「ポストフロップ スポット · .+ · モノトーン」を消す$/ }).click();
+    // it asks first, and a second tap on the same place takes the question back
+    const remove = page.getByRole("button", { name: /^「ポストフロップ スポット · .+ · モノトーン」を消す$/ });
+    await remove.dblclick();
+    await expect(page.getByTestId("preset-start")).toBeVisible();
+    await expect(page.getByTestId("delete-yes")).toHaveCount(0);
+    await remove.click();
+    await page.getByTestId("delete-yes").click();
     await expect(page.getByTestId("presets")).toHaveCount(0);
     await page.reload();
     await expect(page.getByTestId("start-practice")).toBeVisible();

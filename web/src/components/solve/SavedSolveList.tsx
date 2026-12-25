@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { DeleteButton } from "@/components/DeleteButton";
 import { PlayingCard } from "@/components/PlayingCard";
 import { cardOf } from "@/lib/postflop/combos";
 import { fmtBB } from "@/lib/solution/tree";
@@ -41,9 +42,7 @@ export function SavedSolveList({ mine, onLoad, onDelete }: { mine: SavedSolve[];
                 <button type="button" onClick={() => onLoad(s)} className="min-h-tap rounded-control border border-line px-3.5 text-sm font-semibold">
                   {t("solve.reload")}
                 </button>
-                <button type="button" onClick={() => onDelete(s.id)} className="min-h-tap rounded-control px-3 text-sm text-muted">
-                  {t("solve.delete")}
-                </button>
+                <DeleteButton onDelete={() => onDelete(s.id)} className="min-h-tap rounded-control px-3 text-sm text-muted" />
               </div>
             </li>
           ))}

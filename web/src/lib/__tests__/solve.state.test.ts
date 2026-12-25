@@ -3,8 +3,8 @@ import { parseBoard } from "../postflop/combos";
 import { DEFAULT_SOLVE } from "../solve/config";
 import { loadDraft, saveDraft, SOLVE_DRAFT_SCHEMA } from "../solve/draft";
 import type { SolveDraft } from "../solve/draft";
-import { draftOf, formReducer, fullConfig, INITIAL_FORM, iterFor, TARGET } from "../solve/form";
-import type { FormAction, SolveForm } from "../solve/form";
+import { draftOf, formReducer, fullConfig, INITIAL_FORM, iterFor, sameQuestion, TARGET } from "../solve/form";
+import type { FormAction, FormPatch, SolveForm } from "../solve/form";
 import { INITIAL_RUN, isBusy, runReducer, savedSolveOf } from "../solve/run";
 import type { RunAction, SolveResult, SolveRun } from "../solve/run";
 import type { PfFlop } from "../postflop/decode";
@@ -109,10 +109,13 @@ describe("the draft in localStorage", () => {
   });
 });
 
+/** a run started with the inputs the screen begins with */
+const START = { type: "start", form: INITIAL_FORM } as const;
+
 describe("the run (useSolveRun)", () => {
   it("input → building → running → done", () => {
-    expect(phases({ type: "start" }, { type: "built", nodes: 27 }, { type: "finished", result: result(5) })).toEqual(["building", "running", "done"]);
-    const s = runOf({ type: "start" }, { type: "built", nodes: 27 }, { type: "progress", progress: { done: 10, total: 300, exploit: -1 } });
+    expect(phases(START, { type: "built", nodes: 27 }, { type: "finished", result: result(5) })).toEqual(["building", "running", "done"]);
+    const s = runOf(START, { type: "built", nodes: 27 }, { type: "progress", progress: { done: 10, total: 300, exploit: -1 } });
     expect(s).toMatchObject({ phase: "running", nodes: 27, progress: { done: 10 }, lastExploit: null });
     expect(isBusy(s.phase)).toBe(true);
     const p = runReducer(s, { type: "progress", progress: { done: 60, total: 300, exploit: 2.5 } });
@@ -123,24 +126,24 @@ describe("the run (useSolveRun)", () => {
   });
 
   it("a cancelled run is done, with a stopped result", () => {
-    const s = runOf({ type: "start" }, { type: "built", nodes: 27 }, { type: "finished", result: result(5, 3, true) });
+    const s = runOf(START, { type: "built", nodes: 27 }, { type: "finished", result: result(5, 3, true) });
     expect(s.phase).toBe("done");
     expect(s.result!.stopped).toBe(true);
   });
 
   it("an error while building or running goes back to the inputs with the message", () => {
-    expect(phases({ type: "start" }, { type: "failed", error: "x" })).toEqual(["building", "idle"]);
-    expect(runOf({ type: "start" }, { type: "built", nodes: 3 }, { type: "failed", error: "boom" })).toMatchObject({ phase: "idle", error: "boom", result: null });
+    expect(phases(START, { type: "failed", error: "x" })).toEqual(["building", "idle"]);
+    expect(runOf(START, { type: "built", nodes: 3 }, { type: "failed", error: "boom" })).toMatchObject({ phase: "idle", error: "boom", result: null });
   });
 
   it("a new run clears the previous result, its locks, error, note and saved id", () => {
-    const before: SolveRun = { ...runOf({ type: "start" }, { type: "built", nodes: 3 }, { type: "finished", result: result(5) }, { type: "lock", tree: 101, seat: "BB" }, { type: "saved", id: "s1", note: "ok" }), error: "old" };
+    const before: SolveRun = { ...runOf(START, { type: "built", nodes: 3 }, { type: "finished", result: result(5) }, { type: "lock", tree: 101, seat: "BB" }, { type: "saved", id: "s1", note: "ok" }), error: "old" };
     expect(before.locks.size).toBe(1);
-    expect(runReducer(before, { type: "start" })).toMatchObject({ phase: "building", result: null, error: null, note: "", savedId: null, progress: null, lastExploit: null, locks: new Map() });
+    expect(runReducer(before, START)).toMatchObject({ phase: "building", result: null, error: null, note: "", savedId: null, progress: null, lastExploit: null, locks: new Map() });
   });
 
   it("node lock: done → locking → done, on the locked node when it is still exported; the result is no longer saved", () => {
-    const done = runOf({ type: "start" }, { type: "built", nodes: 3 }, { type: "finished", result: result(5) }, { type: "saved", id: "s1", note: "ok" }, { type: "view", node: 3 });
+    const done = runOf(START, { type: "built", nodes: 3 }, { type: "finished", result: result(5) }, { type: "saved", id: "s1", note: "ok" }, { type: "view", node: 3 });
     expect(phases({ type: "lockStart" })).toEqual(["locking"]);
     let s = runReducer(done, { type: "lockStart" });
     expect(s).toMatchObject({ phase: "locking", progress: null, error: null });
@@ -157,15 +160,34 @@ describe("the run (useSolveRun)", () => {
   });
 
   it("a failed lock keeps the result and reports the error", () => {
-    const done = runOf({ type: "start" }, { type: "built", nodes: 3 }, { type: "finished", result: result(5) });
+    const done = runOf(START, { type: "built", nodes: 3 }, { type: "finished", result: result(5) });
     const s = runReducer(runReducer(done, { type: "lockStart" }), { type: "lockEnd", error: "lock rejected" });
     expect(s).toMatchObject({ phase: "done", error: "lock rejected" });
     expect(s.result).toBe(done.result);
   });
 
   it("opening a saved solve goes back to the inputs under its id", () => {
-    const done = runOf({ type: "start" }, { type: "built", nodes: 3 }, { type: "finished", result: result(5) });
+    const done = runOf(START, { type: "built", nodes: 3 }, { type: "finished", result: result(5) });
     expect(runReducer(done, { type: "reset", savedId: "s9" })).toMatchObject({ phase: "idle", result: null, savedId: "s9" });
+  });
+
+  it("a result keeps the inputs its run was started with, through node locks, until the next run", () => {
+    const first = form({ type: "set", patch: { board: parseBoard("Ks 7d 2c 9h 3s"), pot: "10" } });
+    const next = form({ type: "set", patch: { board: parseBoard("Ah Kd 5c 4h 2s"), pot: "40" } });
+    const done = runOf({ type: "start", form: first }, { type: "built", nodes: 3 }, { type: "finished", result: result(5) });
+    expect(done.form).toBe(first);
+    const locked = runReducer(runReducer(done, { type: "lockStart" }), { type: "relocked", result: result(6), keepNode: 0 });
+    expect(locked.form).toBe(first);
+    expect(runReducer(locked, { type: "start", form: next }).form).toBe(next);
+  });
+
+  it("the question to the solver is the board, the ranges, the pot, the stack and the sizes; not the accuracy or the names", () => {
+    const f = form({ type: "set", patch: { oopText: "QQ", ipText: "AA" } });
+    const same = (patch: FormPatch) => sameQuestion(f, formReducer(f, { type: "set", patch }));
+    expect(same({})).toBe(true);
+    expect(same({ title: "x", oopName: "SB", iterations: 900, target: 0.3 })).toBe(true);
+    expect(same({ pot: "5.50" })).toBe(true); // the same number, typed another way
+    for (const patch of [{ board: parseBoard("Ks 7d 2d") }, { oopText: "QQ+" }, { ipText: "KK" }, { pot: "6" }, { stack: "50" }, { cfg: { ...DEFAULT_SOLVE, allowAllin: false } }] satisfies FormPatch[]) expect(same(patch), JSON.stringify(patch)).toBe(false);
   });
 
   it("a result is saved with the inputs it was solved from, named after the board without a name", () => {

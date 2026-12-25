@@ -3,6 +3,7 @@ import { useReducedMotion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { ActionBar, BarAction } from "@/components/ActionBar";
 import { PokerTable } from "@/components/PokerTable";
+import type { LastAction } from "@/components/PokerTable";
 import { GridAction, preflopGridActions } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
 import { PendingStep, shortcutFor } from "@/lib/practice/engine";
@@ -36,6 +37,8 @@ export interface TableSlot {
 }
 
 const STEP_MS = 520;
+/** the room of the table while a question is open (globals.css .play-table): 7/8 as tall as wide, 16rem at least */
+const TABLE_ROOM = "play-table w-full [--least:16rem] [--tall:0.875]";
 
 /** glossary entries shown with the explanation of a preflop question */
 const SPOT_TERM: Partial<Record<SpotType, string>> = { rfi: "rfi", limp: "limp", vsOpen: "3bet", squeeze: "squeeze", vs3bet: "4bet", vsSqueeze: "squeeze", vs4bet: "4bet", vs5bet: "4bet" };
@@ -87,16 +90,17 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
     return shown === 0 ? round.startState : round.queue[shown - 1].after;
   }, [round, shown, phase, answer, m]);
   const lastAction = useMemo(() => {
-    const out: (string | null)[] = [null, null, null, null, null, null];
+    const out: (LastAction | null)[] = [null, null, null, null, null, null];
     if (!round) return out;
     for (let i = 0; i < Math.min(shown, round.queue.length); i++) {
       const s = round.queue[i];
-      out[s.actor] = actionLabel(s.action, s.actor, s.before, t) + (s.action.kind >= ActionKind.Raise ? ` ${fmtBB(s.action.to)}` : s.action.kind === ActionKind.Call && s.before.level > 0 ? ` ${fmtBB(s.action.to)}` : "");
+      const amount = s.action.kind >= ActionKind.Raise || (s.action.kind === ActionKind.Call && s.before.level > 0);
+      out[s.actor] = { name: actionLabel(s.action, s.actor, s.before, t), amount: amount ? fmtBB(s.action.to) : undefined };
     }
     if (phase === "answered" && answer && round.q) {
       const meta = m.nodes[round.q.nodeId];
       const a = meta.actions[answer.action];
-      out[meta.actor] = actionLabel(a, meta.actor, answer.before, t) + (a.kind >= ActionKind.Raise ? ` ${fmtBB(a.to)}` : "");
+      out[meta.actor] = { name: actionLabel(a, meta.actor, answer.before, t), amount: a.kind >= ActionKind.Raise ? fmtBB(a.to) : undefined };
     }
     return out;
   }, [round, shown, phase, answer, m, t]);
@@ -149,7 +153,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
   const toCall = round?.q ? Math.max(0, stateAt(m, round.q.nodeId).cur - stateAt(m, round.q.nodeId).inv[round.heroSeat]) : 0;
 
   return (
-    <div className={`mx-auto flex max-w-md flex-col gap-3 ${slot ? "w-full" : "min-h-[calc(100dvh-2rem)]"}`} data-phase={phase} data-testid="session">
+    <div className={`mx-auto flex w-full max-w-md flex-col gap-3 ${slot ? "" : "play flex-1"}`} data-phase={phase} data-testid="session">
       {/* top bar (with several tables, the screen around them has it) */}
       {!slot && <SessionTopBar results={results} onFinish={ses.finish} />}
       {!slot && config.title && (
@@ -165,9 +169,9 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
       {phase === "failed" ? (
         <DrillFailed onRetry={ses.next} />
       ) : phase === "loading" || !round ? (
-        <Skeleton className="mx-auto aspect-[4/3.1] w-full max-w-md rounded-[2.8rem]" />
+        <Skeleton className={`rounded-[2.8rem] ${slot ? "aspect-[4/3.5] w-full" : TABLE_ROOM}`} />
       ) : (
-        <div className={answered ? "mx-auto w-full max-w-[17rem]" : "w-full"}>
+        <div className={answered ? "mx-auto w-full max-w-[17rem]" : slot ? "w-full" : TABLE_ROOM}>
           <PokerTable
             seats={m.players}
             hero={round.heroSeat}
@@ -178,12 +182,13 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
             heroCards={round.cards}
             potLabel={potLabel}
             small={Boolean(answered)}
+            fill={!answered && !slot}
           />
         </div>
       )}
 
       {/* bottom area */}
-      <div className="mt-auto space-y-2.5 pb-1">
+      <div className={`mt-auto space-y-2.5 pb-1 ${answered || phase === "handEnd" ? "" : "play-answers"}`}>
         {phase === "animating" && round && shown < round.queue.length && (
           <p className="text-center text-sm font-semibold text-muted" role="status">
             {t("practice.opponentActs", { p: m.players[round.queue[shown].actor] })}

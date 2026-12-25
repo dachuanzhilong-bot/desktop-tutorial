@@ -43,13 +43,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isActive = (href: string, also: string[] = []) => (href === "/" ? path === "/" : [href, ...also].some((h) => path.startsWith(h.replace(/\/$/, ""))));
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-3xl flex-col lg:max-w-7xl lg:flex-row">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
+    <div className="mx-auto flex min-h-dvh max-w-3xl flex-col pt-(--safe-t) lg:max-w-7xl lg:flex-row">
+      <div aria-hidden className="status-bar" data-testid="status-bar" />
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-[calc(0.5rem+var(--safe-t))] focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
         {t("common.skipToContent")}
       </a>
-      <main id="main" className={`min-w-0 flex-1 px-4 pt-4 sm:pt-6 lg:px-8 lg:pb-10 ${immersive ? "pb-6" : "pb-28"}`} data-ready={ready}>
+      {/* while practising, the screen of a question takes all the height there is (globals.css .play) */}
+      <main
+        id="main"
+        className={`min-w-0 flex-1 px-4 sm:pt-6 lg:px-8 ${immersive ? "flex flex-col pb-[max(1.5rem,var(--safe-b))] pt-4 low:pb-[max(0.5rem,var(--safe-b))] low:pt-2" : "pb-[calc(7rem+var(--safe-b))] pt-4 lg:pb-10"}`}
+        data-ready={ready}
+      >
         {/* readable width on large screens; the Study chart uses the full width for its two columns */}
-        <div className={path === "/study/" ? "" : "mx-auto w-full max-w-3xl"}>
+        <div className={`${path === "/study/" ? "" : "mx-auto w-full max-w-3xl"} ${immersive ? "flex flex-1 flex-col" : ""}`}>
           <OfflineBanner />
           <SaveBanner />
           <UpdateBanner />
@@ -59,7 +65,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav
         aria-label="Primary"
         hidden={immersive}
-        className="safe-b fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 backdrop-blur lg:sticky lg:top-0 lg:order-first lg:h-dvh lg:w-52 lg:shrink-0 lg:border-r lg:border-t-0 lg:bg-transparent lg:pt-6 lg:backdrop-blur-none"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-surface/95 pb-(--safe-b) pl-(--safe-l) pr-(--safe-r) backdrop-blur lg:sticky lg:top-(--safe-t) lg:order-first lg:h-[calc(100dvh-var(--safe-t))] lg:w-52 lg:px-0 lg:shrink-0 lg:border-r lg:border-t-0 lg:bg-transparent lg:pt-6 lg:backdrop-blur-none"
       >
         <ul className="mx-auto flex max-w-3xl lg:flex-col lg:gap-1 lg:px-3">
           {NAV.map(({ href, key, Icon, also }) => {

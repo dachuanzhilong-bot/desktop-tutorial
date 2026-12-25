@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
-import { setOffline, smallFlop } from "./network";
+import { exceptionsOf, failNextWorker, setOffline, smallFlop } from "./network";
 
 /**
  * REFACTOR_PLAN 3-3-6: the river of a `TSP1` v3 flop is solved on the device. The first test hands the browser a small v3
@@ -154,4 +154,93 @@ test("the practice drill plays a hand of a v3 flop on to the river", async ({ pa
   await page.getByTestId("start-practice").click();
   await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("post-table").getByLabel("board").first().locator("[role=img]")).toHaveCount(5);
+});
+
+test.describe("a river that takes its time", () => {
+  test.use({ serviceWorkers: "block" }); // `page.route` does not see what a service worker asks for
+
+  /** the rivers this browser has solved and kept (lib/postflop/riverStore.ts) */
+  const solvedRivers = (page: Page) =>
+    page.evaluate(
+      () =>
+        new Promise<number>((resolve, reject) => {
+          const open = indexedDB.open("tessera-river");
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const db = open.result;
+            if (!db.objectStoreNames.contains("rivers")) return resolve(0);
+            const count = db.transaction("rivers").objectStore("rivers").count();
+            count.onsuccess = () => (db.close(), resolve(count.result));
+            count.onerror = () => reject(count.error);
+          };
+        }),
+    );
+
+  // Its first decision was opened as soon as it was solved, whatever was on screen by then: a node number of the flop it
+  // belongs to, in another flop.
+  test("solved after another flop was chosen, it leaves that flop where it is, and is kept", async ({ page, context }) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((done) => (arrive = done));
+    await page.route("**/wasm/**", async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    const crashes = exceptionsOf(page);
+    await smallFlop(context);
+    await page.goto("/study/postflop/");
+    await toRiverStart(page);
+    await riverCard(page).click();
+    await expect(page.getByTestId("river-busy")).toBeVisible();
+
+    const board = page.getByLabel("board").first().locator("[role=img]");
+    await page.getByTestId("flop-1").click();
+    await expect(board).toHaveCount(3);
+    await expect(page.locator(".cell")).toHaveCount(169);
+    arrive();
+    await expect.poll(() => solvedRivers(page), { timeout: 30_000 }).toBe(1);
+    await page.waitForTimeout(500); // (what follows the solve on the screen, if anything does)
+    await expect(board).toHaveCount(3);
+    await expect(page.getByTestId("pf-actor")).toContainText("BB");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    expect(crashes).toEqual([]);
+
+    // back at the first flop: the river is there, nothing is solved again
+    await page.getByTestId("flop-0").click();
+    await toRiverStart(page);
+    await riverCard(page).click();
+    await expect(page.getByTestId("river-status")).toHaveAttribute("data-source", "memory");
+    await expect(board).toHaveCount(5);
+  });
+});
+
+// The page went on asking a worker that had never started, which answers nothing: the next flop was loading, and the river
+// being solved, for ever.
+test.describe("a worker whose script did not arrive", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("the flop is opened without it, and so are the next ones", async ({ page }) => {
+    const board = page.getByLabel("board").first().locator("[role=img]");
+    await failNextWorker(page);
+    await page.goto("/study/postflop/");
+    for (const flop of [0, 1, 2]) {
+      const button = page.getByTestId(`flop-${flop}`);
+      await button.click();
+      const cards = (await button.textContent())!.replace(/[♠♥♦♣]/g, "").split(", "); // "A of spades", …
+      expect(cards).toHaveLength(3);
+      for (const [i, card] of cards.entries()) await expect(board.nth(i)).toHaveAccessibleName(card);
+      await expect(page.locator(".cell")).toHaveCount(169);
+    }
+  });
+
+  test("the river is solved by the next one", async ({ page, context }) => {
+    await smallFlop(context);
+    await page.goto("/study/postflop/");
+    await expect(page.locator(".cell")).toHaveCount(169);
+    const failed = page.waitForEvent("requestfailed", (r) => /turbopack-worker/.test(r.url()));
+    await failNextWorker(page);
+    await toRiverStart(page); // (the solver is started here, before a card is chosen)
+    await failed;
+    await riverCard(page).click();
+    await expect(page.getByTestId("river-status")).toHaveAttribute("data-source", "solved");
+  });
 });

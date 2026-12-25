@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator } from "@playwright/test";
+import { atNoon } from "./ready";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -312,6 +313,7 @@ test.describe("aggregate report", () => {
 
 test.describe("postflop practice", () => {
   test("spot drill: pick a postflop spot, answer and see the EV loss", async ({ page }) => {
+    await atNoon(page);
     await page.goto("/practice/");
     await page.getByTestId("mode-postSpot").click();
     await page.getByTestId("start-practice").click();

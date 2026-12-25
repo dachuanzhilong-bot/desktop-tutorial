@@ -77,6 +77,12 @@ export const boardsTo = (flop: PfFlop, id: number): number => chancesBefore(flop
  */
 export const lineReach = (flop: PfFlop, id: number): number => Math.min(1, chancesBefore(flop, id).reduce((r, n) => (r * dealt(n) * live(n)) / (live(n) - 4), flop.nodes[id].reach));
 
+/**
+ * The text about the cards a solution was worked out over: all of them (the shipped flops), a sample of them (a flop or a
+ * turn solved on the Solve screen), or null where none was to come (a river solved there).
+ */
+export const cardsNote = (flop: PfFlop) => (flop.version === 3 ? "pf.approxAll" : flop.board.length < 5 ? "pf.approx" : null);
+
 export interface EdgeLabel {
   /** i18n-free key: fold | check | call | bet | raise | allin */
   key: "fold" | "check" | "call" | "bet" | "raise" | "allin";

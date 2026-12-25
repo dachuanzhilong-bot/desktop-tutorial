@@ -141,6 +141,30 @@ describe("river solved on the device (3-3-6)", () => {
     expect(Buffer.from(bytes).equals(Buffer.from(riverBytes))).toBe(true);
   }, 60_000);
 
+  it("solves on a new worker after one that failed, whether it failed before the river was asked for or while it was solved", async () => {
+    const f = v3();
+    const good = await connectWorker();
+    const started: ("silent" | "good")[] = [];
+    // a worker whose script does not arrive: `error` once, then silence
+    const silent = () => {
+      const w = { onmessage: null, onerror: null as ((e: { message?: string }) => void) | null, postMessage: () => {}, terminate: () => {} };
+      setTimeout(() => w.onerror!({}));
+      return w as unknown as Worker;
+    };
+    const next: ("silent" | "good")[] = ["silent", "silent", "good"];
+    const backend = rpcRiverBackend(() => {
+      const kind = next.shift()!;
+      started.push(kind);
+      return new SolverRpc(kind === "good" ? good : silent());
+    });
+    const layer = new RiverLayer(backend, memoryStore(), 30);
+    layer.warm();
+    await new Promise((done) => setTimeout(done, 5)); // the first one has failed, nobody was waiting for it
+    await expect(layer.open(f, want.riverStart, want.card)).rejects.toThrow("worker error");
+    expect((await layer.open(f, want.riverStart, want.card)).source).toBe("solved");
+    expect(started).toEqual(["silent", "silent", "good"]);
+  }, 60_000);
+
   it("grafts the river under its river start, in the flop's terms", () => {
     const f = v3();
     const river = decodeFlop(riverBytes);

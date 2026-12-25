@@ -2,6 +2,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { HandPanel, FreqBars } from "@/components/HandPanel";
 import { LineBar } from "@/components/LineBar";
+import { LoadFailed } from "@/components/LoadFailed";
 import { DepthPicker } from "@/components/DepthPicker";
 import { StudyTabs } from "@/components/StudyTabs";
 import { ActionLegend, GridAction, RangeGrid, GridMode, preflopGridActions } from "@/components/RangeGrid";
@@ -31,7 +32,7 @@ import { chartModel } from "@/lib/study/chartImage";
 import { barItemStyle, barLayout, barProps } from "@/lib/util/barLayout";
 import { parsePreflopHash, preflopHash, preflopLink, preflopTarget } from "@/lib/study/links";
 import type { PreflopTarget } from "@/lib/study/links";
-import { preflopKey, ROOT_KEY } from "@/lib/solution/positionKey";
+import { preflopKey } from "@/lib/solution/positionKey";
 import { ChartExport } from "@/components/ChartExport";
 import { SaveButton } from "@/components/SaveButton";
 import { ShareButton } from "@/components/ShareButton";
@@ -72,7 +73,10 @@ function replaceHash(hash: string) {
 function Study({ store }: { store: SolutionStore }) {
   const { t, settings } = useSettings();
   const m = store.manifest;
-  const [nodeId, setNodeId] = useState(0);
+  // A node number means something only in its own solution: until the effect below has found the position in another one,
+  // that one is shown from its first decision.
+  const [at, setAt] = useState({ solution: m.id, node: 0 });
+  const nodeId = at.solution === m.id ? at.node : 0;
   const [mode, setMode] = useState<GridMode>("strategy");
   // the tab highlight updates at once; the 169 cells follow in the background (keeps taps under ~100 ms on slow phones)
   const gridMode = useDeferredValue(mode);
@@ -85,7 +89,7 @@ function Study({ store }: { store: SolutionStore }) {
   // deep link: #d=40&p=F-F-R2.5 (depth, position key; lib/study/links.ts; `t=9` for a table other than 6 seats,
   // `g=mtt` for a tournament). The key is looked up in the loaded solution — a position it does not have opens the root. Another table or depth starts at
   // that position once its solution has loaded.
-  const { depth, players, game, setDepth, setTable } = useSolutionStore();
+  const { depth, players, game, setDepth, setTable, error: missing, retry } = useSolutionStore();
   const depthRef = useLatest(depth);
   const playersRef = useLatest(players);
   const gameRef = useLatest(game);
@@ -113,7 +117,7 @@ function Study({ store }: { store: SolutionStore }) {
         setDepth(d);
       } else {
         const node = preflopTarget(manifest.current, want);
-        if (node !== null) setNodeId(node);
+        if (node !== null) setAt({ solution: manifest.current.id, node });
         if (want.hand !== null) setSelected(want.hand);
       }
     };
@@ -123,7 +127,7 @@ function Study({ store }: { store: SolutionStore }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // the position being shown, as its key: what the address bar and a saved position hold (never the node number)
-  const pos = useMemo(() => (m.nodes[nodeId] ? preflopKey(m, nodeId) : ROOT_KEY), [m, nodeId]);
+  const pos = useMemo(() => preflopKey(m, nodeId), [m, nodeId]);
   const shownGame = gameOfId(m.id);
   const shownId = useRef<string | null>(null);
   useEffect(() => {
@@ -132,10 +136,10 @@ function Study({ store }: { store: SolutionStore }) {
     const w = wanted.current;
     if (w && (w.depth === null || w.depth === m.stack) && (w.players === null || w.players === m.players.length) && (w.game === null || w.game === shownGame)) {
       wanted.current = null;
-      setNodeId(preflopTarget(manifest.current, w) ?? 0);
+      setAt({ solution: m.id, node: preflopTarget(manifest.current, w) ?? 0 });
       setSelected(w.hand);
     } else if (!first) {
-      setNodeId(0);
+      setAt({ solution: m.id, node: 0 });
       setSelected(null);
       setBlocker(null);
     }
@@ -169,10 +173,10 @@ function Study({ store }: { store: SolutionStore }) {
 
   const go = useCallback((id: number) => {
     haptic.tap();
-    setNodeId(id);
+    setAt({ solution: m.id, node: id });
     setSelected(null);
     setPeek(null);
-  }, []);
+  }, [m.id]);
 
   const mix = useMemo(() => (sol ? actionMix(sol) : []), [sol]);
   const combos = useMemo(() => (sol ? actionCombos(sol) : []), [sol]);
@@ -222,6 +226,8 @@ function Study({ store }: { store: SolutionStore }) {
       settings.labels,
     );
   const chartFile = `tessera-${shownGame === "mtt" ? "mtt-" : ""}${table}max-${m.stack}bb-${pos.replace(/[^A-Za-z0-9.-]+/g, "_") || "root"}.png`;
+  // the chart before it would be read as the one that is selected (it is there again when it is chosen again)
+  if (missing) return <LoadFailed reason={missing} onRetry={retry} />;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -328,7 +334,7 @@ function Study({ store }: { store: SolutionStore }) {
       <ChartExport model={chart} fileName={chartFile} />
 
       </div>
-      <div className="space-y-4 lg:sticky lg:top-4">
+      <div className="space-y-4 lg:sticky lg:top-[calc(1rem+var(--safe-t))]">
       {/* hand details */}
       {sol && selected !== null ? (
         <HandPanel sol={sol} h={selected} actions={actions} />

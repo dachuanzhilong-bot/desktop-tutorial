@@ -48,6 +48,10 @@ export class IcmClient {
     this.rpc.cancel();
   }
 
+  get ended() {
+    return this.rpc.ended;
+  }
+
   terminate() {
     this.rpc.terminate();
   }

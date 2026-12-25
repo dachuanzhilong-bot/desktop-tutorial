@@ -24,7 +24,9 @@ test.describe("analyze", () => {
     await expect(first).toContainText("大ミス");
     await expect(first).toContainText("BTN");
 
-    // importing the same file again adds nothing
+    // importing the same file again adds nothing (a browser tells of the same file only when the field is empty again: a
+    // file that has grown while playing was not read a second time)
+    await expect(page.getByTestId("hh-file")).toHaveValue("");
     await page.getByTestId("hh-file").setInputFiles(FILE);
     await expect(page.getByTestId("hh-report")).toContainText("新規 0");
     await expect(page.getByTestId("hh-report")).toContainText("取り込み済み 2");

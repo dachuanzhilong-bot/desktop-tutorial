@@ -83,8 +83,9 @@ export default function PracticePage() {
   const source = useMemo(() => (solve ? solveSource(solve) : undefined), [solve]);
   /** a saved preflop setup waiting for the solution it was saved with */
   const [pendingPreset, setPendingPreset] = useState<{ solution: string; config: PracticeConfig } | null>(null);
-  const { setSolution, setTable } = useSolutionStore();
-  useImmersive(config !== null);
+  const { setSolution, setTable, chosen } = useSolutionStore();
+  // (while the solution of a pre-flop drill is loading, or cannot be loaded, the menu stays)
+  useImmersive(config !== null && (config.type === "post" || chosen !== null));
   useEffect(() => {
     // the URL hash (presets, question lists from Analyze) is only known in the browser, after hydration
     const preset = parseHash();
@@ -131,10 +132,27 @@ export default function PracticePage() {
   if (!config && !pending && !pendingPreset && !shown.set)
     return <Setup key={presetKey(shown)} initial={shown.filter} initialMode={shown.mode} initialScenario={shown.scenario} initialFlop={shown.flop} solve={shown.solve && solve?.id === shown.solve ? solve : null} onStart={(c) => setConfig(c)} onReview={(s) => { setSolution(s.solution); setPending(s); }} onPreset={startPreset} />;
 
+  // every practice animation follows the OS "reduce motion" setting
+  if (config?.type === "post")
+    return (
+      <MotionConfig reducedMotion="user">
+        <PostSession
+          key={run}
+          config={config.config}
+          repo={getRepo()}
+          source={source && config.config.scenario === source.scenario.id ? source : undefined}
+          onExit={() => {
+            setConfig(null);
+            setRun((r) => r + 1);
+          }}
+        />
+      </MotionConfig>
+    );
+
   return (
-    // every practice animation follows the OS "reduce motion" setting
     <MotionConfig reducedMotion="user">
-    <SolutionGate grid={false}>
+    {/* the drill keeps the solution it begins with: a table chosen just before "start" is waited for */}
+    <SolutionGate grid={false} chosen>
       {(store) =>
         config?.type === "pre" && (config.tables ?? 1) > 1 ? (
           <MultiSession
@@ -158,17 +176,6 @@ export default function PracticePage() {
               setConfig({ type: "post", config: c });
               setRun((r) => r + 1);
             } : undefined}
-            onExit={() => {
-              setConfig(null);
-              setRun((r) => r + 1);
-            }}
-          />
-        ) : config?.type === "post" ? (
-          <PostSession
-            key={run}
-            config={config.config}
-            repo={getRepo()}
-            source={source && config.config.scenario === source.scenario.id ? source : undefined}
             onExit={() => {
               setConfig(null);
               setRun((r) => r + 1);

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { connectWorker, PUBLIC, startWorker } from "./workerHelper";
 import { SolverClient, SolverRpc } from "../solve/client";
 import { DEFAULT_SOLVE, buildConfig, solverRanges } from "../solve/config";
@@ -98,5 +98,21 @@ describe("solver worker protocol", () => {
     };
     const rpc = new SolverRpc(worker as unknown as Worker);
     await expect(rpc.call({ type: "init" })).rejects.toThrow(/unexpected reply destroy-done \(expected ready\)/);
+  });
+
+  it("a worker that has ended answers nothing: what waits for it is refused, and so is what is asked later", async () => {
+    // (a worker whose script does not arrive: `error` once, then silence)
+    const worker = { onmessage: null, onerror: null as ((e: { message?: string }) => void) | null, postMessage: vi.fn(), terminate: vi.fn() };
+    const rpc = new SolverRpc(worker as unknown as Worker);
+    const first = rpc.call({ type: "init" });
+    worker.onerror!({});
+    await expect(first).rejects.toThrow("worker error");
+    await expect(rpc.call({ type: "init" })).rejects.toThrow("worker error");
+
+    const other = new SolverRpc({ ...worker } as unknown as Worker);
+    const waiting = other.call({ type: "init" });
+    other.terminate();
+    await expect(waiting).rejects.toThrow("terminated");
+    await expect(other.call({ type: "init" })).rejects.toThrow("terminated");
   });
 });

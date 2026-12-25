@@ -194,7 +194,7 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     expect(Math.abs(p.betY - p.y)).toBeLessThanOrEqual(6); // at the height of the box
   });
 
-  it.each([2, 9])("%i seats: one spot per seat, the hero at the bottom centre, the others clockwise and evenly spaced", (n) => {
+  it.each([2, 8, 9, 10])("%i seats: one spot per seat, the hero at the bottom centre, the others clockwise and (but for 9 seats) evenly spaced", (n) => {
     const layout = tableLayout(n);
     expect(layout).toHaveLength(n);
     expect(layout[0].x).toBeCloseTo(50);
@@ -202,17 +202,61 @@ describe("table layout (components/PokerTable.tsx): seats from their number, the
     const angles = layout.map((p) => Math.atan2((p.y - 44) / 33, (p.x - 50) / 41));
     for (let k = 1; k < n; k++) {
       const step = (((angles[k] - angles[k - 1]) * 180) / Math.PI + 360) % 360;
-      expect(step).toBeCloseTo(360 / n);
+      // 9 seats have spots of their own (next tests): clockwise, and none far from the even step of 40 degrees
+      if (n === 9) expect(Math.abs(step - 40), `seat ${k}: ${step}`).toBeLessThan(30);
+      else expect(step).toBeCloseTo(360 / n);
     }
     // no two seats on the same spot
     expect(new Set(layout.map((p) => `${p.x.toFixed(3)},${p.y.toFixed(3)}`)).size).toBe(n);
   });
 
+  it("9 seats: the two sides mirror each other", () => {
+    const layout = tableLayout(9);
+    for (let k = 1; k < 9; k++) expect([layout[9 - k].x, layout[9 - k].y, layout[9 - k].betX, layout[9 - k].betY]).toEqual([100 - layout[k].x, layout[k].y, 100 - layout[k].betX, layout[k].betY]);
+  });
+
+  /**
+   * What a table of 9 draws, in px as components/PokerTable.tsx does (its compact sizes): each seat its card backs, its box
+   * and perhaps its last action, centred on its spot one above the other; the hero the hole cards instead of the backs; the
+   * chips on their own spots; the pot in the middle.
+   */
+  it.each([
+    ["an iPhone SE in Safari", 343, 267],
+    ["iPhones 375px wide", 343, 300],
+    ["iPhones 393px wide", 361, 316],
+    ["phones 360px wide", 328, 287],
+  ])("9 seats on %s (a table of %i x %i): no box, card, last action or chips lie over another", (_, w, h) => {
+    type Box = { what: string; l: number; t: number; r: number; b: number };
+    const box = (what: string, cx: number, t: number, bw: number, bh: number): Box => ({ what, l: cx - bw / 2, r: cx + bw / 2, t, b: t + bh });
+    const seat = (k: number, said: boolean): Box[] => {
+      const p = tableLayout(9)[k];
+      const cx = (p.x / 100) * w;
+      const cards = k ? { w: 42, h: 28, gap: 2 } : { w: 87, h: 59, gap: 4 };
+      const height = cards.h + cards.gap + 32 + (said ? 17 : 0);
+      const t = (p.y / 100) * h - height / 2;
+      const name = cards.h + cards.gap;
+      return [box(`cards of ${k}`, cx, t, cards.w, cards.h), box(`box of ${k}`, cx, t + name, 50, 32), ...(said ? [box(`last action of ${k}`, cx, t + name + 35.5, 52, 12)] : [])];
+    };
+    const chips = tableLayout(9).map((p, k) => box(`chips of ${k}`, (p.betX / 100) * w, (p.betY / 100) * h - 10, 50, 20));
+    const pot = box("pot", w / 2, 0.4 * h - 21, 52, 42);
+    const over = (a: Box, b: Box) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 2 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 2;
+    const faults = new Set<string>();
+    const check = (as: Box[], bs: Box[]) => as.forEach((a) => bs.forEach((b) => over(a, b) && faults.add(`${a.what} / ${b.what}`)));
+    for (let k = 0; k < 9; k++)
+      for (const said of [false, true]) {
+        for (let j = k + 1; j < 9; j++) for (const saidToo of [false, true]) check(seat(k, said), seat(j, saidToo));
+        check(seat(k, said), [...chips, pot]);
+        for (const b of seat(k, said).filter((x) => !x.what.startsWith("cards"))) if (b.l < 0 || b.r > w || b.b > h) faults.add(`${b.what} leaves the table`);
+      }
+    chips.forEach((c, k) => check([c], [...chips.slice(k + 1), pot]));
+    expect([...faults]).toEqual([]);
+  });
+
   it("9 seats: the hero's chips sit between the hole cards and the pot, away from every other seat", () => {
     const layout = tableLayout(9);
-    expect([layout[0].betX, layout[0].betY]).toEqual([50, 55]);
-    // beside the hole cards (where 6 seats put them) is where the seat after the hero sits at 9 seats
-    expect(Math.hypot(layout[8].x - 72, layout[8].y - 62)).toBeLessThan(10);
+    expect([layout[0].betX, layout[0].betY]).toEqual([50, 52.5]);
+    // beside the hole cards (where 6 seats put them) is where the chips of the seat before the hero lie at 9 seats
+    expect(Math.hypot(layout[8].betX - 72, layout[8].betY - 62)).toBeLessThan(10);
     for (const p of layout.slice(1)) expect(Math.hypot(p.x - layout[0].betX, p.y - layout[0].betY), `${p.x},${p.y}`).toBeGreaterThan(20);
   });
 
