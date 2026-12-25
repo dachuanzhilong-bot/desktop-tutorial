@@ -39,9 +39,11 @@ const hooks = process.env.E2E_HOOKS === "1";
  *   net=off      no network: every connection is cut; net=noindex: those for the index files of the solutions only;
  *                net=nostatic: those for the app's scripts and styles only
  *   flop=small   the first flop of srp-btn-bb is the small one of the solver's tests (3 turn cards)
+ *   worker=<id>  the connection for the script a Web Worker starts from is cut, once per <id>
  */
 const hook = (req, name) => (hooks ? (new RegExp(`(?:^|;\\s*)tessera-e2e-${name}=([A-Za-z0-9]+)`).exec(String(req.headers.cookie ?? ""))?.[1] ?? "") : "");
 const SMALL_FLOP = "src/lib/__tests__/fixtures/tsp1-v3-e2e.bin";
+const cutWorkers = new Set();
 
 createServer((req, res) => {
   // e2e: a new connection per request. WebKit's network process on Linux dies (cookies and caches gone) when a kept
@@ -72,6 +74,13 @@ createServer((req, res) => {
     req.socket.destroy();
     return;
   }
+  const workerScript = hooks && /\/turbopack-worker[^/]*\.js$/.test(p);
+  const cut = workerScript && hook(req, "worker");
+  if (cut && !cutWorkers.has(cut)) {
+    cutWorkers.add(cut);
+    req.socket.destroy();
+    return;
+  }
   if (p === "/postflop/srp-btn-bb/0.bin.gz" && hook(req, "flop") === "small") {
     res.writeHead(200, { "content-type": TYPES[".gz"] });
     res.end(gzipSync(readFileSync(SMALL_FLOP)));
@@ -87,6 +96,8 @@ createServer((req, res) => {
   }
   const headers = { "content-type": TYPES[extname(file)] ?? "application/octet-stream" };
   if (file.endsWith("sw.js")) headers["cache-control"] = "no-cache";
+  // every kind of worker starts from this one file: a browser that has it would not ask again, and nothing could be cut
+  else if (workerScript) headers["cache-control"] = "no-store";
   else if (p.startsWith("/_next/static/")) headers["cache-control"] = "public, max-age=31536000, immutable";
   let body = readFileSync(file);
   const variant = file.endsWith("sw.js") ? hook(req, "sw") : "";
