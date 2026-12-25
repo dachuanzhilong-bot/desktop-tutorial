@@ -44,5 +44,5 @@ CLAUDE.md の「コマンド」「作業のルール」の実務版。確かめ�
 1. ブランチは `claude/...`。コミットの末尾に、会話の指示にある Co-Authored-By と Claude-Session の 2 行。
 2. `git push -u origin <branch>` → 下書きの PR（PR テンプレートは無い）→ `subscribe_pr_activity`。
 3. CI（`.github/workflows/ci.yml`）は `*.md` だけの変更では走らない（paths-ignore）。走らないときは、そのままマージしてよい。
-4. CI が緑（`gh api $R/commits/<SHA>/check-runs`。`R=repos/<owner>/<repo>`）で、持ち主の OK をもらったら、下書きを解除し（`gh api -X POST $R/pulls/<n>/ccr/ready_for_review`）、squash でマージする（`gh api -X PUT $R/pulls/<n>/merge -f merge_method=squash -f sha=<CI が緑だった 40 桁の SHA>`。その後に push されていれば止まる）。
+4. CI が緑（`gh api $R/commits/<SHA>/check-runs`。`R=repos/<owner>/<repo>`）で、持ち主の OK をもらったら、下書きを解除し（`gh api -X POST $R/pulls/<n>/ccr/ready_for_review`）、squash でマージする（`gh api -X PUT $R/pulls/<n>/merge -f merge_method=squash -f sha=<CI が緑だった 40 桁の SHA>`。その後に push されていれば止まる）。**重ねた PR**（後の PR が前の PR のコミットを全部含む）は、いちばん上の PR だけを `merge_method=merge` で入れる。CI で検査した形がそのまま main になり、下の PR も自動でマージ済みになる（1 つずつ squash すると、残りのブランチが毎回ぶつかる）。
 5. main への push で Pages（`.github/workflows/pages.yml`、build → deploy の 2 ジョブ）が走る。数分後に `gh api "$R/actions/workflows/pages.yml/runs?per_page=1"` で `success` を確かめる。失敗したらログを読む（`gh api $R/actions/jobs/<id>/logs`）。
