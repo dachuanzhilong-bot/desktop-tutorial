@@ -57,8 +57,11 @@ export interface SeatSpot {
 const OVAL = { cx: 50, cy: 44, rx: 41, ry: 33 } as const;
 /** centre the bets move towards, and how far from the seat towards it they go */
 const BET = { cx: 50, cy: 42, pull: 0.55 } as const;
-/** the hero's chips go beside the hole cards instead */
-const HERO_BET = { x: 72, y: 62 } as const;
+/**
+ * the hero's chips go to the right of its box, like those of the seat across. Beside the hole cards they lay on the box of
+ * the next seat (6 seats, on every phone), right under that seat's own chips
+ */
+const HERO_BET = { x: 72, y: 86 } as const;
 /** eight or more seats: a seat sits beside the hole cards, so the hero's chips go between the hole cards and the pot */
 const HERO_BET_CROWDED = { x: 50, y: 55 } as const;
 /**

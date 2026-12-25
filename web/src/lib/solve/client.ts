@@ -79,6 +79,14 @@ export class SolverRpc {
     });
   }
 
+  /** what else a request waits for (a file the worker is to get), or the reason why the worker answers no more: the first of the two */
+  unlessEnded<T>(other: Promise<T>): Promise<T> {
+    if (this.end) return Promise.reject(this.end);
+    const req = this.next++;
+    const ended = new Promise<never>((_, reject) => this.pending.set(req, { expect: "", resolve: () => {}, reject }));
+    return Promise.race([other, ended]).finally(() => this.pending.delete(req));
+  }
+
   /** stop a running `run`/`icmRun` after its current chunk (the run still replies, with cancelled = true) */
   cancel() {
     this.worker.postMessage({ type: "cancel" } satisfies CancelMessage);

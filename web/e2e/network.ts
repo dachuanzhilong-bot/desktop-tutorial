@@ -29,9 +29,10 @@ export const smallFlop = (context: BrowserContext) => ask(context, "flop", "smal
 /**
  * The script of the next Web Worker the page starts does not arrive (a connection that fails for a moment); those of the
  * ones after it do. Such a worker reports an error once and answers nothing from then on. For pages without the service
- * worker (`serviceWorkers: "block"`), which has these scripts.
+ * worker (`serviceWorkers: "block"`), which has these scripts. The test server cuts the connection, on every engine: with
+ * `page.route` one CI run of about fifty got no failure to see (2026-12-25; the cause was not found).
  */
-export const failNextWorker = (page: Page) => page.route(/turbopack-worker/, (route) => route.abort(), { times: 1 });
+export const failNextWorker = (page: Page) => ask(page.context(), "worker", Math.random().toString(36).slice(2));
 
 /** WebKit reports a load that failed as an error of the page as well, whatever the page does about it */
 export const reportsFailedLoad = (text: string) => /^(Fetch API cannot load|FetchEvent\.respondWith received an error|Response served by service worker is an error)/.test(text);

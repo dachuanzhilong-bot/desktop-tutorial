@@ -41,6 +41,9 @@ jobs:
       - run: npm run e2e
       # the export must also work under a sub-path (GitHub Pages project site)
       - run: npm run e2e:subpath
+      # what the page showed when a test failed: some failures cannot be repeated elsewhere
+      - if: "!cancelled()"
+        run: tail -n +1 test-results/*/error-context.md 2>/dev/null || true
 
   # the same tests on WebKit, the engine of every browser on an iPhone (the web job only has Chromium)
   webkit:
@@ -53,3 +56,5 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps webkit
       - run: npm run e2e:webkit
+      - if: "!cancelled()"
+        run: tail -n +1 test-results/*/error-context.md 2>/dev/null || true

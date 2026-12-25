@@ -115,4 +115,33 @@ describe("solver worker protocol", () => {
     await expect(waiting).rejects.toThrow("terminated");
     await expect(other.call({ type: "init" })).rejects.toThrow("terminated");
   });
+
+  it("ICM: a worker that failed is told at once, not after the table it was to get (on a bad connection that can take minutes)", async () => {
+    const worker = { onmessage: null, onerror: null as ((e: { message?: string }) => void) | null, postMessage: vi.fn(), terminate: vi.fn() };
+    vi.stubGlobal("fetch", () => new Promise(() => {})); // the table does not arrive, and does not fail either
+    try {
+      const client = new IcmClient(worker as unknown as Worker);
+      const answer = client.solve({ stacks: [10, 10], sb: 0.5, bb: 1, ante: 0, payouts: [1] }, { iterations: 100 }).then(
+        () => "solved",
+        (e: Error) => e.message,
+      );
+      worker.onerror!({});
+      expect(await Promise.race([answer, new Promise((r) => setTimeout(() => r("no answer"), 200))])).toBe("worker error");
+      expect(client.ended).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("what is waited for beside the worker: its value, its own error, or the end of the worker", async () => {
+    const worker = { onmessage: null, onerror: null as ((e: { message?: string }) => void) | null, postMessage: vi.fn(), terminate: vi.fn() };
+    const rpc = new SolverRpc(worker as unknown as Worker);
+    await expect(rpc.unlessEnded(Promise.resolve(7))).resolves.toBe(7);
+    await expect(rpc.unlessEnded(Promise.reject(new Error("no file")))).rejects.toThrow("no file");
+    expect(rpc.ended).toBe(false);
+    const waiting = rpc.unlessEnded(new Promise<never>(() => {}));
+    rpc.terminate("gone");
+    await expect(waiting).rejects.toThrow("gone");
+    await expect(rpc.unlessEnded(Promise.resolve(7))).rejects.toThrow("gone");
+  });
 });
