@@ -33,6 +33,7 @@ import type { SpotType } from "@/lib/solution/types";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { StoredHand } from "@/lib/storage/types";
+import { emsOf } from "@/lib/util/emsOf";
 
 interface Report {
   total: number;
@@ -307,9 +308,11 @@ function Analyze({ store }: { store: SolutionStore }) {
                   [t("analyze.sum.net"), `${summary.netPer100 >= 0 ? "+" : "−"}${Math.abs(summary.netPer100).toFixed(1)}bb`],
                 ] as const
               ).map(([k, v]) => (
-                <div key={k} className="rounded-card border border-line bg-surface p-3">
+                <div key={k} className="@container rounded-card border border-line bg-surface p-3">
                   <dt className="text-xs text-muted">{k}</dt>
-                  <dd className="text-xl font-extrabold tabular-nums">{v}</dd>
+                  <dd className="fit-number font-extrabold leading-7 tabular-nums [--size:1.25rem]" style={emsOf(v)}>
+                    {v}
+                  </dd>
                 </div>
               ))}
             </dl>
@@ -470,12 +473,12 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
   };
   return (
     <li className="space-y-2 rounded-card border border-line bg-surface p-3" data-testid="hh-hand">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="flex shrink-0 gap-0.5">
           <PlayingCard card={cardOf(c1)} size="sm" />
           <PlayingCard card={cardOf(c2)} size="sm" />
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-28">
           <p className="font-bold">
             {table === DEFAULT_PLAYERS ? "" : `${tableName(t, table)} `}
             {names[h.hand.heroSeat]} <span className="text-xs font-semibold text-muted">· {t("analyze.stackNote", { n: Math.round(h.hand.stacks[h.hand.heroSeat]) })}</span>
@@ -484,7 +487,7 @@ function HandCard({ h, onChange }: { h: StoredHand; onChange: () => void }) {
             {new Date(h.ts).toLocaleDateString()} · {t("analyze.result.net", { n: `${net >= 0 ? "+" : "−"}${Math.abs(net).toFixed(1)}` })}
           </p>
         </div>
-        {a.evLoss > 0.005 && <span className="text-lg font-extrabold tabular-nums text-[color:var(--g-blunder)]">{t("analyze.loss", { n: a.evLoss.toFixed(2) })}</span>}
+        {a.evLoss > 0.005 && <span className="ml-auto text-lg font-extrabold tabular-nums text-[color:var(--g-blunder)]">{t("analyze.loss", { n: a.evLoss.toFixed(2) })}</span>}
       </div>
 
       {a.status === "skipped" && <p className="text-sm text-muted">{t("analyze.skipped", { reason: reasonText(a.reason ?? "", t) })}</p>}

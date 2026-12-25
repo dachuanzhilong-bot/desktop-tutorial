@@ -7,8 +7,8 @@ import type { Page } from "@playwright/test";
 export const tooWide = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 /**
- * The numbers on the screen, and the words of its labels (buttons, heads of tables), that take two lines ("10" over "0",
- * スキッ over プ). docs/12: these are never broken; running text may be, between any two Japanese letters.
+ * The numbers on the screen, and the words of its labels (buttons, tabs, links, heads of tables), that take two lines
+ * ("10" over "0", スキッ over プ). docs/12: these are never broken; running text may be, between any two Japanese letters.
  */
 export const brokenTexts = (page: Page) =>
   page.evaluate(() => {
@@ -17,8 +17,9 @@ export const brokenTexts = (page: Page) =>
     for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
       const e = n.parentElement!;
       if (e.closest("script, style, textarea, select, pre") || !e.checkVisibility()) continue;
-      const label = n.data.length <= 12 && e.closest("button, th, summary, [role=tab]");
-      const words = label ? /[+−-]?\d[\d.,]*%?|[A-Za-z]{2,}|[ァ-ヶー]{2,}/g : /[+−-]?\d[\d.,]*%?/g;
+      const label = n.data.length <= 12 && e.closest("button, a, th, summary, [role=tab]");
+      // (a number with its sign and its unit; the "-" of "T9s-32s" is no sign; a bracket with what follows it)
+      const words = label ? /(?<![\w-])[+−-]?\d[\d.,]*(?:%|bb)?|[A-Za-z]{2,}|[ァ-ヶー]{2,}|[（(]\S/g : /(?<![\w-])[+−-]?\d[\d.,]*(?:%|bb)?/g;
       for (const w of n.data.matchAll(words)) {
         const r = document.createRange();
         r.setStart(n, w.index);
@@ -30,3 +31,13 @@ export const brokenTexts = (page: Page) =>
     }
     return [...out];
   });
+
+/** The tables that stick out of their box: one that is too wide for it is in a box that scrolls (components/TableBox.tsx) */
+export const tablesOutside = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("table")].flatMap((e) => {
+      const box = e.parentElement!;
+      const px = Math.round(e.getBoundingClientRect().right - box.getBoundingClientRect().left - box.clientLeft - box.clientWidth);
+      return e.checkVisibility() && px > 1 && getComputedStyle(box).overflowX === "visible" ? [`the table "${e.textContent!.trim().slice(0, 20)}" sticks out of its box by ${px}px`] : [];
+    }),
+  );

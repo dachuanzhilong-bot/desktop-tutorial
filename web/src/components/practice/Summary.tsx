@@ -4,6 +4,7 @@ import { GRADES } from "@/lib/practice/grading";
 import { Result, sessionStats } from "@/lib/practice/session";
 import { useSettings } from "@/lib/settings";
 import type { Key } from "@/lib/i18n/ja";
+import { emsOf } from "@/lib/util/emsOf";
 import { GRADE_GLYPH, gradeColor } from "./ResultPanel";
 
 export function SessionSummary({ results, onAgain, onExit }: { results: Result[]; onAgain: () => void; onExit: () => void }) {
@@ -27,9 +28,11 @@ export function SessionSummary({ results, onAgain, onExit }: { results: Result[]
           [t("practice.streak"), String(s.bestStreak)],
           [t("stats.avgScore"), s.avgScore.toFixed(0)],
         ].map(([k, v]) => (
-          <div key={k} className="rounded-card bg-surface p-3">
+          <div key={k} className="@container rounded-card bg-surface p-3">
             <dt className="text-xs text-muted">{k}</dt>
-            <dd className="text-xl font-extrabold">{v}</dd>
+            <dd className="fit-number font-extrabold leading-7 [--size:1.25rem]" style={emsOf(v)}>
+              {v}
+            </dd>
           </div>
         ))}
       </dl>

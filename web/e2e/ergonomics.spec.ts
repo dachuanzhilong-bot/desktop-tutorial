@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { brokenTexts, tooWide } from "./layout";
+import type { Page } from "@playwright/test";
+import { H_BAD_3BET, H_CO_OPEN } from "../src/lib/__tests__/fixtures/hands";
+import { brokenTexts, tablesOutside, tooWide } from "./layout";
 
 // One-handed phone use: tap targets, practice within two taps, nothing hidden under the tab bar.
 
@@ -16,7 +18,7 @@ const ROUTES = ["/", "/practice/", "/study/", "/study/postflop/", "/study/report
  *  - the 169 cells of a 13x13 chart and the 52-card picker (they have to fit a phone screen; arrow keys / drag work too)
  *  - words inside a sentence (glossary terms, inline links)
  */
-async function smallTargets(page: import("@playwright/test").Page) {
+async function smallTargets(page: Page) {
   return page.evaluate(() => {
     const out: string[] = [];
     const els = document.querySelectorAll<HTMLElement>('button, a[href], input:not([type=hidden]), select, textarea, summary, [role="button"], [role="switch"], [role="tab"]');
@@ -102,38 +104,63 @@ test("no screen is wider than the device (no sideways page scroll)", async ({ pa
 
 /**
  * `overflow-wrap: anywhere` (globals.css, until 2026-12-25) let everything in a row shrink to the width of one letter: on a
- * phone of 360px "100" stood as "10" over "0", and スキップ, クリア, フォールド took two or three lines. Looked at in the
- * normal and in the largest text size of the settings (A++).
+ * phone of 360px "100" stood as "10" over "0", and スキップ, クリア, フォールド took two or three lines. Looked at on two
+ * phones, in the normal and the two larger text sizes of the settings (A+, A++).
  */
-test("on a narrow phone no number is broken over two lines, no word on a button, and no screen is too wide, in large text too", async ({ page, browser }) => {
-  test.setTimeout(120_000);
+async function faultsOnNarrowPhones(page: Page, where: string) {
   const all: string[] = [];
-  const look = async (where: string, p = page) => {
-    for (const scale of [1.3, 1]) {
-      const tabs = await p.evaluate(async (x) => {
+  for (const width of [393, 360]) {
+    await page.setViewportSize({ width, height: 668 });
+    for (const scale of [1.3, 1.15, 1]) {
+      const tabs = await page.evaluate(async (x) => {
         document.documentElement.style.setProperty("--text-scale", String(x));
         await new Promise(requestAnimationFrame);
         // (the bar with the tabs is fixed: Chromium does not count it into the width of the page)
         const ends = [...document.querySelectorAll('nav[aria-label="Primary"] a, nav[aria-label="Primary"] a *')].map((e) => e.getBoundingClientRect().right);
         return Math.round(Math.max(0, ...ends) - document.documentElement.clientWidth);
       }, scale);
-      const wide = Math.max(tabs, await tooWide(p));
-      if (wide > 1) all.push(`${where}, text x${scale}: ${wide}px wider than the screen`);
-      all.push(...(await brokenTexts(p)).map((x) => `${where}, text x${scale}: ${x}`));
+      const wide = Math.max(tabs, await tooWide(page));
+      const faults = [...(wide > 1 ? [`${wide}px wider than the screen`] : []), ...(await brokenTexts(page)), ...(await tablesOutside(page))];
+      all.push(...faults.map((x) => `${where}, ${width}px, text x${scale}: ${x}`));
     }
-  };
+  }
+  return all;
+}
+
+test("on a narrow phone nothing is broken or too wide, in large text too: every screen", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const all: string[] = [];
   await page.setViewportSize({ width: 360, height: 668 });
   for (const r of ROUTES) {
     await page.goto(r);
     await expect(page.locator("main[data-ready=true]")).toBeVisible();
     await page.waitForLoadState("networkidle");
-    await look(r);
+    all.push(...(await faultsOnNarrowPhones(page, r)));
   }
+  // the first visit
+  const first = await browser.newPage({ viewport: { width: 360, height: 668 }, locale: "ja-JP" });
+  await first.goto("/");
+  await expect(first.getByTestId("onboarding")).toBeVisible();
+  all.push(...(await faultsOnNarrowPhones(first, "the first visit")));
+  await first.close();
+  expect(all).toEqual([]);
+});
+
+test("on a narrow phone nothing is broken or too wide, in large text too: what opens on a screen", async ({ page }) => {
+  test.setTimeout(120_000);
+  const all: string[] = [];
+  const look = async (where: string) => void all.push(...(await faultsOnNarrowPhones(page, where)));
+  await page.setViewportSize({ width: 360, height: 668 });
+  // a hand of the chart: its numbers, and what each action wins
+  await page.goto("/study/#p=R2.5");
+  await page.locator(".cell").filter({ hasText: /^T9s/ }).first().click();
+  await expect(page.getByTestId("ev-compare")).toBeVisible();
+  await look("a hand of the chart");
   // three hands and a board: the buttons that take a hand or the board away
   await page.goto("/equity/");
   await page.getByTestId("equity-add").click();
   await page.getByTestId("pick-Kd").click();
-  await look("/equity/ with three hands and a board");
+  await look("the equity of three hands on a board");
   // two tables, a random number to follow
   await page.goto("/practice/#seat=5&spot=vsOpen");
   await page.getByTestId("toggle-rng").click();
@@ -149,12 +176,18 @@ test("on a narrow phone no number is broken over two lines, no word on a button,
   await look("the summary");
   await page.goto("/stats/");
   await expect(page.getByTestId("heatmap")).toBeVisible();
-  await look("/stats/ with an answer");
-  // the first visit
-  const first = await browser.newPage({ viewport: { width: 360, height: 668 }, locale: "ja-JP" });
-  await first.goto("/");
-  await expect(first.getByTestId("onboarding")).toBeVisible();
-  await look("the first visit", first);
-  await first.close();
+  await look("the statistics of an answer");
+  // a hand played, with what each action would have won
+  await page.goto("/analyze/");
+  await page.getByTestId("hh-file").setInputFiles({ name: "h.txt", mimeType: "text/plain", buffer: Buffer.from([H_CO_OPEN, H_BAD_3BET].join("\n\n\n")) });
+  const played = page.getByTestId("hh-hand").first();
+  await played.locator("summary").first().click();
+  await expect(played.locator("table").first()).toBeVisible();
+  await look("a hand played");
+  await page.goto("/icm/");
+  await page.getByTestId("icm-acc-fast").click();
+  await page.getByTestId("icm-run").click();
+  await expect(page.getByTestId("icm-equity")).toBeVisible({ timeout: 60_000 });
+  await look("the result of an ICM solve");
   expect(all).toEqual([]);
 });

@@ -1,6 +1,7 @@
 /** things that must fit a phone: the chosen tab in view, one-line numbers, chips not covered by cards */
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
+import { sameDeals } from "./deals";
 import { hydrated } from "./ready";
 import { brokenTexts, tooWide } from "./layout";
 
@@ -383,6 +384,8 @@ test("post-flop practice: the small table above an answer fits, with five cards,
 });
 
 test("the card of an answer holds a large loss and the note about the random number: two tables, large text too", async ({ page }) => {
+  await sameDeals(page);
+  await page.emulateMedia({ reducedMotion: "reduce" }); // (the actions before each question take no time)
   await page.setViewportSize({ width: 360, height: 780 });
   // 200bb, facing a 4-bet: going all in with a hand that folds costs 10bb and more
   await page.goto("/practice/#spot=vs4bet");
@@ -415,6 +418,56 @@ test("the card of an answer holds a large loss and the note about the random num
     expect(await tooWide(page), `text x${scale}: pixels wider than the screen`).toBeLessThanOrEqual(0);
     expect(await brokenTexts(page), `text x${scale}: broken over two lines`).toEqual([]);
   }
+});
+
+test("the summary of a practice holds a large average loss, large text too", async ({ page }) => {
+  await sameDeals(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 393, height: 780 });
+  await page.goto("/practice/#spot=vs4bet");
+  await page.getByTestId("depth-200").click();
+  await expect(page.getByTestId("depth-200")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("start-practice").click();
+  const summary = page.getByTestId("summary");
+  const large = summary.getByText(/^\d\d\.\d\dbb$/);
+  for (let i = 0; i < 15; i++) {
+    await page.getByTestId("action-3").click({ timeout: 20_000 }); // all in, as above: one question, whose loss is the average
+    await expect(page.getByTestId("result")).toBeVisible();
+    await page.getByTestId("finish").click();
+    await expect(summary).toBeVisible();
+    if (await large.isVisible()) break;
+    await summary.getByRole("button", { name: "もう一度" }).click();
+  }
+  await expect(large).toBeVisible();
+  const faults: string[] = [];
+  for (const width of [360, 375, 393, 412])
+    for (const scale of [1, 1.15, 1.3]) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.evaluate(async (x) => {
+        document.documentElement.style.setProperty("--text-scale", String(x));
+        await new Promise(requestAnimationFrame);
+      }, scale);
+      if ((await tooWide(page)) > 0) faults.push(`${width}px, text x${scale}: wider than the screen`);
+      faults.push(...(await brokenTexts(page)).map((x) => `${width}px, text x${scale}: ${x}`));
+    }
+  expect(faults).toEqual([]);
+});
+
+/**
+ * `transition-duration: 0.01ms` for every element made each change of size or colour a transition of its own, which the
+ * elements inside followed one frame per level later: numbers stood broken for a moment when the text size changed.
+ */
+test("with less motion a change is on the screen at once, in every element", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await hydrated(page);
+  const sizes = await page.evaluate(() => {
+    const read = () => ["html", 'nav[aria-label="Primary"] a', "main h1"].map((x) => parseFloat(getComputedStyle(document.querySelector(x)!).fontSize));
+    const before = read();
+    document.documentElement.style.setProperty("--text-scale", "1.3");
+    return read().map((after, i) => Number((after / before[i]).toFixed(2)));
+  });
+  expect(sizes).toEqual([1.3, 1.3, 1.3]);
 });
 
 /**

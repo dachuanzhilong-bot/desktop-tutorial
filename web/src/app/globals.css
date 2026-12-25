@@ -125,6 +125,10 @@
 @utility even-cols-* {
   grid-template-columns: repeat(--value(integer), minmax(max-content, 1fr));
 }
+/* a large number in a box (`@container`): as large as --size, smaller where the box is too narrow for it (lib/util/emsOf.ts) */
+@utility fit-number {
+  font-size: min(var(--size), 100cqi / var(--ems));
+}
 /* boxes side by side: at most this many, fewer where they would be narrower than --col-min (a small screen, large text) */
 @utility upto-cols-* {
   grid-template-columns: repeat(auto-fit, minmax(max(var(--col-min, 6rem), calc((100% - (--value(integer) - 1) * 0.625rem) / --value(integer))), 1fr));
@@ -191,12 +195,13 @@ li {
   text-wrap-style: pretty;
 }
 /* where phrases are not found (Safari, every browser on an iPhone): the name of a button that takes two lines gets
-   lines of even length, not one character alone on the second; a heading breaks at its spaces */
+   lines of even length, not one character alone on the second; a heading and the names in a table (a table too wide for
+   its box scrolls in it: components/TableBox.tsx) break at their spaces */
 @supports not (word-break: auto-phrase) {
   html:lang(ja) button {
     text-wrap-style: balance;
   }
-  html:lang(ja) :is(h1, h2, h3) {
+  html:lang(ja) :is(h1, h2, h3, th) {
     word-break: keep-all;
   }
 }
@@ -407,7 +412,8 @@ dialog::backdrop {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* (not a very short duration: with it every change of every element is a transition, one frame later per level) */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

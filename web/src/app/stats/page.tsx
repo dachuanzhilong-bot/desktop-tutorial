@@ -26,6 +26,7 @@ import { GRADES } from "@/lib/practice/grading";
 import { GRADE_GLYPH, gradeColor } from "@/components/practice/ResultPanel";
 import type { Key } from "@/lib/i18n/ja";
 import { tableTagOf } from "@/lib/i18n/tables";
+import { emsOf } from "@/lib/util/emsOf";
 
 function lossColor(loss: number): string {
   const t = Math.min(1, loss / 0.5);
@@ -353,9 +354,11 @@ export default function StatsPage() {
               [t("stats.accuracy"), `${Math.round(icm.accuracy * 100)}%`],
               [t("stats.avgLoss"), `${icm.avgLoss.toFixed(2)}%`],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-control bg-surface-2 p-2">
+              <div key={k} className="@container rounded-control bg-surface-2 p-2">
                 <dt className="text-xs text-muted">{k}</dt>
-                <dd className="text-xl font-black">{v}</dd>
+                <dd className="fit-number font-black leading-7 [--size:1.25rem]" style={emsOf(v)}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>

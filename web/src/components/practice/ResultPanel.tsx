@@ -1,6 +1,5 @@
 "use client";
 import { motion } from "framer-motion";
-import type { CSSProperties } from "react";
 import { StatBars } from "@/components/HandPanel";
 import { GridAction, RangeGrid } from "@/components/RangeGrid";
 import { Term } from "@/components/Term";
@@ -10,6 +9,7 @@ import type { Grade } from "@/lib/practice/grading";
 import { useSettings } from "@/lib/settings";
 import { fmtBB } from "@/lib/solution/tree";
 import { ActionKind } from "@/lib/solution/types";
+import { emsOf } from "@/lib/util/emsOf";
 import type { Key } from "@/lib/i18n/ja";
 
 import { GRADE_GLYPH, gradeColor } from "../grade";
@@ -155,12 +155,7 @@ export function ResultPanel({
           <div className="text-xs font-bold text-muted">
             <Term id="evLoss">{t("practice.evLoss")}</Term>
           </div>
-          {/* a character takes about 0.6em: a long number ("−150.25", large text) is as large as the card is wide */}
-          <div
-            className="text-[length:min(var(--size),100cqi/var(--ems))] font-black leading-none tabular-nums [--size:4.5rem] sm:[--size:6rem]"
-            style={{ color: gradeColor(j.grade), "--ems": loss.length * 0.6 } as CSSProperties}
-            data-testid="ev-loss"
-          >
+          <div className="fit-number font-black leading-none tabular-nums [--size:4.5rem] sm:[--size:6rem]" style={{ color: gradeColor(j.grade), ...emsOf(loss) }} data-testid="ev-loss">
             {loss}
           </div>
           <div className="mt-0.5 text-sm font-bold text-muted">bb</div>

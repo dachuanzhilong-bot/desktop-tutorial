@@ -9,6 +9,7 @@ import { useSettings } from "@/lib/settings";
 import { evCompare } from "@/lib/study/evCompare";
 import { GRADE_GLYPH, gradeColor } from "./grade";
 import type { GridAction } from "./RangeGrid";
+import { TableBox } from "./TableBox";
 import { Term } from "./Term";
 
 const signed = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(2)}`;
@@ -19,39 +20,41 @@ export function EvCompare({ stats, actions, title }: { stats: ActionStat[]; acti
   return (
     <div className="mt-4" data-testid="ev-compare">
       <h4 className="text-sm font-bold">{title ?? t("evc.title")}</h4>
-      <table className="mt-1 w-full text-sm">
-        <thead>
-          <tr className="text-xs text-muted">
-            <th scope="col" className="pb-1 text-left font-semibold">
-              {t("evc.action")}
-            </th>
-            <th scope="col" className="pb-1 text-right font-semibold">
-              {t("study.evUnit")}
-            </th>
-            <th scope="col" className="pb-1 text-right font-semibold">
-              <Term id="evLoss">{t("evc.diff")}</Term>
-            </th>
-            <th scope="col" className="pb-1 text-right font-semibold">
-              {t("evc.grade")}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.action} data-action={r.action} data-grade={r.grade} className="border-t border-line">
-              <th scope="row" className="py-1.5 text-left font-semibold">
-                {actions[r.action]?.label}
+      <TableBox>
+        <table className="mt-1 w-full whitespace-nowrap text-sm">
+          <thead>
+            <tr className="text-xs text-muted">
+              <th scope="col" className="pb-1 text-left font-semibold">
+                {t("evc.action")}
               </th>
-              <td className="text-right tabular-nums">{signed(r.ev)}</td>
-              <td className="text-right tabular-nums">{r.loss < 0.0005 ? "–" : `−${r.loss.toFixed(2)}`}</td>
-              <td className="whitespace-nowrap text-right font-bold" style={{ color: gradeColor(r.grade) }}>
-                <span aria-hidden>{GRADE_GLYPH[r.grade]} </span>
-                {t(`grade.${r.grade}` as Key)}
-              </td>
+              <th scope="col" className="pb-1 pl-2 text-right font-semibold">
+                {t("study.evUnit")}
+              </th>
+              <th scope="col" className="pb-1 pl-2 text-right font-semibold">
+                <Term id="evLoss">{t("evc.diff")}</Term>
+              </th>
+              <th scope="col" className="pb-1 pl-2 text-right font-semibold">
+                {t("evc.grade")}
+              </th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.action} data-action={r.action} data-grade={r.grade} className="border-t border-line">
+                <th scope="row" className="py-1.5 text-left font-semibold">
+                  {actions[r.action]?.label}
+                </th>
+                <td className="pl-2 text-right tabular-nums">{signed(r.ev)}</td>
+                <td className="pl-2 text-right tabular-nums">{r.loss < 0.0005 ? "–" : `−${r.loss.toFixed(2)}`}</td>
+                <td className="pl-2 text-right font-bold" style={{ color: gradeColor(r.grade) }}>
+                  <span aria-hidden>{GRADE_GLYPH[r.grade]} </span>
+                  {t(`grade.${r.grade}` as Key)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableBox>
       <p className="mt-1 text-xs text-muted">{t("evc.hint")}</p>
     </div>
   );
