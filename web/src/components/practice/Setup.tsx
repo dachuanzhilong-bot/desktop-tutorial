@@ -222,7 +222,7 @@ export function Setup({
         </section>
       )}
 
-      <section aria-label={t("practice.mode")} className="grid grid-cols-2 gap-2.5">
+      <section aria-label={t("practice.mode")} className="grid upto-cols-2 gap-2.5 [--col-min:9.75rem]">
         {/* all four are always laid out (no jump when the postflop index arrives); postflop modes wait for their data */}
         {(["spot", "hand", "postSpot", "post"] as const).map((m) => (
           <button
@@ -364,7 +364,7 @@ export function Setup({
             <IconTimer width={20} height={20} className="text-muted" />
             {t("practice.timer")}
           </p>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {TIMERS.map((s) => (
               <Chip key={s} on={timer === s} testid={`timer-${s}`} onClick={() => setTimer(s)}>
                 {s === 0 ? t("practice.timerOff") : t("practice.timerSec", { n: s })}
@@ -376,7 +376,7 @@ export function Setup({
           <div className="rounded-card border border-line bg-surface p-3.5">
             <p className="mb-1 font-bold">{t("practice.tables")}</p>
             <p className="mb-2 text-xs text-muted">{t("practice.tablesDesc")}</p>
-            <div className="flex gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {TABLE_CHOICES.map((n) => (
                 <Chip key={n} on={tables === n} testid={`tables-${n}`} onClick={() => setTables(n)}>
                   {t("practice.tablesN", { n })}

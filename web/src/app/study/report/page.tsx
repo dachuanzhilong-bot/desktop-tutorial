@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PlayingCard } from "@/components/PlayingCard";
 import { Skeleton } from "@/components/Skeleton";
 import { StudyTabs } from "@/components/StudyTabs";
+import { TableBox } from "@/components/TableBox";
 import { ScenarioPicker } from "@/components/postflop/ScenarioPicker";
 import { TextureQuiz } from "@/components/report/TextureQuiz";
 import type { Key } from "@/lib/i18n/ja";
@@ -175,10 +176,10 @@ function Report({ index }: { index: PfIndex }) {
             {shortLabel(metric)}
           </button>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[20rem] text-sm" data-testid="rep-table">
+        <TableBox>
+          <table className="w-full text-sm" data-testid="rep-table">
             <thead>
-              <tr className="text-left text-xs text-muted">
+              <tr className="break-keep text-left text-xs text-muted">
                 <th scope="col" className="pb-1 font-semibold">
                   {t("rep.col.board")}
                 </th>
@@ -194,7 +195,7 @@ function Report({ index }: { index: PfIndex }) {
             <tbody>
               {table.map((r) => (
                 <tr key={r.i} className="border-t border-line">
-                  <th scope="row" className="py-1.5">
+                  <th scope="row" className="py-1.5 text-left">
                     <span className="inline-flex gap-0.5" aria-label={r.text}>
                       {r.board.map((c) => (
                         <PlayingCard key={c} card={cardOf(c)} size="sm" />
@@ -205,14 +206,14 @@ function Report({ index }: { index: PfIndex }) {
                   <td className="text-right tabular-nums text-muted">{r.stats ? `${(r.stats.eqIp * 100).toFixed(0)}%` : "–"}</td>
                   <td className="text-right">
                     <Link href={postflopLink(scenario, flopRootPos(r.board))} aria-label={`${t("rep.open")}: ${r.text}`} className="inline-flex min-h-tap items-center whitespace-nowrap rounded-control border border-line px-3 text-xs font-semibold text-muted">
-                      {t("rep.open")}
+                      {t("rep.openShort")}
                     </Link>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>
+        </TableBox>
       </section>
     </div>
   );

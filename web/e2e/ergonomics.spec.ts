@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { brokenTexts, tooWide } from "./layout";
 
 // One-handed phone use: tap targets, practice within two taps, nothing hidden under the tab bar.
 
@@ -93,8 +94,67 @@ test("no screen is wider than the device (no sideways page scroll)", async ({ pa
     await page.goto(r);
     await expect(page.locator("main[data-ready=true]")).toBeVisible();
     await page.waitForLoadState("networkidle");
-    const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
-    if (sw > iw + 1) wide.push(`${r}: page ${sw}px > viewport ${iw}px`);
+    const px = await tooWide(page);
+    if (px > 1) wide.push(`${r}: ${px}px wider than the screen`);
   }
   expect(wide).toEqual([]);
+});
+
+/**
+ * `overflow-wrap: anywhere` (globals.css, until 2026-12-25) let everything in a row shrink to the width of one letter: on a
+ * phone of 360px "100" stood as "10" over "0", and スキップ, クリア, フォールド took two or three lines. Looked at in the
+ * normal and in the largest text size of the settings (A++).
+ */
+test("on a narrow phone no number is broken over two lines, no word on a button, and no screen is too wide, in large text too", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const all: string[] = [];
+  const look = async (where: string, p = page) => {
+    for (const scale of [1.3, 1]) {
+      const tabs = await p.evaluate(async (x) => {
+        document.documentElement.style.setProperty("--text-scale", String(x));
+        await new Promise(requestAnimationFrame);
+        // (the bar with the tabs is fixed: Chromium does not count it into the width of the page)
+        const ends = [...document.querySelectorAll('nav[aria-label="Primary"] a, nav[aria-label="Primary"] a *')].map((e) => e.getBoundingClientRect().right);
+        return Math.round(Math.max(0, ...ends) - document.documentElement.clientWidth);
+      }, scale);
+      const wide = Math.max(tabs, await tooWide(p));
+      if (wide > 1) all.push(`${where}, text x${scale}: ${wide}px wider than the screen`);
+      all.push(...(await brokenTexts(p)).map((x) => `${where}, text x${scale}: ${x}`));
+    }
+  };
+  await page.setViewportSize({ width: 360, height: 668 });
+  for (const r of ROUTES) {
+    await page.goto(r);
+    await expect(page.locator("main[data-ready=true]")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await look(r);
+  }
+  // three hands and a board: the buttons that take a hand or the board away
+  await page.goto("/equity/");
+  await page.getByTestId("equity-add").click();
+  await page.getByTestId("pick-Kd").click();
+  await look("/equity/ with three hands and a board");
+  // two tables, a random number to follow
+  await page.goto("/practice/#seat=5&spot=vsOpen");
+  await page.getByTestId("toggle-rng").click();
+  await page.getByTestId("tables-2").click();
+  await page.getByTestId("start-practice").click();
+  await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 20_000 });
+  await look("two tables with random numbers");
+  await page.locator('[data-testid^="action-"]').first().click();
+  await expect(page.getByTestId("grade").first()).toBeVisible();
+  await look("an answer");
+  await page.getByTestId("finish").click();
+  await expect(page.getByTestId("summary")).toBeVisible();
+  await look("the summary");
+  await page.goto("/stats/");
+  await expect(page.getByTestId("heatmap")).toBeVisible();
+  await look("/stats/ with an answer");
+  // the first visit
+  const first = await browser.newPage({ viewport: { width: 360, height: 668 }, locale: "ja-JP" });
+  await first.goto("/");
+  await expect(first.getByTestId("onboarding")).toBeVisible();
+  await look("the first visit", first);
+  await first.close();
+  expect(all).toEqual([]);
 });

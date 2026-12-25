@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { hydrated } from "./ready";
+import { brokenTexts, tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -58,7 +59,7 @@ test("short numbers stay on one line", async ({ page }) => {
     await page.goto("/study/postflop/");
     await expect(page.locator(".cell")).toHaveCount(169);
     expect(await lines(page.getByTestId("pf-exploit")), `exploitability at ${width}`).toBe(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(await tooWide(page)).toBeLessThanOrEqual(0);
   }
 });
 
@@ -344,7 +345,8 @@ test("the counts above the practice table stay on one line, after many hands too
       const button = document.querySelector('[data-testid="finish"]')!.getBoundingClientRect();
       const first = hands.getBoundingClientRect();
       if (first.left < button.right || button.width < 44) out.push("the counts reach the button");
-      if (total.getBoundingClientRect().right > window.innerWidth - 8) out.push("the counts leave the screen");
+      if (total.getBoundingClientRect().right > document.documentElement.clientWidth - 8) out.push("the counts leave the screen");
+      if (Math.abs(first.bottom - total.getBoundingClientRect().bottom) > 9) out.push("the counts take two lines");
       row.innerHTML = before;
       return out;
     });
@@ -355,6 +357,66 @@ test("the counts above the practice table stay on one line, after many hands too
   }
 });
 
+test("post-flop practice: the small table above an answer fits, with five cards, a large pot and a long action", async ({ page }) => {
+  await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb");
+  await page.getByTestId("start-practice").click();
+  await page.locator('[data-testid^="action-"]').first().click({ timeout: 20_000 });
+  const table = page.getByTestId("post-table-mini");
+  await expect(table).toBeVisible();
+  const faults = await table.evaluate((t) => {
+    const [board, pot, hero] = [...t.children];
+    while (board.childElementCount < 5) board.append(board.firstElementChild!.cloneNode(true));
+    pot.lastElementChild!.firstChild!.textContent = "112.5";
+    hero.lastElementChild!.textContent = "BTN · ベット 127%";
+    const out: string[] = [];
+    for (const width of [320, 360, 375, 393]) {
+      document.body.style.width = `${width}px`;
+      const box = t.getBoundingClientRect();
+      for (const e of [board, pot, hero]) if (e.getBoundingClientRect().right > box.right || e.getBoundingClientRect().left < box.left) out.push(`${width}px: ${e.textContent} leaves the table`);
+      const words = document.createRange();
+      words.selectNodeContents(hero.lastElementChild!);
+      if (new Set([...words.getClientRects()].map((x) => Math.round(x.top))).size > 2) out.push(`${width}px: the action takes more than two lines`);
+    }
+    return out;
+  });
+  expect(faults).toEqual([]);
+});
+
+test("the card of an answer holds a large loss and the note about the random number: two tables, large text too", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  // 200bb, facing a 4-bet: going all in with a hand that folds costs 10bb and more
+  await page.goto("/practice/#spot=vs4bet");
+  await page.getByTestId("depth-200").click();
+  await expect(page.getByTestId("depth-200")).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("toggle-rng").click();
+  await page.getByTestId("tables-2").click();
+  await page.getByTestId("start-practice").click();
+  const card = page.getByTestId("result").first();
+  const loss = card.getByTestId("ev-loss");
+  const note = card.getByText("乱数が指すアクションではありません");
+  for (let i = 0; i < 15; i++) {
+    await page.getByTestId("action-3").first().click({ timeout: 20_000 });
+    await expect(card).toBeVisible();
+    if ((await note.isVisible()) && (await loss.innerText()).length >= 6) break;
+    await card.getByTestId("next-hand").click();
+  }
+  await expect(note).toBeVisible();
+  await expect(loss).toHaveText(/^−\d\d+\.\d\d$/);
+  for (const scale of [1, 1.15, 1.3]) {
+    const [text, box] = await card.evaluate(async (c, x) => {
+      document.documentElement.style.setProperty("--text-scale", String(x));
+      await new Promise(requestAnimationFrame);
+      const r = document.createRange();
+      r.selectNodeContents(c.querySelector('[data-testid="ev-loss"]')!);
+      return [r, c].map((e) => e.getBoundingClientRect()).map(({ left, right }) => ({ left, right }));
+    }, scale);
+    expect(text.left, `text x${scale}`).toBeGreaterThan(box.left);
+    expect(text.right, `text x${scale}`).toBeLessThan(box.right);
+    expect(await tooWide(page), `text x${scale}: pixels wider than the screen`).toBeLessThanOrEqual(0);
+    expect(await brokenTexts(page), `text x${scale}: broken over two lines`).toEqual([]);
+  }
+});
+
 /**
  * `text-wrap: pretty` / `balance` on an element (globals.css) also sets it to wrap, over the `white-space: nowrap` of
  * these two: the long name took several lines, and on an iPhone a chip of a scrolling row got one letter per line.
@@ -362,7 +424,7 @@ test("the counts above the practice table stay on one line, after many hands too
 test("one-line texts keep to one line: a long saved name is cut, the chips of a scrolling row are not wrapped", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/builder/");
-  await hydrated(page.getByTestId("range-text"));
+  await hydrated(page);
   await page.getByTestId("range-text").fill("AA,KK");
   await page.getByTestId("range-import").click();
   await page.getByLabel("名前").fill("UTGのオープンに対するBTNのコールレンジ（100bb・2026年12月の見直し）");
@@ -383,6 +445,45 @@ test("one-line texts keep to one line: a long saved name is cut, the chips of a 
   await expect(chips.first()).toBeVisible();
   expect(await chips.count()).toBeGreaterThan(5);
   for (const chip of await chips.all()) expect(await lines(chip), (await chip.textContent()) ?? "").toBe(1);
+});
+
+/**
+ * Post-flop Study, the suits of the chosen hand: `overflow-wrap: anywhere` (globals.css) let the columns shrink to one
+ * letter, so that a phone showed "100" over "%" and エク / イ / ティ. Four actions are the most the shipped flops have
+ * at a first decision.
+ */
+test("the table of a hand's suits: no number or heading is broken, and four actions fit on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 659 });
+  await page.goto("/study/postflop/");
+  await page.locator(".cell").filter({ hasText: /^T9o/ }).first().click();
+  const table = page.getByTestId("pf-hand-panel").locator("table").first();
+  await expect(table.locator("tbody tr").first()).toBeVisible();
+  expect(await table.locator("thead th").count(), "combo, weight, four actions, equity").toBe(7);
+  for (const width of [360, 375, 393]) {
+    await page.setViewportSize({ width, height: 659 });
+    const broken = await table.evaluate((t) => {
+      const out: string[] = [];
+      const walk = document.createTreeWalker(t, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) {
+        if (n.parentElement!.closest("[popover]")) continue;
+        // the words of a heading may be on lines of their own (ベット 127%), each of them in one piece
+        for (const word of n.data.matchAll(/\S+/g)) {
+          const r = document.createRange();
+          r.setStart(n, word.index);
+          r.setEnd(n, word.index + word[0].length);
+          if (new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size > 1) out.push(word[0]);
+        }
+      }
+      const box = t.parentElement!;
+      if (box.scrollWidth > box.clientWidth) out.push(`the table is ${box.scrollWidth - box.clientWidth}px too wide`);
+      return [...new Set(out)];
+    });
+    expect(broken, `at ${width}px`).toEqual([]);
+  }
+  // the ring around the chosen combo is not cut off by the box of the table
+  const chosen = table.locator('button[aria-pressed="true"]');
+  const [ring, box] = [await chosen.boundingBox(), await table.locator("xpath=..").boundingBox()];
+  expect(ring!.x - 2).toBeGreaterThanOrEqual(box!.x);
 });
 
 test("Solve: the lock panel shows the whole name of each action", async ({ page }) => {

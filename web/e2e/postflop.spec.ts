@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator } from "@playwright/test";
 import { atNoon } from "./ready";
+import { tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -81,7 +82,7 @@ test.describe("postflop study", () => {
     // one curve, from the lowest EV to the highest
     await expect(ev.locator("path")).toHaveCount(1);
     await expect(page.getByTestId("ev-mean")).toHaveText(/^-?\d+(\.\d+)?bb$/);
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
   });
 
@@ -306,7 +307,7 @@ test.describe("aggregate report", () => {
     await page.getByTestId("rep-filter-clear").click();
     await expect(rows).toHaveCount(total);
     await expect(page.getByTestId("rep-filter-clear")).toHaveCount(0);
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
   });
 });

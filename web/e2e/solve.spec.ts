@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 import { exceptionsOf, failNextWorker } from "./network";
 import { hydrated } from "./ready";
+import { tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => {
@@ -91,7 +92,7 @@ test.describe("range builder", () => {
 
   test("a saved range is deleted only after a question", async ({ page }) => {
     await page.goto("/builder/");
-    await hydrated(page.getByTestId("range-text"));
+    await hydrated(page);
     await page.getByTestId("range-text").fill("QQ+");
     await page.getByTestId("range-import").click();
     await page.getByTestId("range-save").click();
@@ -136,7 +137,7 @@ test.describe("range builder", () => {
 
   test("sends the range to the Solve screen", async ({ page }) => {
     await page.goto("/builder/");
-    await hydrated(page.getByTestId("range-text"));
+    await hydrated(page);
     await page.getByTestId("range-text").fill("AA,KK");
     await page.getByTestId("range-import").click();
     await page.getByTestId("use-oop").click();
@@ -275,7 +276,7 @@ test.describe("solve", () => {
     // one flop: no kind of board (5-7); a setup is saved for the shipped scenarios only (5-7)
     await expect(page.getByTestId("practice-board")).toHaveCount(0);
     await expect(page.getByTestId("preset-save")).toHaveCount(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    expect(await tooWide(page)).toBeLessThanOrEqual(0);
     await page.getByTestId("start-practice").click();
     await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
     await expect(page.getByTestId("post-table")).toBeVisible();

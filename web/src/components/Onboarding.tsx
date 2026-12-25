@@ -109,7 +109,7 @@ export function Onboarding() {
               {t("common.back")}
             </button>
           ) : (
-            <button type="button" onClick={() => finish(false)} className="min-h-tap-lg flex-1 rounded-control border border-line px-4 font-semibold">
+            <button type="button" onClick={() => finish(false)} className="min-h-tap-lg flex-1 whitespace-nowrap rounded-control border border-line px-4 font-semibold">
               {t("common.skip")}
             </button>
           )}

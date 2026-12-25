@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, Page } from "@playwright/test";
 import { H_BAD_3BET, H_CO_OPEN } from "../src/lib/__tests__/fixtures/hands";
+import { hydrated } from "./ready";
 
 /** Automated WCAG 2.1 A/AA audit (axe-core). Covers colour contrast in both themes and both palettes. */
 const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
@@ -43,6 +44,7 @@ for (const theme of ["dark", "light"] as const) {
     });
     test("range builder with the GTO comparison overlay", async ({ page }) => {
       await page.goto("/builder/");
+      await hydrated(page);
       await page.getByTestId("range-text").fill("22+,A2s+,K9s+,QTs+,JTs,ATo+,KJo+:0.5");
       await page.getByTestId("range-import").click();
       await page.getByTestId("ref-select").selectOption("btn-open");

@@ -1,5 +1,6 @@
 "use client";
 import { motion } from "framer-motion";
+import type { CSSProperties } from "react";
 import { StatBars } from "@/components/HandPanel";
 import { GridAction, RangeGrid } from "@/components/RangeGrid";
 import { Term } from "@/components/Term";
@@ -115,7 +116,8 @@ export function ResultPanel({
 }) {
   const { t } = useSettings();
   const j = a.j;
-  const loss = j.evLoss;
+  const loss = j.evLoss < 0.005 ? "0.00" : `−${j.evLoss.toFixed(2)}`;
+  const notes = [a.timeout && "practice.timeUp", a.hint && "practice.hintUsed", j.rngMiss && "practice.rngMiss"].filter(Boolean) as Key[];
   const swipe = (dx: number) => {
     if (dx > 70) onNext();
     else if (dx < -70) onTogglePane();
@@ -123,7 +125,7 @@ export function ResultPanel({
   return (
     <motion.section
       aria-label={t("practice.evLoss")}
-      className="rounded-sheet border border-line bg-surface p-4 shadow-xl"
+      className="@container rounded-sheet border border-line bg-surface p-4 shadow-xl"
       style={{ touchAction: "pan-y" }}
       drag="x"
       dragConstraints={{ left: 0, right: 0 }}
@@ -135,13 +137,17 @@ export function ResultPanel({
       transition={{ type: "spring", stiffness: 300, damping: 28 }}
       data-testid="result"
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
         <GradeBadge grade={j.grade} score={a.score} />
-        <div className="flex flex-wrap justify-end gap-1.5 text-xs font-semibold text-muted">
-          {a.timeout && <span className="rounded-full bg-surface-2 px-2 py-0.5">{t("practice.timeUp")}</span>}
-          {a.hint && <span className="rounded-full bg-surface-2 px-2 py-0.5">{t("practice.hintUsed")}</span>}
-          {j.rngMiss && <span className="rounded-full bg-surface-2 px-2 py-0.5">{t("practice.rngMiss")}</span>}
-        </div>
+        {notes.length > 0 && (
+          <div className="flex flex-1 basis-32 flex-wrap justify-end gap-1.5 text-xs font-semibold text-muted">
+            {notes.map((n) => (
+              <span key={n} className="rounded-full bg-surface-2 px-2 py-0.5">
+                {t(n)}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="mt-1 flex items-end justify-center gap-2 text-center">
@@ -149,8 +155,13 @@ export function ResultPanel({
           <div className="text-xs font-bold text-muted">
             <Term id="evLoss">{t("practice.evLoss")}</Term>
           </div>
-          <div className="text-7xl font-black leading-none tabular-nums sm:text-8xl" style={{ color: gradeColor(j.grade) }} data-testid="ev-loss">
-            {loss < 0.005 ? "0.00" : `−${loss.toFixed(2)}`}
+          {/* a character takes about 0.6em: a long number ("−150.25", large text) is as large as the card is wide */}
+          <div
+            className="text-[length:min(var(--size),100cqi/var(--ems))] font-black leading-none tabular-nums [--size:4.5rem] sm:[--size:6rem]"
+            style={{ color: gradeColor(j.grade), "--ems": loss.length * 0.6 } as CSSProperties}
+            data-testid="ev-loss"
+          >
+            {loss}
           </div>
           <div className="mt-0.5 text-sm font-bold text-muted">bb</div>
         </div>

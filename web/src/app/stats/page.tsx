@@ -347,7 +347,7 @@ export default function StatsPage() {
         <section className="rounded-card border border-line bg-surface p-4" data-testid="icm-record">
           <h2 className="font-bold">{t("stats.icm")}</h2>
           <p className="mb-3 mt-1 text-xs text-muted">{t("stats.icmDesc")}</p>
-          <dl className="grid grid-cols-3 gap-2 text-center">
+          <dl className="grid upto-cols-3 gap-2 text-center">
             {[
               [t("stats.attempts"), String(icm.n)],
               [t("stats.accuracy"), `${Math.round(icm.accuracy * 100)}%`],

@@ -197,7 +197,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
 
         {asking && round?.q && (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
               <span className="font-extrabold">
                 {heroName} · {t("practice.yourTurn")}
               </span>

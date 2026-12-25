@@ -120,6 +120,16 @@
   --radius-sheet: 1.5rem;
 }
 
+/* ------------------------------------------------------------------ columns */
+/* a row of choices: columns of one width, except that a long name takes what it needs (it is never broken) */
+@utility even-cols-* {
+  grid-template-columns: repeat(--value(integer), minmax(max-content, 1fr));
+}
+/* boxes side by side: at most this many, fewer where they would be narrower than --col-min (a small screen, large text) */
+@utility upto-cols-* {
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--col-min, 6rem), calc((100% - (--value(integer) - 1) * 0.625rem) / --value(integer))), 1fr));
+}
+
 /* ------------------------------------------------------------------ the edges of the screen */
 /* What the device covers when the app was opened from an iPhone's Home Screen: the status bar, the home indicator, and
    the sides of a turned phone (app/layout.tsx asks for the whole screen). 0 in a browser tab. docs/12 */
@@ -162,12 +172,12 @@ body {
 }
 /* Japanese line breaks (docs/12): at phrase boundaries where the browser can (word-break: auto-phrase, Chromium; others
    ignore it and break between any two characters as before), never a line starting with ー, a small kana or closing
-   punctuation (line-break: strict), and inside a phrase only when it does not fit on a line at all (overflow-wrap:
-   anywhere also keeps the min-content widths of grids and flex items as they were). All three are inherited. */
+   punctuation (line-break: strict), and inside a phrase only when it does not fit on a line at all (overflow-wrap; not
+   `anywhere`: with it everything in a row may shrink to one letter's width, "10" over "0"). All three are inherited. */
 html:lang(ja) {
   word-break: auto-phrase;
   line-break: strict;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 /* short headings: lines of even length; running text: no one-word last line (progressive: ignored where unsupported).
    Only the style: `text-wrap: …` also says "wrap", and from here that beats `truncate` and `whitespace-nowrap`. */
@@ -181,10 +191,13 @@ li {
   text-wrap-style: pretty;
 }
 /* where phrases are not found (Safari, every browser on an iPhone): the name of a button that takes two lines gets
-   lines of even length, not one character alone on the second */
+   lines of even length, not one character alone on the second; a heading breaks at its spaces */
 @supports not (word-break: auto-phrase) {
   html:lang(ja) button {
     text-wrap-style: balance;
+  }
+  html:lang(ja) :is(h1, h2, h3) {
+    word-break: keep-all;
   }
 }
 :focus-visible {
@@ -199,6 +212,13 @@ button,
 }
 button:disabled {
   cursor: not-allowed;
+}
+/* gives way in a narrow row (the chosen text is cut): not as wide as its longest choice. Without `contain`, Safari
+   counts the text that is cut into the width of the page, which can then be scrolled sideways */
+select {
+  min-width: 0;
+  max-width: 100%;
+  contain: paint;
 }
 ::selection {
   background: color-mix(in oklab, var(--accent) 45%, transparent);
@@ -315,18 +335,21 @@ dialog::backdrop {
   background-color: var(--allin);
   background-image: var(--pat-raise);
 }
-/* A row of action buttons (practice ActionBar, the next-action buttons of Study): one row; four or more on a bar narrower
-   than 36rem go on two rows, so a label such as 「フォールド」 stays on one line. The spans come from lib/util/barLayout.ts. */
+/* A row of action buttons (practice ActionBar, the next-action buttons of Study): side by side, as wide as each other as
+   long as their names fit (フォールド is never broken); four or more on a bar narrower than 36rem go on two rows. How much
+   of the bar a button then asks for comes from lib/util/barLayout.ts. */
 .action-bar {
   container-type: inline-size;
-  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
 }
 .action-bar > * {
-  grid-column: span var(--one);
+  flex: 1 1 0;
+  min-width: min-content;
 }
 @container (max-width: 36rem) {
   .action-bar[data-rows="2"] > * {
-    grid-column: span var(--two);
+    flex-basis: var(--basis);
   }
 }
 .cell .lbl {
@@ -449,10 +472,10 @@ dialog::backdrop {
   mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
 }
 .row-fade[data-more~="left"] {
-  --fade-left: 2.5rem;
+  --fade-left: var(--fade, 2.5rem);
 }
 .row-fade[data-more~="right"] {
-  --fade-right: 2.5rem;
+  --fade-right: var(--fade, 2.5rem);
 }
 
 /* grade tones (text on surface, AA) */

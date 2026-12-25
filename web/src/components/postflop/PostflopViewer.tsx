@@ -9,6 +9,7 @@ import { edgeTone, KIND_ACTION, useEdgeText } from "@/components/postflop/edge";
 import { TurnReport } from "@/components/postflop/TurnReport";
 import { CurveChart, Histogram } from "@/components/Charts";
 import { EvCompare } from "@/components/EvCompare";
+import { TableBox } from "@/components/TableBox";
 import { Term } from "@/components/Term";
 import { StrategyBreakdown } from "@/components/StrategyBreakdown";
 import { classInfo } from "@/lib/poker/hands";
@@ -215,7 +216,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                   {t("study.reach")} {(reach * 100).toFixed(reach < 0.01 ? 2 : 1)}%
                 </span>
               </div>
-              <div className="action-bar grid gap-2" {...barProps(bar)}>
+              <div className="action-bar gap-2" {...barProps(bar)}>
                 {node.edges.map((e, i) => {
                   const can = e.code >= 0;
                   return (
@@ -229,7 +230,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
                       className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"
                       data-k={actions[i]?.tone}
                     >
-                      <span className="text-sm font-extrabold">{actions[i]?.label}</span>
+                      <span className="break-keep text-sm font-extrabold">{actions[i]?.label}</span>
                       <span className="text-xs font-semibold opacity-95">{mix[i] !== undefined ? `${(mix[i] * 100).toFixed(1)}%` : "…"}</span>
                       {!can && <span className="text-[0.62rem] opacity-90">{nodeEnded(e.code)}</span>}
                     </button>
@@ -241,7 +242,7 @@ export function PostflopViewer({ flop, oopName, ipName, exploit, nodeId, onNode,
 
           {node.type === "decision" && sol && d && (
             <>
-              <div role="tablist" aria-label={t("study.modeLabel")} className="grid grid-cols-4 gap-1 rounded-card bg-surface p-1">
+              <div role="tablist" aria-label={t("study.modeLabel")} className="grid even-cols-4 gap-1 rounded-card bg-surface p-1">
                 {MODES.map((md) => (
                   <button key={md} role="tab" type="button" aria-selected={mode === md} onClick={() => setMode(md)} className={`min-h-tap rounded-control text-sm font-bold ${mode === md ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
                     {t(`study.mode.${md}` as Key)}
@@ -426,23 +427,24 @@ export function ComboPanel({ cls, node, d, actions, board }: { cls: number; node
         </p>
       )}
       <p className="mb-2 text-xs text-muted">{t("pf.comboHint")}</p>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[18rem] text-sm">
+      {/* narrow columns (short heads, the EV under the frequency), so that a phone shows the four actions of a bet */}
+      <TableBox className="-mx-2 px-0.5">
+        <table className="w-full whitespace-nowrap text-sm">
           <thead>
-            <tr className="text-left text-xs text-muted">
-              <th className="pb-1 font-semibold" scope="col">
+            <tr className="align-bottom text-xs text-muted [&>th]:pb-1 [&>th]:font-semibold">
+              <th className="text-left" scope="col">
                 {t("pf.combos")}
               </th>
-              <th className="pb-1 text-right font-semibold" scope="col">
-                {t("study.weight")}
+              <th className="pl-1 text-right" scope="col" aria-label={t("study.weight")}>
+                {t("pf.col.weight")}
               </th>
               {actions.map((a, i) => (
-                <th key={i} className="pb-1 text-right font-semibold" scope="col">
+                <th key={i} className="whitespace-normal break-keep pl-1 text-right" scope="col">
                   {a.label}
                 </th>
               ))}
-              <th className="pb-1 text-right font-semibold" scope="col">
-                {t("study.equity")}
+              <th className="pl-1 text-right" scope="col" aria-label={t("study.equity")}>
+                {t("pf.col.equity")}
               </th>
             </tr>
           </thead>
@@ -465,20 +467,20 @@ export function ComboPanel({ cls, node, d, actions, board }: { cls: number; node
                       </span>
                     )}
                   </th>
-                  <td className="text-right tabular-nums">{Math.round(w * 100)}%</td>
+                  <td className="pl-1 text-right tabular-nums">{Math.round(w * 100)}</td>
                   {actions.map((_, a) => (
-                    <td key={a} className="whitespace-nowrap pl-1 text-right tabular-nums">
+                    <td key={a} className="pl-1 text-right tabular-nums">
                       <b>{w > 0 ? Math.round(d.freq[a * NC + h] * 100) : "–"}</b>
-                      {w > 0 && <span className="ml-1 text-xs text-muted">{d.ev[a * NC + h].toFixed(1)}</span>}
+                      {w > 0 && <span className="block text-xs text-muted">{d.ev[a * NC + h].toFixed(1)}</span>}
                     </td>
                   ))}
-                  <td className="text-right tabular-nums">{w > 0 ? `${(d.eq[h] * 100).toFixed(0)}%` : "–"}</td>
+                  <td className="pl-1 text-right tabular-nums">{w > 0 ? (d.eq[h] * 100).toFixed(0) : "–"}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </TableBox>
       {shown !== null && node.type === "decision" && node.data && (
         <>
           <EvCompare stats={comboStats(node, shown)} actions={actions} title={t("evc.titleCombo", { combo: cardText(COMBOS[shown].c1) + cardText(COMBOS[shown].c2) })} />

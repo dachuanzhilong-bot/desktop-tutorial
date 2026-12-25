@@ -19,7 +19,7 @@ export function SessionSummary({ results, onAgain, onExit }: { results: Result[]
           {s.totalScore}
         </p>
       </header>
-      <dl className="grid grid-cols-3 gap-2 text-center">
+      <dl className="grid upto-cols-3 gap-2 text-center">
         {[
           [t("practice.hands"), String(s.n)],
           [t("practice.accuracy"), `${Math.round(s.accuracy * 100)}%`],

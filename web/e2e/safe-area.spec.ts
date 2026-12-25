@@ -40,7 +40,7 @@ const covered = (page: Page, { top, bottom, left, right }: Insets) =>
           top > 0 && r.top < top && "the status bar",
           // (the page itself scrolls on under the home indicator: only what stays there counts)
           inNav && r.bottom > window.innerHeight - bottom && "the home indicator",
-          !row && ((left > 0 && r.left < left) || (right > 0 && r.right > window.innerWidth - right)) && "the side",
+          !row && ((left > 0 && r.left < left) || (right > 0 && r.right > document.documentElement.clientWidth - right)) && "the side",
         ].filter(Boolean);
         for (const s of sides) out.push(`${(e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 24)} is under ${s}`);
       }

@@ -212,7 +212,7 @@ export default function IcmPage() {
 
         <section className="space-y-2" aria-label={t("icm.accuracy")}>
           <h2 className="font-bold">{t("icm.accuracy")}</h2>
-          <div role="group" aria-label={t("icm.accuracy")} className="grid grid-cols-3 gap-1 rounded-card bg-surface p-1">
+          <div role="group" aria-label={t("icm.accuracy")} className="grid even-cols-3 gap-1 rounded-card bg-surface p-1">
             {(["fast", "std", "high"] as const).map((a) => (
               <button key={a} type="button" aria-pressed={d.acc === a} data-testid={`icm-acc-${a}`} onClick={() => setD((p) => ({ ...p, acc: a }))} className={`min-h-tap rounded-control text-sm font-bold ${d.acc === a ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
                 {t(`icm.acc.${a}` as Key)}

@@ -255,7 +255,7 @@ function Study({ store }: { store: SolutionStore }) {
             {t("study.reach")} {(node.reach * 100).toFixed(node.reach < 0.01 ? 2 : 1)}%
           </span>
         </div>
-        <div className="action-bar grid gap-2" {...barProps(bar)}>
+        <div className="action-bar gap-2" {...barProps(bar)}>
           {node.actions.map((a, i) => {
             const pct = mix[i] !== undefined ? Math.round(mix[i] * 1000) / 10 : null;
             const can = a.child >= 0;
@@ -271,7 +271,7 @@ function Study({ store }: { store: SolutionStore }) {
                 className="seg flex min-h-cta flex-col items-center justify-center rounded-card px-1 py-1.5 text-white shadow transition-transform active:scale-[0.97] disabled:opacity-60"
                 data-k={actions[i].tone}
               >
-                <span className="text-sm font-extrabold">{nextLabel(actions[i], a)}</span>
+                <span className="break-keep text-sm font-extrabold">{nextLabel(actions[i], a)}</span>
                 <span className="text-xs font-semibold opacity-95">{pct === null ? "…" : `${pct}%`}</span>
                 {!can && <span className="text-[0.62rem] opacity-90">{a.child === -2 ? "—" : t(termKey(a.term))}</span>}
               </button>
@@ -281,7 +281,7 @@ function Study({ store }: { store: SolutionStore }) {
       </section>
 
       {/* mode tabs */}
-      <div role="tablist" aria-label={t("study.modeLabel")} className="grid grid-cols-4 gap-1 rounded-card bg-surface p-1">
+      <div role="tablist" aria-label={t("study.modeLabel")} className="grid even-cols-4 gap-1 rounded-card bg-surface p-1">
         {MODES.map((md) => (
           <button
             key={md}

@@ -150,7 +150,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
         )}
         {asking && round?.q && view && (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
               <span className="font-extrabold">
                 {heroName} · {t("practice.yourTurn")}
               </span>

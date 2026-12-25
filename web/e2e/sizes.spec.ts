@@ -39,6 +39,72 @@ test.describe("four options on a 360px screen", () => {
   });
 });
 
+test.describe("narrow rows and large text (A++ in the settings)", () => {
+  test.use({ viewport: { width: 360, height: 780 } });
+
+  /** a name on two lines or wider than its button, a button over the edge of the screen; and how many share each row */
+  const look = (page: Page, scale: number) =>
+    page.getByRole("group", { name: "Actions" }).first().evaluate(async (bar, x) => {
+      document.documentElement.style.setProperty("--text-scale", String(x));
+      await new Promise(requestAnimationFrame);
+      const buttons = [...bar.querySelectorAll("button")];
+      const faults = buttons.flatMap((b) => {
+        const name = b.querySelector("span")!;
+        const range = document.createRange();
+        range.selectNodeContents(name);
+        const lines = new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        const [text, box] = [range.getBoundingClientRect(), b.getBoundingClientRect()];
+        return [
+          ...(lines > 1 ? [`${name.textContent} takes ${lines} lines`] : []),
+          ...(text.left < box.left || text.right > box.right ? [`${name.textContent} is wider than its button`] : []),
+          ...(box.left < 0 || box.right > document.documentElement.clientWidth ? [`${name.textContent} leaves the screen`] : []),
+        ];
+      });
+      if (document.documentElement.scrollWidth > document.documentElement.clientWidth) faults.push("the page is wider than the screen");
+      const boxes = buttons.map((b) => b.getBoundingClientRect());
+      const rows = [...new Set(boxes.map((r) => Math.round(r.top)))].map((y) => boxes.filter((r) => Math.round(r.top) === y));
+      const [left, right] = [bar.getBoundingClientRect().left, bar.getBoundingClientRect().right];
+      for (const r of rows) if (Math.abs(r[0].left - left) > 1 || Math.abs(r.at(-1)!.right - right) > 1) faults.push("a row does not fill the width");
+      return { faults, rows: rows.map((r) => r.length), widths: rows.map((r) => Math.round(Math.max(...r.map((b) => b.width)) - Math.min(...r.map((b) => b.width)))) };
+    }, scale);
+
+  test("three options on two tables: the names are whole, side by side in the normal size", async ({ page }) => {
+    // a row of 304px for フォールド, コール, オールイン: a third of it is one pixel too little for five letters
+    await page.goto("/practice/#spot=vs4bet");
+    await page.getByTestId("tables-2").click();
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("action-3").first()).toBeVisible({ timeout: 20_000 });
+    expect(await look(page, 1)).toMatchObject({ faults: [], rows: [3] });
+    expect(await look(page, 1.3)).toMatchObject({ faults: [], rows: [2, 1] });
+  });
+
+  test("five options: two rows, in large text too", async ({ page }) => {
+    await page.goto("/practice/#seat=5&spot=vsOpen");
+    await page.getByTestId("depth-40").click();
+    await expect(page.getByTestId("depth-40")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("action-3")).toBeVisible({ timeout: 20_000 });
+    // as wide as each other in the normal size
+    expect(await look(page, 1)).toEqual({ faults: [], rows: [2, 3], widths: [0, 0] });
+    expect(await look(page, 1.15)).toMatchObject({ faults: [], rows: [2, 3] });
+    // (here the all-in may take a row of its own)
+    expect(await look(page, 1.3)).toMatchObject({ faults: [] });
+  });
+
+  test("study: the five next-action buttons", async ({ page }) => {
+    await page.goto("/study/#d=40&p=F-F-F-F-R3");
+    await expect(page.locator('[data-testid^="next-"]')).toHaveCount(5);
+    for (const scale of [1, 1.15, 1.3]) {
+      const wide = await page.locator('[data-testid^="next-"]').evaluateAll(async (bs, x) => {
+        document.documentElement.style.setProperty("--text-scale", String(x));
+        await new Promise(requestAnimationFrame);
+        return bs.filter((b) => b.scrollWidth > b.clientWidth + 1 || b.getBoundingClientRect().right > document.documentElement.clientWidth).map((b) => b.textContent);
+      }, scale);
+      expect(wide, `text x${scale}`).toEqual([]);
+    }
+  });
+});
+
 test.describe("five options on a 390px screen", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
