@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 const more = (row: HTMLElement) => ({ left: row.scrollLeft > 1, right: row.scrollLeft + row.clientWidth < row.scrollWidth - 1 });
 
 /**
- * A row that can be wider than the screen (tabs, flops).
+ * A row that can be wider than the screen (tabs, flops, a table: TableBox).
  * - The chosen item (aria-selected / aria-current) is brought to the row's middle when `chosen` changes and it is not
  *   fully in view. Only the row moves: scrollIntoView could move the page too.
  * - `data-more` names the sides with more items ("", "left", "right", "left right"); the class `row-fade` (globals.css)
@@ -36,6 +36,7 @@ export function useScrollRow<T extends HTMLElement>(chosen: unknown, edge = 0) {
     row.addEventListener("scroll", mark, { passive: true });
     const size = new ResizeObserver(mark);
     size.observe(row);
+    for (const item of row.children) size.observe(item); // (a table that got wider in a box of the same width)
     return () => {
       row.removeEventListener("scroll", mark);
       size.disconnect();

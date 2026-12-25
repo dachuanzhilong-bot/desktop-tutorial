@@ -8,7 +8,7 @@ import { GridAction, preflopGridActions } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
 import { PendingStep, shortcutFor } from "@/lib/practice/engine";
 import type { DrillState } from "@/lib/practice/drill";
-import { createPreflopDrill } from "@/lib/practice/preflopDrill";
+import { createPreflopDrill, stepsShown } from "@/lib/practice/preflopDrill";
 import type { PreflopOutcome, PreflopRound } from "@/lib/practice/preflopDrill";
 import { mergeAnswers } from "@/lib/practice/sizeGroups";
 import { useDrillSession } from "@/lib/practice/useDrillSession";
@@ -36,7 +36,6 @@ export interface TableSlot {
   onChange: (s: { phase: string; results: Result[] }) => void;
 }
 
-const STEP_MS = 520;
 /** the room of the table while a question is open (globals.css .play-table): 7/8 as tall as wide, 16rem at least */
 const TABLE_ROOM = "play-table w-full [--least:16rem] [--tall:0.875]";
 
@@ -75,7 +74,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
     if (l && onPostflop) onPostflop(l);
     return !!l;
   };
-  const ses = useDrillSession(drill, { timer: config.timer, stepMs: STEP_MS, reduceMotion: !!reduce, onExit, handOff, keyboard: slot ? slot.keyboard : true });
+  const ses = useDrillSession(drill, { timer: config.timer, reduceMotion: !!reduce, onExit, handOff, keyboard: slot ? slot.keyboard : true });
   const { phase, round, shown, answer, results, pane } = ses;
   const report = slot?.onChange;
   useEffect(() => {
@@ -92,8 +91,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
   const lastAction = useMemo(() => {
     const out: (LastAction | null)[] = [null, null, null, null, null, null];
     if (!round) return out;
-    for (let i = 0; i < Math.min(shown, round.queue.length); i++) {
-      const s = round.queue[i];
+    for (const s of stepsShown(m, round, shown)) {
       const amount = s.action.kind >= ActionKind.Raise || (s.action.kind === ActionKind.Call && s.before.level > 0);
       out[s.actor] = { name: actionLabel(s.action, s.actor, s.before, t), amount: amount ? fmtBB(s.action.to) : undefined };
     }
@@ -197,7 +195,7 @@ export function Session({ store, repo, config, onExit, onPostflop, slot }: { sto
 
         {asking && round?.q && (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
               <span className="font-extrabold">
                 {heroName} · {t("practice.yourTurn")}
               </span>

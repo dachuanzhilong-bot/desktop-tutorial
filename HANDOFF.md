@@ -15,14 +15,15 @@
 - **フェーズ 6（今までの見直し、2026-12-24 の持ち主の依頼）**: 6-1（全カードの解と端末のリバーを速くする。`docs/14` §27）、6-2（出荷しているフロップのエクイティの表示を正確な値に）、6-3（ポストフロップの練習でターンとリバーが出ない不具合、アプリのメモリ、電波の無いときの練習）、6-5（iPhone のブラウザのエンジン WebKit でも e2e を流す）、6-6（でたらめに押し続けて壊れる所を探す `npm run monkey`。選んだものと見えている結果の食い違いを直した）。5-14 の PC の計算は、6-1 のソルバーで流す（約 8〜12 時間の見込み）。
 - 重い計算は持ち主の PC で行う。頼み方は `.claude/skills/pc-job`、届いた結果の読み方は `pc-results`、解データの差し替えは `data-publish`、変更の確かめ方は `tessera-checks`。
 - 単体テストの落とし穴: 全ファイル（252 フロップ）を同期で読むテストは、60 秒ごとにイベントループに返さないと Vitest が「Timeout calling onTaskUpdate」で落ちる（`setImmediate` を待つ。3-5 で直した）。
-- e2e の落とし穴: 見出しやボタンは、アプリのスクリプトが動く前の HTML に入っている。テストからデータベース `tessera` に書く前に、`e2e/appDb.ts` の `appDbReady(page)` で待つ（PR #107）。文字を打つ前は、`e2e/ready.ts` の `hydrated(欄)` で待つ。「今日の数」を見る前は `atNoon(page)`（日付の変わる時刻に落ちた）。
+- e2e の落とし穴: 見出しやボタンは、アプリのスクリプトが動く前の HTML に入っている。テストからデータベース `tessera` に書く前に、`e2e/appDb.ts` の `appDbReady(page)` で待つ（PR #107）。文字を打つ前は、`e2e/ready.ts` の `hydrated(page)` で待つ。「今日の数」を見る前は `atNoon(page)`（日付の変わる時刻に落ちた）。ページが横にはみ出していないかは、`e2e/layout.ts` の `tooWide(page)` で見る（スマホの設定では `window.innerWidth` もページと一緒に広がる。これと比べる検査は、2026-12-25 まで一度も落ちることができなかった）。めったに出ない問題（大きい損失など）が要るテストは、くじ引きで待たずに `e2e/deals.ts` の `sameDeals(page)` で毎回同じ札にし、`reducedMotion: "reduce"` で答えの前の動きを飛ばす。
 - WebKit の e2e の落とし穴: Playwright の WebKit は、service worker の通信を切ったり（`setOffline`）、代わりに答えたり（`route`）できない。電波の無い検査は `e2e/network.ts` の `setOffline(context, …)` を使い（テスト用のサーバーが接続を切る）、題に `{ tag: "@sw" }` を付ける。WebKit は、ページを離れて切れた通信も例外として報告する。例外を集めるときは `e2e/network.ts` の `exceptionsOf(page)` を使う。手元に WebKit が無いときは、Docker の `mcr.microsoft.com/playwright:v<版>-noble` の中で `npx playwright test -c playwright.webkit.config.ts` を流せる（プロキシの環境変数は消す）。Linux の WebKit は、通信を受け持つプロセスがときどき落ち、その試験の保存も消える（2026-12-24 に 3,022 ページで 7 回）。だから WebKit だけ、落ちた試験を 2 回までやり直す（結果に「flaky」と出る）。iPhone が同じプロセスを終わらせたときのアプリの動きは、わざと終わらせて確かめている（`e2e/lost-process.spec.ts`）。
 - **iPhone の画面が固まる不具合の回避**（`lib/util/nextTask.ts`、`src/instrumentation-client.ts`）: iOS がアプリの裏で通信のプロセスを終わらせると、React が次の処理を頼む `MessageChannel` が二度と届かなくなり、戻ってきたアプリは押しても動かなかった（WebKit の不具合。2026-10-31 に WebKit 側で直ったが、どの iOS から入るかは不明）。React は `setImmediate` があればそちらを使うので、`window.postMessage` で作ったものを、React より先に入れている。消すのは、直った iOS が行き渡ってから。
+- **ファイルを読んだ後の処理は、それだけの番（タスク）で始める**（`gunzip` の最後の `yieldToMain`）: ブラウザは、読み込みを待っていた処理を、「文字が入った」と知らせている途中でも動かす。React はその場で、文字が入る前の内容で画面を描き直し、打った文字が消えた（iPhone のエンジンで、開いてすぐ打つと約 100 回に 1 回）。新しい読み込みも `gunzip` を通すか、最後に `yieldToMain` を待つ。
 - 持ち主は作業を Claude に任せている（「全てClaudeに任せます」）。返事はやさしい日本語で。決まりは `CLAUDE.md`（画面の文言の変更・利用者データの形式・外に出る操作は持ち主の確認が要る）。
 
 ## 未確認のこと
 
 - 実 Supabase（`supabase/schema.sql` は未適用）でのログイン・同期。偽サーバーと E2E でだけ確かめている（`ARCHITECTURE.md` §5）。
 - スマホの実機・スクリーンリーダー（VoiceOver / TalkBack）。画面は Playwright のスマホの幅で、Chromium と、iPhone のブラウザのエンジンの WebKit（2026-12-24 から。CI の `webkit` のジョブ、`npm run e2e:webkit`）の両方で見ている。ホーム画面から開いた iPhone で、時計やホームバーをよける所（`docs/12`「画面の端」）は、よける幅を与えた Chromium でだけ見た。実機で確かめたい。
-- `word-break: auto-phrase`（日本語を文節で改行する。`docs/12`）は Chromium だけ。iPhone の Safari では 1 文字ごとに改行する（ボタンの名前だけは、2 行の長さをそろえる）。
+- `word-break: auto-phrase`（日本語を文節で改行する。`docs/12`）は Chromium だけ。iPhone の Safari では 1 文字ごとに改行する（ボタンの名前は 2 行の長さをそろえ、見出しは空白の所でだけ改行する）。
 - `e2e/depth.spec.ts` の mobile がまれに落ちた件（2026-11-14 に 1 回、Analyze →「Studyで見る」が 100bb のまま）。2026-12-04 にローカルで 66 回（CPU を 8 倍遅くしたものを含む）流して再現せず、CI の直近 100 回にもない。再び出たら、`app/study/page.tsx` のマウント時に URL のハッシュがまだ無い場合を疑う。2026-12-23 に、Next が古い住所を少し後に書き直して移動を消す不具合を Study で見つけて直した（PR #111。`e2e/tables.spec.ts`）。同じ原因だったかは、わかっていない。

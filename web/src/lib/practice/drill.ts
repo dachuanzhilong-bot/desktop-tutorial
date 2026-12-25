@@ -78,6 +78,8 @@ export interface DrillAdapter<Round, Step, O extends AnswerOutcome> {
   prepare?(): void;
   /** the steps the table plays before the question */
   steps(round: Round): Step[];
+  /** how long the table waits before it shows this step (milliseconds) */
+  pace(step: Step): number;
   /** the hero's question at the end of the steps, or null when the hand ends there */
   question(round: Round): Question | null;
   /** grade an answer and work out where it leads (pure: no saving, no sound) */
@@ -91,6 +93,9 @@ export interface DrillAdapter<Round, Step, O extends AnswerOutcome> {
   /** save the settled answer (the screen does not wait for it) */
   record(round: Round, answer: Answered<O>): void;
 }
+
+/** the pace of a step that moves no chips (a fold, a check): up to eight of them came before a question, half a second each */
+export const QUICK_MS = 130;
 
 export function initDrill<Round, Step, O extends AnswerOutcome>(): DrillState<Round, Step, O> {
   return { phase: "loading", round: null, steps: [], question: null, shown: 0, answer: null, results: [], pane: "result", hint: { used: false, index: null }, askedAt: 0 };

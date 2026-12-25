@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -67,7 +68,7 @@ test.describe("equity calculator", () => {
   test("works on a phone: nothing wider than the screen, cards 44px to take out", async ({ page }) => {
     await page.goto("/equity/");
     await expect(page.getByTestId("equity-0")).toBeVisible({ timeout: 20_000 });
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
     const slot = page.getByRole("button", { name: /あなた 1枚目/ });
     const box = await slot.boundingBox();

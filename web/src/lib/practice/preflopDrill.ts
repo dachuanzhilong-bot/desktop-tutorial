@@ -8,10 +8,11 @@ import type { Key } from "../i18n/ja";
 import { allSeats } from "../solution/seats";
 import { applyAction, initialState, stateAt } from "../solution/tree";
 import { ActionKind, Terminal } from "../solution/types";
-import type { NodeSolution, PublicState } from "../solution/types";
+import type { Manifest, NodeSolution, PublicState } from "../solution/types";
 import type { Repo } from "../storage/types";
 import { newId } from "../util/id";
 import { shuffle, weightedPick } from "../util/rng";
+import { QUICK_MS } from "./drill";
 import type { AnswerOutcome, DrillAdapter } from "./drill";
 import { buildQuestion, judge, NodeSource, PendingStep, playOutOpponents, Question, stepsTo } from "./engine";
 import { preflopRef } from "./position";
@@ -66,6 +67,9 @@ const SHORTCUT_KINDS: [string, ActionKind][] = [
   ["r", ActionKind.Raise],
   ["a", ActionKind.AllIn],
 ];
+
+/** the hand so far, as the table shows it after `shown` steps of the round: a hand that goes on after an answer starts in the middle of it */
+export const stepsShown = (m: Manifest, r: PreflopRound, shown: number): PendingStep[] => [...stepsTo(m, r.queue[0]?.node ?? r.q!.nodeId), ...r.queue.slice(0, shown)];
 
 export function createPreflopDrill(opts: { store: NodeSource & { build: string }; repo: Repo; config: PreflopDrillConfig; rnd: () => number; now?: () => number }): PreflopDrill {
   const { store, repo, config, rnd } = opts;
@@ -137,6 +141,7 @@ export function createPreflopDrill(opts: { store: NodeSource & { build: string }
     },
     start: () => (config.mode === "spot" ? startSpot() : startHand()),
     steps: (r) => r.queue,
+    pace: (s) => (s.action.kind === ActionKind.Fold ? QUICK_MS : 520),
     question: (r) => r.q,
 
     answer(r, i) {

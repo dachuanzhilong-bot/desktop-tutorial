@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { classByName } from "../poker/hands";
 import type { Answered } from "../practice/drill";
 import { judge, stepsTo } from "../practice/engine";
-import { createPreflopDrill } from "../practice/preflopDrill";
+import { createPreflopDrill, stepsShown } from "../practice/preflopDrill";
 import type { PreflopDrillConfig, PreflopOutcome, PreflopRound } from "../practice/preflopDrill";
 import { DEFAULT_FILTER } from "../practice/sampler";
 import { applyAction, initialState, stateAt } from "../solution/tree";
@@ -43,6 +43,38 @@ function oldKey(actions: { kind: ActionKind }[], k: string): number {
   else if (/^[1-9]$/.test(k)) idx = Number(k) - 1 < actions.length ? Number(k) - 1 : -1;
   return idx;
 }
+
+describe("pre-flop drill: the pace before a question (REFACTOR_PLAN 6-8)", () => {
+  /** how long the others take to act before the question at the end of `line` */
+  const wait = async (line: string) => {
+    const { d, r } = await fixedRound(walk(m, line));
+    return d.steps(r).reduce((ms, s) => ms + d.pace(s), 0);
+  };
+
+  it("folds go by at once, a raise and a call get the time to be seen", async () => {
+    expect(await wait("")).toBe(0); // first to act
+    expect(await wait("FFF")).toBe(390); // the button, folded to (it was 1,560 ms, half a second a fold)
+    expect(await wait("FFFRF")).toBe(1040); // the big blind facing the button's open (2,600 ms)
+    expect(await wait("FFRCF")).toBe(1430); // … and a call
+  });
+});
+
+describe("pre-flop drill: what the table shows of a hand (REFACTOR_PLAN 6-8)", () => {
+  it("a hand that goes on after an answer keeps the actions before it", async () => {
+    const { d, r } = await fixedRound(NODE, AKS, "hand"); // UTG, HJ fold, CO opens
+    const kinds = (x: PreflopRound, shown: number) => stepsShown(m, x, shown).map((s) => `${s.actor} ${ActionKind[s.action.kind]}`);
+    expect(kinds(r, 0)).toEqual([]);
+    expect(kinds(r, 2)).toEqual(["0 Fold", "1 Fold"]);
+    expect(kinds(r, 3)).toEqual(["0 Fold", "1 Fold", "2 Raise"]);
+
+    const raise = m.nodes[NODE].actions.findIndex((x) => x.kind === ActionKind.Raise && x.child >= 0);
+    const on = (await d.next(r, settle(d.answer(r, raise))))!;
+    // (the button's own raise and the open it answered had no name on the table any more)
+    expect(kinds(on, 0)).toEqual(["0 Fold", "1 Fold", "2 Raise", "3 Raise"]);
+    expect(kinds(on, on.queue.length)).toHaveLength(4 + on.queue.length);
+    expect(stepsShown(m, on, on.queue.length).at(-1)).toEqual(on.queue.at(-1));
+  });
+});
 
 describe("pre-flop drill: keys and the time limit", () => {
   it("the shortcuts of every decision are the ones the screen had", () => {

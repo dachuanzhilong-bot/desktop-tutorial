@@ -69,7 +69,7 @@ export function HandPanel({ sol, h, actions }: { sol: NodeSolution; h: number; a
       </div>
       <FreqBars sol={sol} h={h} actions={actions} best={best} />
       <EvCompare stats={classStats(sol, h)} actions={actions} />
-      <dl className="mt-4 grid grid-cols-3 gap-2 text-center">
+      <dl className="mt-4 grid upto-cols-3 gap-2 text-center">
         <div className="rounded-control bg-surface-2 py-2">
           <dt className="text-xs text-muted">
             <Term id="equity">{t("study.equity")}</Term>

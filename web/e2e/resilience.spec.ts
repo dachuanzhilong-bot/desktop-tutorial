@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { hydrated } from "./ready";
 
 // Error boundaries, 404 and the offline notice: the app must never end on a blank screen.
 
@@ -58,9 +59,47 @@ test("an offline notice appears and disappears with the connection", async ({ pa
   await expect(page.getByTestId("offline-banner")).toHaveCount(0);
 });
 
+/**
+ * The solution's last file reaches the app while the browser is telling it that something was typed: after the page's first
+ * listener has heard of it, and before React's. On an iPhone's engine this happens by itself (3 of 150 times, when the text
+ * was typed right after the page had opened).
+ */
+const solutionArrivesWithTheText = (page: Page) =>
+  page.addInitScript(() => {
+    const w = window as unknown as { waiting?: boolean };
+    const read = Response.prototype.arrayBuffer;
+    let typed = () => {};
+    const moment = new Promise<void>((resolve) => (typed = resolve));
+    let unzipped = 0; // the manifest, then the first decisions
+    Response.prototype.arrayBuffer = async function (this: Response) {
+      const fromTheNetwork = this.url !== "";
+      const bytes = await read.call(this);
+      if (!fromTheNetwork && ++unzipped === 2) {
+        w.waiting = true;
+        await moment;
+      }
+      return bytes;
+    };
+    window.addEventListener("input", () => typed(), true);
+  });
+
+for (const [path, field, ranges] of [
+  ["/builder/", "range-text", "AA,KK"],
+  ["/solve/", "range-oop-text", "AA,KK"],
+] as const)
+  test(`what is typed at the very moment the solution arrives stays in the field: ${path}`, async ({ page }) => {
+    await solutionArrivesWithTheText(page);
+    await page.goto(path);
+    await page.waitForFunction(() => (window as unknown as { waiting?: boolean }).waiting);
+    await page.getByTestId(field).fill(ranges);
+    await page.waitForTimeout(300); // the screen is drawn with the solution
+    await expect(page.getByTestId(field)).toHaveValue(ranges);
+  });
+
 test("a database connection the browser has dropped is opened again: what is saved next is kept", async ({ page, context, browserName }) => {
   test.skip(browserName !== "chromium", "only Chromium lets a test drop it; the same code on every engine: src/lib/__tests__/idb.connection.test.ts");
   await page.goto("/builder/");
+  await hydrated(page);
   await page.getByTestId("range-text").fill("AA,KK");
   await page.getByTestId("range-import").click();
   await page.getByTestId("range-save").click();
@@ -93,6 +132,7 @@ const fillDisk = (page: Page, full: boolean) => page.evaluate((full) => void ((w
 test("a save that fails is told on the screen, until one succeeds", async ({ page }) => {
   await diskCanBeFull(page);
   await page.goto("/builder/");
+  await hydrated(page);
   await page.getByTestId("range-text").fill("AA,KK");
   await page.getByTestId("range-import").click();
   const banner = page.getByTestId("save-banner");

@@ -26,6 +26,7 @@ import { GRADES } from "@/lib/practice/grading";
 import { GRADE_GLYPH, gradeColor } from "@/components/practice/ResultPanel";
 import type { Key } from "@/lib/i18n/ja";
 import { tableTagOf } from "@/lib/i18n/tables";
+import { emsOf } from "@/lib/util/emsOf";
 
 function lossColor(loss: number): string {
   const t = Math.min(1, loss / 0.5);
@@ -211,9 +212,11 @@ export default function StatsPage() {
               [t("stats.avgLoss"), `${sum.avgLoss.toFixed(2)}bb`],
               [t("stats.avgScore"), sum.avgScore.toFixed(0)],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-card bg-surface p-3 text-center">
+              <div key={k} className="@container rounded-card bg-surface p-3 text-center">
                 <dt className="text-xs text-muted">{k}</dt>
-                <dd className="text-2xl font-black">{v}</dd>
+                <dd className="fit-number font-black leading-8 [--size:1.5rem]" style={emsOf(v)}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>
@@ -347,15 +350,17 @@ export default function StatsPage() {
         <section className="rounded-card border border-line bg-surface p-4" data-testid="icm-record">
           <h2 className="font-bold">{t("stats.icm")}</h2>
           <p className="mb-3 mt-1 text-xs text-muted">{t("stats.icmDesc")}</p>
-          <dl className="grid grid-cols-3 gap-2 text-center">
+          <dl className="grid upto-cols-3 gap-2 text-center">
             {[
               [t("stats.attempts"), String(icm.n)],
               [t("stats.accuracy"), `${Math.round(icm.accuracy * 100)}%`],
               [t("stats.avgLoss"), `${icm.avgLoss.toFixed(2)}%`],
             ].map(([k, v]) => (
-              <div key={k} className="rounded-control bg-surface-2 p-2">
+              <div key={k} className="@container rounded-control bg-surface-2 p-2">
                 <dt className="text-xs text-muted">{k}</dt>
-                <dd className="text-xl font-black">{v}</dd>
+                <dd className="fit-number font-black leading-7 [--size:1.25rem]" style={emsOf(v)}>
+                  {v}
+                </dd>
               </div>
             ))}
           </dl>

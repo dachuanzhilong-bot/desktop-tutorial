@@ -6,6 +6,7 @@
  */
 import { flopsMatching } from "./boardFilter";
 import type { Key } from "../i18n/ja";
+import { QUICK_MS } from "../practice/drill";
 import type { AnswerOutcome, DrillAdapter, DrillPhase } from "../practice/drill";
 import { judge } from "../practice/engine";
 import type { Question } from "../practice/engine";
@@ -226,6 +227,7 @@ export function createPostflopDrill(opts: {
       ahead.catch(() => {}); // `start` tries again
     },
     steps: (r) => r.steps,
+    pace: (s) => (s.label?.key === "check" || s.label?.key === "fold" ? QUICK_MS : 560),
     question: (r) => r.q,
 
     answer(r, i) {
@@ -325,19 +327,17 @@ export interface PostTableView {
 export function postTableView(round: PostflopRound, shown: number, phase: DrillPhase, chosen: number | null): PostTableView {
   const { flop } = round;
   const heroNode = round.q?.nodeId ?? round.lastNode;
-  let nodeId = 0;
-  if (shown > 0) {
-    const s = round.steps[shown - 1];
-    nodeId = s.toNode >= 0 ? s.toNode : s.nodeId;
-  }
+  // the hand so far: a play-through that goes on after an answer starts in the middle of it
+  const line = [...pathSteps(flop, round.steps[0]?.nodeId ?? heroNode), ...round.steps.slice(0, shown)];
+  const now = line.at(-1);
+  let nodeId = now ? (now.toNode >= 0 ? now.toNode : now.nodeId) : 0;
   if (phase === "asking" || phase === "answered") nodeId = heroNode;
   const ctx = contextAt(flop, nodeId);
   const node = flop.nodes[nodeId];
   const last: (EdgeLabel | null)[] = [null, null];
   let streetBets: [number, number] = ctx.streetInv;
   let foldedP: number | null = null;
-  for (let i = 0; i < Math.min(shown, round.steps.length); i++) {
-    const s = round.steps[i];
+  for (const s of line) {
     if (s.card !== null) {
       last[0] = null;
       last[1] = null;
@@ -347,11 +347,10 @@ export function postTableView(round: PostflopRound, shown: number, phase: DrillP
     }
   }
   // the move that just ended the hand is not part of a node's context
-  if (shown > 0 && round.steps[shown - 1].toNode < 0 && round.steps[shown - 1].label) {
-    const s = round.steps[shown - 1];
+  if (now && now.toNode < 0 && now.label) {
     const bump = streetBets.slice() as [number, number];
-    const e = flop.nodes[s.nodeId].edges[s.edgeIndex];
-    if (e.kind !== 0) bump[s.actor] = e.amount;
+    const e = flop.nodes[now.nodeId].edges[now.edgeIndex];
+    if (e.kind !== 0) bump[now.actor] = e.amount;
     streetBets = bump;
   }
   if (phase === "answered" && chosen !== null && round.q) {

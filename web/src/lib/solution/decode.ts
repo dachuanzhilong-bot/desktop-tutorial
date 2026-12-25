@@ -1,4 +1,5 @@
 import { NUM_CLASSES } from "../poker/hands";
+import { yieldToMain } from "../util/yield";
 import { readRake } from "./rake";
 import type { Manifest, NodeMeta, NodeSolution, ActionMeta } from "./types";
 
@@ -109,9 +110,20 @@ export function isGzip(b: Uint8Array) {
   return b.length > 2 && b[0] === 0x1f && b[1] === 0x8b;
 }
 
+/**
+ * The bytes of a file, unzipped: the last step of every file the app reads. What waits for the file goes on in a task of its
+ * own. Otherwise a browser may run it in the middle of an event: when a letter is typed, between the page's first listener and
+ * React's. React takes what the file changes for a part of that event, draws the screen at once, with the field as it was
+ * before the letter, and the letter is gone (seen on WebKit: a range typed while the solution was arriving).
+ */
 export async function gunzip(buf: ArrayBuffer): Promise<Uint8Array> {
   const bytes = new Uint8Array(buf);
-  if (!isGzip(bytes)) return bytes;
+  const file = isGzip(bytes) ? await unzip(bytes) : bytes;
+  await yieldToMain();
+  return file;
+}
+
+async function unzip(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
   if (typeof DecompressionStream === "undefined") throw new Error("DecompressionStream is not supported by this browser");
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(stream).arrayBuffer());

@@ -8,6 +8,7 @@ import { SessionSummary } from "@/components/practice/Summary";
 import { GridAction } from "@/components/RangeGrid";
 import { Skeleton } from "@/components/Skeleton";
 import { edgeTone, useEdgeText } from "@/components/postflop/edge";
+import { LineSoFar } from "@/components/postflop/LineSoFar";
 import { PostTable, PostTableMini } from "@/components/postflop/PostTable";
 import { COMBOS, cardOf } from "@/lib/postflop/combos";
 import { createPostflopDrill, postTableView } from "@/lib/postflop/drillAdapter";
@@ -26,7 +27,6 @@ import type { Repo } from "@/lib/storage/types";
 import { haptic } from "@/lib/util/haptics";
 import { cryptoRandom } from "@/lib/util/rng";
 
-const STEP_MS = 560;
 /** the room of the table while a question is open (globals.css .play-table): a little taller than wide, 16rem at least */
 const TABLE_ROOM = "play-table w-full [--least:16rem] [--tall:1.15]";
 const KIND = [ActionKind.Fold, ActionKind.Call, ActionKind.Raise, ActionKind.AllIn];
@@ -56,7 +56,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
   const sc = index?.scenarios.find((s) => s.id === config.scenario);
   const seatNames: [string, string] = sc ? [sc.oop, sc.ip] : ["OOP", "IP"];
 
-  const ses = useDrillSession(drill, { timer: config.timer, stepMs: STEP_MS, reduceMotion: !!reduce, onExit });
+  const ses = useDrillSession(drill, { timer: config.timer, reduceMotion: !!reduce, onExit });
   const { phase, round, shown, answer, results, pane } = ses;
   const hintIdx = ses.hint.index;
 
@@ -113,10 +113,12 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
   const heroCards = round ? ([cardOf(COMBOS[round.combo].c1), cardOf(COMBOS[round.combo].c2)] as [ReturnType<typeof cardOf>, ReturnType<typeof cardOf>]) : null;
 
   return (
-    <div className="play mx-auto flex w-full max-w-md flex-1 flex-col gap-3" data-phase={phase} data-testid="session">
+    <div className="play mx-auto flex w-full max-w-md flex-1 flex-col gap-3 low:gap-2" data-phase={phase} data-testid="session">
       <SessionTopBar results={results} onFinish={ses.finish} />
 
       {config.timer > 0 && asking && <TimerBar seconds={config.timer} restart={`${round?.q?.nodeId}:${round?.combo}:${results.length}`} />}
+
+      {phase !== "failed" && (round && view && phase !== "loading" ? <LineSoFar flop={round.flop} nodeId={view.nodeId} end={round.q?.nodeId ?? round.lastNode} seats={seatNames} /> : <div className="h-4" />)}
 
       {phase === "failed" ? (
         <DrillFailed onRetry={ses.next} />
@@ -142,7 +144,8 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
         </div>
       )}
 
-      <div className={`mt-auto space-y-2.5 pb-1 ${answered || phase === "handEnd" ? "" : "play-answers"}`}>
+      {/* (on a low screen the line above the table takes the room of the tip) */}
+      <div className={`mt-auto flex flex-col gap-2.5 pb-1 ${answered || phase === "handEnd" ? "" : "play-answers low:[--tip:0rem]"}`}>
         {phase === "animating" && round && shown < round.steps.length && round.steps[shown].actor >= 0 && (
           <p className="text-center text-sm font-semibold text-muted" role="status">
             {t("practice.opponentActs", { p: seatNames[round.steps[shown].actor] })}
@@ -150,7 +153,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
         )}
         {asking && round?.q && view && (
           <>
-            <div className="flex items-center justify-between text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
               <span className="font-extrabold">
                 {heroName} · {t("practice.yourTurn")}
               </span>
@@ -179,7 +182,7 @@ export function PostSession({ config, repo, onExit, source }: { config: PostConf
                 ses.showHint(i);
               }}
             />
-            <p className="text-center text-xs text-muted">{t("practice.hint")}</p>
+            <p className="text-center text-xs text-muted low:hidden">{t("practice.hint")}</p>
           </>
         )}
         {answered && round?.q && answer && (

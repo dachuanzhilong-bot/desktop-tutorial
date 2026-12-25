@@ -78,7 +78,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                   className={`absolute flex -translate-x-1/2 -translate-y-1/2 z-30 items-center gap-1 whitespace-nowrap rounded-full bg-black/55 py-0.5 font-bold text-white ${compact ? "px-1.5 text-[0.65rem]" : "px-2 text-xs short:px-1.5 short:text-[0.65rem]"}`}
                   initial={reduce ? false : { left: `${p.x}%`, top: `${p.y}%`, opacity: 0, scale: 0.6 }}
                   animate={{ left: `${toCenter.x}%`, top: `${toCenter.y}%`, opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.6 }}
+                  exit={reduce ? undefined : { opacity: 0, scale: 0.6 }}
                   transition={{ type: "spring", stiffness: 260, damping: 24 }}
                 >
                   <span aria-hidden className="inline-block h-3 w-3 shrink-0 rounded-full border-2 border-dashed border-white bg-accent" />
@@ -129,7 +129,7 @@ export function PokerTable({ seats, hero, state, stack, actor, lastAction, heroC
                     key={`${said.name} ${said.amount ?? ""}`}
                     initial={reduce ? false : { opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
+                    exit={reduce ? undefined : { opacity: 0 }}
                     className={`mt-0.5 font-bold text-white drop-shadow ${compact ? "text-[0.62rem]" : `text-[0.68rem] short:text-[0.62rem] ${folded ? "short:hidden" : ""}`}`}
                   >
                     {said.name}

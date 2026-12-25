@@ -71,13 +71,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           {NAV.map(({ href, key, Icon, also }) => {
             const active = isActive(href, also);
             return (
-              <li key={href} className="flex-1">
+              <li key={href} className="min-w-0 flex-1">
+                {/* (six names side by side: in large text on a narrow phone no larger than a sixth of the screen holds) */}
                 <Link
                   href={href}
                   aria-current={active ? "page" : undefined}
-                  className={`flex min-h-16 flex-col items-center justify-center gap-1 text-[0.72rem] font-semibold transition-colors lg:min-h-tap-lg lg:flex-row lg:justify-start lg:gap-3 lg:rounded-control lg:px-2 lg:text-sm ${active ? "text-accent-text lg:bg-accent/15" : "text-muted hover:text-ink lg:hover:bg-surface"}`}
+                  className={`flex min-h-16 flex-col items-center justify-center gap-1 whitespace-nowrap text-[length:min(0.72rem,3.9vw)] font-semibold transition-colors lg:min-h-tap-lg lg:flex-row lg:justify-start lg:gap-3 lg:rounded-control lg:px-2 lg:text-sm ${active ? "text-accent-text lg:bg-accent/15" : "text-muted hover:text-ink lg:hover:bg-surface"}`}
                 >
-                  <span className={`grid h-8 w-14 place-items-center rounded-full transition-colors lg:w-8 ${active ? "bg-accent/20 lg:bg-transparent" : ""}`}>
+                  <span className={`grid h-8 w-full max-w-14 place-items-center rounded-full transition-colors lg:w-8 ${active ? "bg-accent/20 lg:bg-transparent" : ""}`}>
                     <Icon width={22} height={22} />
                   </span>
                   {t(key)}

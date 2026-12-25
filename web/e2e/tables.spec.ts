@@ -38,6 +38,29 @@ test.describe("table sizes", () => {
     await expect(page.getByTestId("table-6")).toHaveAttribute("aria-checked", "true");
   });
 
+  test("practice at nine seats: the folds before a question go by at once", async ({ page }) => {
+    await page.goto("/practice/#seat=8&spot=vsOpen");
+    await page.getByTestId("table-9").click();
+    await expect(page.getByTestId("table-9")).toHaveAttribute("aria-checked", "true");
+    // how long the others act before the question
+    await page.evaluate(() => {
+      const at: Record<string, number> = {};
+      new MutationObserver(() => {
+        const phase = document.querySelector('[data-testid="session"]')?.getAttribute("data-phase");
+        if (!phase || at[phase]) return;
+        at[phase] = performance.now();
+        if (phase === "asking") document.body.dataset.wait = String(Math.round(at.asking - at.animating));
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-phase"] });
+    });
+    await page.getByTestId("seat-BB").click();
+    await page.getByTestId("start-practice").click();
+    await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 20_000 });
+    const wait = Number(await page.locator("body").getAttribute("data-wait"));
+    // the big blind: seven others fold or raise. Half a second each took 4.2 s and more; 1.4 s when one of them raises
+    expect(wait).toBeGreaterThan(900);
+    expect(wait).toBeLessThan(3_000);
+  });
+
   // Next writes the address Study has just written once more a moment later (its router's copy). An address followed in
   // between was overwritten by it: the page stayed where it was, or showed the new position under the old address.
   for (const order of ["after", "before"] as const) {

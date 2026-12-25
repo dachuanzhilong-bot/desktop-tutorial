@@ -61,6 +61,31 @@ export function contextAt(flop: PfFlop, id: number): NodeContext {
   return { board, pot: potNow, streetInv, toCall, potNow };
 }
 
+/** a street that is over: what was done on it, from the first bet on (nothing: both players checked) */
+export interface PastStreet {
+  street: number;
+  moves: { actor: 0 | 1; label: EdgeLabel }[];
+}
+
+/**
+ * The streets before the one of node `id`. The table shows only the moves of the street that is played, so these are
+ * what a question has to tell besides. (A check before a bet is not named: the bet of the player in position tells it.)
+ */
+export function pastStreets(flop: PfFlop, id: number): PastStreet[] {
+  const out: PastStreet[] = [];
+  let moves: PastStreet["moves"] = [];
+  for (const { node, edgeIndex } of stepsTo(flop, id)) {
+    if (node.type === "chance") {
+      out.push({ street: node.street, moves });
+      moves = [];
+      continue;
+    }
+    const label = labelEdge(flop, node.id, edgeIndex);
+    if (label.key !== "check") moves.push({ actor: node.actor as 0 | 1, label });
+  }
+  return out;
+}
+
 /** the cards dealt at a chance node, each as likely: those of the file, or every live card where the river is solved on the device */
 const dealt = (n: PfNode): number => (n.riverStart ? live(n) : n.edges.length);
 /** the cards not on the board at a chance node (`street`: the one that ends there) */

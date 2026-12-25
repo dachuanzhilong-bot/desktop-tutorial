@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { tooWide } from "./layout";
 
 test.beforeEach(async ({ context }) => {
   await context.addInitScript(() => localStorage.setItem("tessera.settings.v1", JSON.stringify({ onboarded: true })));
@@ -52,10 +53,10 @@ test.describe("learning path", () => {
   test("all the lessons are listed, in order, and the page fits the phone", async ({ page }) => {
     await page.goto("/learn/");
     await expect(page.getByTestId("lesson-list").getByRole("listitem")).toHaveCount(9);
-    const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w = await tooWide(page);
     expect(w).toBeLessThanOrEqual(0);
     await page.getByTestId("lesson-icm").click();
-    const w2 = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const w2 = await tooWide(page);
     expect(w2).toBeLessThanOrEqual(0);
   });
 

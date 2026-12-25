@@ -54,7 +54,7 @@ export function PostTable({ seats, hero, board, pot, streetInv, stacks, actor, l
             key={lastAction[p]}
             initial={reduce ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
+            exit={reduce ? undefined : { opacity: 0 }}
             className={`mt-0.5 whitespace-nowrap text-[0.7rem] font-bold text-white drop-shadow ${top ? "" : "short:absolute short:bottom-2.5 short:right-[calc(50%+2.4rem)] short:mt-0"}`}
           >
             {lastAction[p]}
@@ -107,7 +107,7 @@ export function PostTable({ seats, hero, board, pot, streetInv, stacks, actor, l
 /** one-line summary of the table (board, hero's cards, pot) used next to the result card */
 export function PostTableMini({ board, heroCards, pot, potLabel, lastAction, hero }: { board: number[]; heroCards: [Card, Card] | null; pot: number; potLabel: string; lastAction: string | null; hero: string }) {
   return (
-    <div className="felt flex items-center justify-between gap-2 rounded-card px-3 py-2" role="group" aria-label={`Table, ${potLabel} ${fmtBB(pot)}bb`} data-testid="post-table-mini">
+    <div className="felt flex flex-wrap items-center justify-between gap-2 rounded-card px-3 py-2" role="group" aria-label={`Table, ${potLabel} ${fmtBB(pot)}bb`} data-testid="post-table-mini">
       <div className="flex gap-1" aria-label="board">
         {board.map((c) => (
           <PlayingCard key={c} card={cardOf(c)} size="sm" />
@@ -119,7 +119,7 @@ export function PostTableMini({ board, heroCards, pot, potLabel, lastAction, her
       </div>
       <div className="flex flex-col items-center gap-0.5">
         <div className="flex gap-0.5">{heroCards && heroCards.map((c, i) => <PlayingCard key={i} card={c} size="sm" />)}</div>
-        <div className="text-[0.65rem] font-bold text-white">{hero}{lastAction ? ` · ${lastAction}` : ""}</div>
+        <div className="break-keep text-center text-[0.65rem] font-bold text-white">{hero}{lastAction ? ` · ${lastAction}` : ""}</div>
       </div>
     </div>
   );

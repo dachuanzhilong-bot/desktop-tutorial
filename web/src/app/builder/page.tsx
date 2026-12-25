@@ -363,7 +363,7 @@ export default function BuilderPage() {
 
       <section className="space-y-2 rounded-card border border-line bg-surface p-4" aria-label={t("builder.use")}>
         <h2 className="font-bold">{t("builder.use")}</h2>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid upto-cols-2 gap-2 text-sm [--col-min:8.75rem]">
           <button type="button" data-testid="use-oop" disabled={combos <= 0} onClick={() => use("oop")} className="min-h-tap-lg rounded-control border border-accent font-bold text-accent-text disabled:opacity-50">
             {t("builder.useOop")}
           </button>

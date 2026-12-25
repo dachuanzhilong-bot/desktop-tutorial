@@ -77,7 +77,7 @@ export default function OddsPage() {
   })();
 
   const evText = (v: number) => (Math.abs(v) < 0.005 ? t("odds.v.even", { x: "0" }) : v > 0 ? t("odds.v.plus", { x: `+${amount(v)}` }) : t("odds.v.minus", { x: amount(v) }));
-  const chip = (on: boolean) => `min-h-tap rounded-full border px-3 text-sm font-semibold ${on ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`;
+  const chip = (on: boolean) => `min-h-tap break-keep rounded-full border px-3 text-sm font-semibold ${on ? "border-accent bg-accent text-accent-ink" : "border-line bg-surface text-muted"}`;
   const dash = "–";
 
   return (
@@ -123,7 +123,7 @@ export default function OddsPage() {
         </div>
         <div className="grid grid-cols-2 items-end gap-3">
           <Field id="odds-outs" label={t("odds.outs.n")} value={outs} onChange={setOuts} />
-          <div role="group" aria-label={t("odds.outs.street")} className="grid grid-cols-2 gap-1 rounded-control bg-surface-2 p-1">
+          <div role="group" aria-label={t("odds.outs.street")} className="grid even-cols-2 gap-1 rounded-control bg-surface-2 p-1">
             {(["flop", "turn"] as const).map((s) => (
               <button key={s} type="button" aria-pressed={street === s} data-testid={`street-${s}`} onClick={() => setStreet(s)} className={`min-h-tap rounded-control text-sm font-bold ${street === s ? "bg-accent text-accent-ink" : "text-muted"}`}>
                 {t(`odds.street.${s}` as Key)}

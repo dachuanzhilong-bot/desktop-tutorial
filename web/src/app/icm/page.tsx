@@ -6,6 +6,7 @@ import { Term } from "@/components/Term";
 import { RangeCells } from "@/components/ranges/RangeCells";
 import { ResultOfBefore } from "@/components/solve/ResultOfBefore";
 import { SolveTabs } from "@/components/solve/SolveTabs";
+import { TableBox } from "@/components/TableBox";
 import { IcmClient } from "@/lib/icm/client";
 import type { IcmProgress } from "@/lib/icm/client";
 import { IcmInput, IcmSolution, parsePayouts, PAYOUT_PRESETS, POSITIONS, rangePercent } from "@/lib/icm/model";
@@ -212,7 +213,7 @@ export default function IcmPage() {
 
         <section className="space-y-2" aria-label={t("icm.accuracy")}>
           <h2 className="font-bold">{t("icm.accuracy")}</h2>
-          <div role="group" aria-label={t("icm.accuracy")} className="grid grid-cols-3 gap-1 rounded-card bg-surface p-1">
+          <div role="group" aria-label={t("icm.accuracy")} className="grid even-cols-3 gap-1 rounded-card bg-surface p-1">
             {(["fast", "std", "high"] as const).map((a) => (
               <button key={a} type="button" aria-pressed={d.acc === a} data-testid={`icm-acc-${a}`} onClick={() => setD((p) => ({ ...p, acc: a }))} className={`min-h-tap rounded-control text-sm font-bold ${d.acc === a ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
                 {t(`icm.acc.${a}` as Key)}
@@ -257,38 +258,40 @@ export default function IcmPage() {
               {t("icm.exploit", { x: result.exploit.toFixed(2) })} · {t("solve.iterCount", { n: result.iterations })}
             </p>
             {JSON.stringify(table) !== JSON.stringify(result.input) && <ResultOfBefore />}
-            <table className="w-full text-sm" data-testid="icm-equity">
-              <caption className="sr-only">{t("icm.equity")}</caption>
-              <thead>
-                <tr className="text-left text-xs text-muted">
-                  <th scope="col" className="py-1 font-semibold">
-                    {t("icm.eq.pos")}
-                  </th>
-                  <th scope="col" className="text-right font-semibold">
-                    {t("icm.eq.stack")}
-                  </th>
-                  <th scope="col" className="text-right font-semibold">
-                    {t("icm.eq.chips")}
-                  </th>
-                  <th scope="col" className="text-right font-semibold">
-                    {t("icm.eq.icm")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.input.stacks.map((s, i) => (
-                  <tr key={i} className={i === d.hero ? "font-extrabold" : ""}>
-                    <th scope="row" className="py-1 text-left font-inherit">
-                      {pos[i]}
-                      {i === d.hero ? ` (${t("icm.hero")})` : ""}
+            <TableBox>
+              <table className="w-full whitespace-nowrap text-sm" data-testid="icm-equity">
+                <caption className="sr-only">{t("icm.equity")}</caption>
+                <thead>
+                  <tr className="text-left text-xs text-muted">
+                    <th scope="col" className="py-1 font-semibold">
+                      {t("icm.eq.pos")}
                     </th>
-                    <td className="text-right tabular-nums">{s}bb</td>
-                    <td className="text-right tabular-nums">{((100 * s) / total).toFixed(1)}%</td>
-                    <td className="text-right tabular-nums">{result.sol.startEquity[i].toFixed(1)}%</td>
+                    <th scope="col" className="pl-2 text-right font-semibold">
+                      {t("icm.eq.stack")}
+                    </th>
+                    <th scope="col" className="pl-2 text-right font-semibold">
+                      {t("icm.eq.chips")}
+                    </th>
+                    <th scope="col" className="pl-2 text-right font-semibold">
+                      {t("icm.eq.icm")}
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {result.input.stacks.map((s, i) => (
+                    <tr key={i} className={i === d.hero ? "font-extrabold" : ""}>
+                      <th scope="row" className="py-1 text-left font-inherit">
+                        {pos[i]}
+                        {i === d.hero ? ` (${t("icm.hero")})` : ""}
+                      </th>
+                      <td className="pl-2 text-right tabular-nums">{s}bb</td>
+                      <td className="pl-2 text-right tabular-nums">{((100 * s) / total).toFixed(1)}%</td>
+                      <td className="pl-2 text-right tabular-nums">{result.sol.startEquity[i].toFixed(1)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </TableBox>
             <p className="text-xs text-muted">{t("icm.eq.hint")}</p>
           </section>
 

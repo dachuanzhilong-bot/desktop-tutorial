@@ -79,7 +79,7 @@ export function SolveInputs({ form, set, pickAcc, quick, can3bp, savedRanges, bu
 
       <section className="space-y-3" aria-label={t("solve.accuracy")}>
         <h2 className="font-bold">{t("solve.accuracy")}</h2>
-        <div role="group" aria-label={t("solve.accuracy")} className="grid grid-cols-3 gap-1 rounded-card bg-surface p-1">
+        <div role="group" aria-label={t("solve.accuracy")} className="grid even-cols-3 gap-1 rounded-card bg-surface p-1">
           {(["draft", "std", "high"] as const).map((a) => (
             <button key={a} type="button" aria-pressed={acc === a} data-testid={`acc-${a}`} onClick={() => pickAcc(a)} className={`min-h-tap rounded-control text-sm font-bold ${acc === a ? "bg-accent text-accent-ink" : "text-muted hover:text-ink"}`}>
               {t(`solve.acc.${a}` as Key)}
