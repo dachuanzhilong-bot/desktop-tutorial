@@ -396,7 +396,7 @@ dialog::backdrop {
   flex-direction: column;
   justify-content: flex-end; /* a single row stays where the thumb is */
   /* whose turn it is (1.25rem), two rows of buttons (4rem each, 0.875rem apart), the tip (1rem), and what is between them */
-  min-height: 12.625rem;
+  min-height: calc(11rem + var(--tip, 1.625rem));
 }
 
 /* suit colours (four-colour deck is the default; two-colour switches via data attr on the card) */

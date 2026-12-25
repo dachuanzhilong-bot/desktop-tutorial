@@ -416,6 +416,7 @@ export const en: Record<Key, string> = {
   "pf.riverApprox": "The river is an approximation re-solved on this device from the ranges that reach it ({n} iterations).",
   "pf.bet": "Bet",
   "pf.raise": "Raise",
+  "pf.bothCheck": "both check",
   "pf.pot": "Pot {pot}bb · stack {stack}bb",
   "pf.toCall": "Call {n}bb",
   "pf.end.fold": "Hand ends (fold)",

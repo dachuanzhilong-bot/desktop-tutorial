@@ -476,6 +476,37 @@ test("with less motion a change is on the screen at once, in every element", asy
   expect(sizes).toEqual([1.3, 1.3, 1.3]);
 });
 
+// a label or a bet that leaves the table fades out: with less motion the question began with what a seat had done before
+// (the opener's "raise 2.5" under its 4-bet, the check of the flop on the turn), for 0.3 seconds
+for (const [game, link] of [
+  ["pre-flop", "spot=vs4bet"],
+  ["post-flop", "mode=postSpot&scenario=3bp-btn-bb&flop=2"],
+] as const)
+  test(`with less motion the table is at rest when a question is asked (${game})`, async ({ page }) => {
+    await sameDeals(page);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    // the words and numbers on the table at the moment of the question
+    await page.addInitScript(() => {
+      let was: string | undefined;
+      new MutationObserver(() => {
+        const session = document.querySelector<HTMLElement>('[data-testid="session"]');
+        const phase = session?.dataset.phase;
+        if (phase === "asking" && was !== phase) document.documentElement.dataset.asked = session!.querySelector(".felt")!.textContent!;
+        was = phase;
+      }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-phase"] });
+    });
+    await page.goto(`/practice/#${link}`);
+    if (game === "post-flop") await page.getByTestId("street-0").click(); // the turn and the river
+    await page.getByTestId("start-practice").click();
+    for (let i = 0; i < 3; i++) {
+      await expect(page.getByTestId("session")).toHaveAttribute("data-phase", "asking", { timeout: 25_000 });
+      await page.waitForTimeout(500);
+      expect(await page.locator(".felt").textContent(), `question ${i}`).toBe(await page.locator("html").getAttribute("data-asked"));
+      await page.locator('[data-testid^="action-"]').first().click();
+      await page.getByTestId("next-hand").click();
+    }
+  });
+
 /**
  * `text-wrap: pretty` / `balance` on an element (globals.css) also sets it to wrap, over the `white-space: nowrap` of
  * these two: the long name took several lines, and on an iPhone a chip of a scrolling row got one letter per line.

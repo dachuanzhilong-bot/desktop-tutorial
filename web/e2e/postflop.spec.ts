@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import type { Locator } from "@playwright/test";
+import { sameDeals } from "./deals";
 import { atNoon } from "./ready";
 import { tooWide } from "./layout";
 
@@ -330,6 +331,31 @@ test.describe("postflop practice", () => {
     await expect(page.getByTestId("today-count")).toHaveText("1");
   });
 
+  test("spot practice on the turn and the river: what was done on the streets before stays on the screen", async ({ page }) => {
+    await sameDeals(page);
+    await page.emulateMedia({ reducedMotion: "reduce" }); // (nothing of the line is played then: it was not to be seen at all)
+    await page.goto("/practice/#mode=postSpot&scenario=3bp-btn-bb&flop=2"); // (a flop both ways: bet and checked through)
+    await page.getByTestId("street-0").click(); // the turn and the river
+    await page.getByTestId("start-practice").click();
+    const line = page.getByTestId("line-so-far");
+    const seen = new Set<string>();
+    for (let i = 0; i < 40 && seen.size < 4; i++) {
+      await expect(page.locator('[data-testid^="action-"]').first()).toBeVisible({ timeout: 25_000 });
+      const cards = await page.getByTestId("post-table").getByLabel("board").locator("> *").count();
+      // one part per street that is over: both checked, or who bet and what came of it
+      const move = "(両者チェック|(BB|BTN) ベット \\d+%( → (BB|BTN) (レイズ \\d+%|オールイン))? → コール)";
+      await expect(line).toHaveText(new RegExp(`^フロップ ${move}${cards === 5 ? ` ターン ${move}` : ""}$`));
+      const text = await line.innerText();
+      seen.add(`${cards} cards`).add(text.includes("ベット") ? "a bet" : "checks only");
+      // and it is still there next to the answer
+      await page.locator('[data-testid^="action-"]').first().click();
+      await expect(page.getByTestId("result")).toBeVisible();
+      await expect(line).toHaveText(text);
+      await page.getByTestId("next-hand").click();
+    }
+    expect([...seen].sort()).toEqual(["4 cards", "5 cards", "a bet", "checks only"]);
+  });
+
   test("play-through: the opponent acts and the hero decides street by street", async ({ page }) => {
     await page.goto("/practice/");
     await page.getByTestId("mode-post").click();
@@ -348,6 +374,45 @@ test.describe("postflop practice", () => {
       await page.getByTestId("next-hand").click();
     }
     await expect(page.getByTestId("hands-count")).toContainText(/[1-9]/);
+  });
+
+  test("play-through: after an answer the hand goes on from the same table, not from the flop", async ({ page }) => {
+    await sameDeals(page);
+    await page.goto("/practice/");
+    await page.getByTestId("mode-post").click();
+    await page.getByTestId("hero-oop").click();
+    await page.getByTestId("start-practice").click();
+    // every number of cards the table has shown
+    await page.evaluate(() => {
+      const seen: number[] = [];
+      Object.assign(window, { seen });
+      new MutationObserver(() => {
+        const n = document.querySelector('[data-testid="post-table"] [aria-label="board"]')?.children.length;
+        if (n && n !== seen.at(-1)) seen.push(n);
+      }).observe(document.body, { subtree: true, childList: true });
+    });
+    const seen = () => page.evaluate(() => (window as unknown as { seen: number[] }).seen.splice(0));
+    let late = 0; // answers on the turn and later after which the hand went on
+    for (let i = 0; i < 40 && late < 3; i++) {
+      const answer = page.locator('[data-testid^="action-"]').first();
+      const end = page.getByTestId("hand-end");
+      await expect(answer.or(end)).toBeVisible({ timeout: 25_000 });
+      if (await end.isVisible()) {
+        await end.getByRole("button").click();
+        continue;
+      }
+      const cards = await page.getByTestId("post-table").getByLabel("board").locator("> *").count();
+      await answer.click(); // check, or fold
+      const next = page.getByTestId("next-hand");
+      const goesOn = (await next.innerText()) === "次へ";
+      await seen();
+      await next.click();
+      if (!goesOn) continue;
+      await expect(answer.or(end)).toBeVisible({ timeout: 25_000 });
+      expect(Math.min(cards, ...(await seen())), `a hand that goes on with ${cards} cards`).toBe(cards);
+      if (cards > 3) late++;
+    }
+    expect(late).toBe(3);
   });
 
   test("a preflop play-through that reaches a BTN-vs-BB flop continues with the same hand on the flop", async ({ page }) => {

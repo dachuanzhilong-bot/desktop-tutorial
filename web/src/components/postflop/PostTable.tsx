@@ -54,7 +54,7 @@ export function PostTable({ seats, hero, board, pot, streetInv, stacks, actor, l
             key={lastAction[p]}
             initial={reduce ? false : { opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
+            exit={reduce ? undefined : { opacity: 0 }}
             className={`mt-0.5 whitespace-nowrap text-[0.7rem] font-bold text-white drop-shadow ${top ? "" : "short:absolute short:bottom-2.5 short:right-[calc(50%+2.4rem)] short:mt-0"}`}
           >
             {lastAction[p]}

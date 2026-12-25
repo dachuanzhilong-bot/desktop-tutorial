@@ -414,6 +414,7 @@ export const ja = {
   "pf.riverApprox": "リバーは、ここまでの到達レンジからこの端末で {n} 回反復して解き直した近似解です。",
   "pf.bet": "ベット",
   "pf.raise": "レイズ",
+  "pf.bothCheck": "両者チェック",
   "pf.pot": "ポット {pot}bb · スタック {stack}bb",
   "pf.toCall": "コール {n}bb",
   "pf.end.fold": "フォールドで終了",

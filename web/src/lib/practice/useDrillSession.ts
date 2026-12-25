@@ -19,8 +19,6 @@ export type { DrillAdapter } from "./drill";
 export interface DrillOptions<Round, Step, O extends AnswerOutcome> {
   /** seconds per decision, 0 = off; when it runs out the adapter's `timeout` answer is given */
   timer: number;
-  /** milliseconds per step of the animation */
-  stepMs: number;
   /** play the steps at once */
   reduceMotion: boolean;
   /** "finish" with no answers given leaves at once */
@@ -69,13 +67,13 @@ export function useDrillSession<Round, Step, O extends AnswerOutcome>(adapter: D
 
   // the animation of the steps, then the question (or the end of the hand)
   const { phase, shown, steps, round, question } = state;
-  const { timer, stepMs, reduceMotion } = opts;
+  const { timer, reduceMotion } = opts;
   useEffect(() => {
     if (phase !== "animating" || !round) return;
     const done = shown >= steps.length;
-    const id = window.setTimeout(() => send({ type: "tick", now: performance.now() }), done || reduceMotion ? 0 : stepMs);
+    const id = window.setTimeout(() => send({ type: "tick", now: performance.now() }), done || reduceMotion ? 0 : ad.current.pace(steps[shown]));
     return () => window.clearTimeout(id);
-  }, [phase, shown, steps, round, reduceMotion, stepMs, send]);
+  }, [phase, shown, steps, round, reduceMotion, send, ad]);
 
   // while the hero thinks: what the next question needs
   useEffect(() => {
