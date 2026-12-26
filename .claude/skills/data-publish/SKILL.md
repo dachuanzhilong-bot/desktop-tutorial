@@ -5,7 +5,7 @@ description: PC で計算したポストフロップの解データ（TSP1 v3。
 
 # 解データを公開する
 
-解データ（`*.bin.gz`。252 個で 475 MB。6-4 の形で詰めると 218 MB、5-14 の後は 396 個で約 340 MB）は git に入れない。PC が生の結果を Release に上げ、Actions が梱包して別の Release を作り、リポジトリには「どの Release か」（`web/data.lock.json`）と目次（`web/public/postflop/index.json`）だけを入れる。
+解データ（`*.bin.gz`。252 個で 218 MB、5-14 の後は 396 個で約 340 MB）は git に入れない。PC が生の結果を Release に上げ、Actions が梱包して別の Release を作り、リポジトリには「どの Release か」（`web/data.lock.json`）と目次（`web/public/postflop/index.json`）だけを入れる。
 
 ```
 PC: pc-publish.sh → Release pc-postflop-<日時>（pc-postflop.tar.gz: 生の .bin・.g1.json・g1-summary.tsv）
