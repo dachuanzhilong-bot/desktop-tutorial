@@ -24,7 +24,7 @@ import { parseBoard } from "@/lib/postflop/combos";
 import { useSettings } from "@/lib/settings";
 import { getRepo } from "@/lib/storage/idb";
 import type { SavedSolve } from "@/lib/storage/types";
-import { useLatest } from "@/lib/util/hooks";
+import { useAddress, useLatest, writeAddress } from "@/lib/util/hooks";
 
 /** a solve made on the Solve screen, opened by #solve=<id> (at a position of it with &p=<flop>@<line>, e.g. from the mistake notebook) */
 function SavedView({ id, pos }: { id: string; pos: string | null }) {
@@ -96,7 +96,6 @@ function PostflopStudy() {
   /** the last flop that finished loading, with the request it answers */
   const [loaded, setLoaded] = useState<{ key: string; flop: PfFlop } | null>(null);
   const flopKey = `${scenario}#${flopIdx}`;
-  const flop = loaded?.key === flopKey ? loaded.flop : null;
   /** the last flop that could not be loaded; it is asked for again when it is chosen again, or with the button (`tries`) */
   const [failed, setFailed] = useState<{ key: string; reason: string } | null>(null);
   const [tries, setTries] = useState(0);
@@ -106,6 +105,7 @@ function PostflopStudy() {
   const [solvePos, setSolvePos] = useState<string | null>(null);
   /** the line of a deep link (the part of `p=` after the flop): looked up once its flop has loaded; null = nothing to look up */
   const [wantLine, setWantLine] = useState<string | null>(null);
+  const flop = loaded?.key === flopKey && wantLine === null ? loaded.flop : null;
   /** the last river solved on this device (lib/postflop/river.ts), with its flop: being solved, how it opened, or failed */
   const [solving, setSolving] = useState<{ key: string } & Pick<RiverControls, "busy" | "last" | "error">>({ key: "", ...NO_RIVER });
 
@@ -118,25 +118,27 @@ function PostflopStudy() {
     setFailed(null);
   };
 
-  useEffect(() => {
-    const want = parsePostflopHash(location.hash);
-    // the deep link (#solve=… or #s=…&p=<flop>@<line>, lib/study/links.ts) is only known in the browser, after hydration
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time read of the URL hash
+  // the deep link: #solve=… or #s=…&p=<flop>@<line> (lib/study/links.ts)
+  useAddress((hash) => {
+    const want = parsePostflopHash(hash);
     setSolveId(want.solve);
     if (want.solve) return setSolvePos(want.pos);
-    if (want.scenario && PF_INDEX.scenarios.some((x) => x.id === want.scenario)) setScenario(want.scenario);
+    const known = PF_INDEX.scenarios.find((x) => x.id === want.scenario);
     // the flop is found by its board, the node by its line once the flop is here; what today's data does not have opens the root
     const target = postflopTargetFlop(PF_INDEX.flops, want);
+    if (!known && !target) return; // it names no position: the view stays where it is
+    const to = target?.flopIndex ?? flopIdx;
+    choose(known?.id ?? scenario, to);
+    if (!shownFlops.includes(to)) setKind(null);
     if (!target) return;
-    setFlopIdx(target.flopIndex);
     setWantLine(target.line);
     if (target.number !== null) setNodeId(target.number);
-  }, []);
+  });
 
   // a flop chosen by a link or a saved position (or cut off by the edge) is brought into view
   const flopRow = useScrollRow<HTMLDivElement>(`${flopIdx} of ${shownFlops.length}`);
 
-  const haveFlop = loaded?.key === flopKey;
+  const haveFlop = flop !== null;
   useEffect(() => {
     if (!scenario || haveFlop) return;
     let alive = true;
@@ -157,28 +159,19 @@ function PostflopStudy() {
     };
   }, [scenario, flopIdx, flopKey, haveFlop, wantLine, tries]);
 
-  // deep link in the URL once the user moves; the default view writes nothing right after load (Next mirrors
-  // history.replaceState into its router state, which could cancel a navigation the user has already started)
   // the position being shown, as `<flop>@<line>`: what the address bar and a saved position hold (never the flop's
   // index or the node number). The line needs the loaded flop; the root of a flop is known from the index alone, so
-  // choosing a flop puts it into the address at once (a write that came later, when the file has loaded, could
-  // cancel a navigation the user has started in between). null while a deep link's line is still to be looked up.
+  // choosing a flop puts it into the address at once. null while a deep link's line is still to be looked up.
   const board = index.flops[flopIdx];
   const pos = flop ? (flop.nodes[nodeId] ? postflopPos(flop, nodeId) : null) : nodeId === 0 && wantLine === null && board ? flopRootPos(parseBoard(board)) : null;
   const firstView = useRef(true);
   useEffect(() => {
-    // a saved solve (#solve=…) keeps its address
-    if (!scenario || pos === null || /(^|[#&])solve=/.test(location.hash)) return;
-    const first = firstView.current;
+    // not before the address has been read; a saved solve (#solve=…) keeps its own
+    if (solveId !== null || !scenario || pos === null) return;
+    // the default view leaves an address without a position as it is
+    if (!firstView.current || location.hash) writeAddress(postflopHash(scenario, pos));
     firstView.current = false;
-    const want = postflopHash(scenario, pos);
-    if (location.hash === want || (first && !location.hash)) return;
-    try {
-      history.replaceState(null, "", `${location.pathname}${want}`);
-    } catch {
-      /* ignore */
-    }
-  }, [scenario, pos]);
+  }, [scenario, pos, solveId]);
 
   const sc = index?.scenarios.find((s) => s.id === scenario);
 
@@ -222,7 +215,7 @@ function PostflopStudy() {
     return (
       <div className="space-y-4">
         {header}
-        <SavedView id={solveId} pos={solvePos} />
+        <SavedView key={solveId} id={solveId} pos={solvePos} />
       </div>
     );
 

@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ReactNode, useEffect, useRef } from "react";
+import { MouseEvent, ReactNode, useEffect, useRef } from "react";
 import type { Key } from "@/lib/i18n/ja";
 import { keepData } from "@/lib/pwa/keepData";
 import { useSettings } from "@/lib/settings";
 import { withBase } from "@/lib/util/base";
+import { useKnownEntries } from "@/lib/util/hooks";
 import { isInstalled } from "@/lib/util/install";
 import { IconBolt, IconChart, IconGear, IconGrid, IconHome, IconTarget } from "./icons";
 import { CrashProbe } from "./CrashProbe";
@@ -24,11 +25,25 @@ const NAV = [
   { href: "/settings/", key: "nav.settings", Icon: IconGear },
 ] as readonly { href: string; key: Key; Icon: typeof IconHome; also?: string[] }[];
 
+/**
+ * The link to the content moves the focus itself: its "#main" would take the place of the position, the lesson or the
+ * hand that the address holds. The content can take the focus only here, not each time it is tapped.
+ */
+function toContent(e: MouseEvent) {
+  const main = document.getElementById("main");
+  if (!main) return;
+  e.preventDefault();
+  main.tabIndex = -1;
+  main.addEventListener("blur", () => main.removeAttribute("tabindex"), { once: true });
+  main.focus();
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "/";
   const { t, ready } = useSettings();
   const registered = useRef(false);
   const { immersive } = useShell();
+  useKnownEntries(path);
 
   // offline support: the service worker is only registered in production builds
   useEffect(() => {
@@ -45,13 +60,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col pt-(--safe-t) lg:max-w-7xl lg:flex-row">
       <div aria-hidden className="status-bar" data-testid="status-bar" />
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-[calc(0.5rem+var(--safe-t))] focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
+      <a href="#main" onClick={toContent} className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-[calc(0.5rem+var(--safe-t))] focus:z-50 focus:rounded-lg focus:bg-accent focus:px-3 focus:py-2 focus:text-accent-ink">
         {t("common.skipToContent")}
       </a>
       {/* while practising, the screen of a question takes all the height there is (globals.css .play) */}
       <main
         id="main"
-        className={`min-w-0 flex-1 px-4 sm:pt-6 lg:px-8 ${immersive ? "flex flex-col pb-[max(1.5rem,var(--safe-b))] pt-4 low:pb-[max(0.5rem,var(--safe-b))] low:pt-2" : "pb-[calc(7rem+var(--safe-b))] pt-4 lg:pb-10"}`}
+        className={`min-w-0 flex-1 px-4 outline-none sm:pt-6 lg:px-8 ${immersive ? "flex flex-col pb-[max(1.5rem,var(--safe-b))] pt-4 low:pb-[max(0.5rem,var(--safe-b))] low:pt-2" : "pb-[calc(7rem+var(--safe-b))] pt-4 lg:pb-10"}`}
         data-ready={ready}
       >
         {/* readable width on large screens; the Study chart uses the full width for its two columns */}
