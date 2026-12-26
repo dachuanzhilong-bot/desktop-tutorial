@@ -1,5 +1,5 @@
 "use client";
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { newId } from "./id";
 
 /**
@@ -61,6 +61,62 @@ export function useHash(): string {
     () => location.hash.replace(/^#/, ""),
     () => "",
   );
+}
+
+/**
+ * Changes the address of the open screen, without a new entry in the history. The entry keeps the state Next gave it: Next
+ * takes a write without one (`replaceState(null, …)`) for a navigation. It then dropped the one the user had just started
+ * (a tap on another screen was lost when the data of a linked position arrived after it), and put the address there once
+ * more a moment later, over one that had come in between.
+ */
+function replaceHash(hash: string) {
+  try {
+    window.history.replaceState(window.history.state, "", `${location.pathname}${hash}`);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** puts the position a screen shows ("#…", or "" for none) into the address */
+export function writeAddress(hash: string) {
+  if (location.hash !== hash) replaceHash(hash);
+}
+
+/**
+ * For a screen that keeps its position in the address: `open` gets the hash when the screen opens, and each time the
+ * address is changed from outside (a pasted link, a bookmark, the back button).
+ */
+export function useAddress(open: (hash: string) => void) {
+  const latest = useLatest(open);
+  useEffect(() => {
+    const followed = (e: HashChangeEvent) => {
+      const { hash } = new URL(e.newURL);
+      replaceHash(hash); // the screen may have written its own position over it in between; an empty "#" goes
+      latest.current(hash);
+    };
+    latest.current(location.hash);
+    window.addEventListener("hashchange", followed);
+    return () => window.removeEventListener("hashchange", followed);
+  }, [latest]);
+}
+
+/**
+ * For the frame around every screen: an address followed within the open one (a pasted link, a bookmark) makes an entry of
+ * the history that Next does not know. The back button from another screen changed the address, and that screen stayed.
+ * The entry gets the state of its screen; one that was made before the app had started is opened by the browser.
+ */
+export function useKnownEntries(path: string) {
+  useLayoutEffect(() => {
+    const { state } = window.history;
+    const { pathname } = location;
+    const entered = () => {
+      if (window.history.state) return;
+      if (location.pathname === pathname) window.history.replaceState(state, "");
+      else location.reload();
+    };
+    window.addEventListener("popstate", entered);
+    return () => window.removeEventListener("popstate", entered);
+  }, [path]);
 }
 
 /** a unique-enough id for a practice session, made on first use (not during render) */

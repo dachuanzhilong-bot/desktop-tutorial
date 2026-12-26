@@ -1,11 +1,12 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { StudyTabs } from "@/components/StudyTabs";
 import { LESSONS, lessonById, lessonText } from "@/lib/learn/lessons";
 import type { Lesson } from "@/lib/learn/lessons";
 import { useSettings } from "@/lib/settings";
 import { useLessons } from "@/lib/storage/useLessons";
+import { useAddress, writeAddress } from "@/lib/util/hooks";
 
 function Progress({ done, n, label }: { done: number; n: number; label: string }) {
   return (
@@ -27,24 +28,14 @@ export default function LearnPage() {
   const lang = settings.lang;
 
   // a link such as /learn/#potodds opens that lesson; the hash is only known in the browser, after hydration
-  useEffect(() => {
-    const read = () => {
-      const id = location.hash.replace(/^#/, "");
-      setOpenId(lessonById(id) ? id : null);
-    };
-    read(); // the URL hash once, then its changes
-    window.addEventListener("hashchange", read);
-    return () => window.removeEventListener("hashchange", read);
-  }, []);
+  useAddress((hash) => {
+    const id = hash.replace(/^#/, "");
+    setOpenId(lessonById(id) ? id : null);
+  });
 
   const open = (id: string | null) => {
     setOpenId(id);
-    // the address follows a tap (it is never written right after the page loads)
-    try {
-      history.replaceState(null, "", `${location.pathname}${id ? `#${id}` : ""}`);
-    } catch {
-      /* ignore */
-    }
+    writeAddress(id ? `#${id}` : "");
     window.scrollTo({ top: 0 });
   };
 
