@@ -1,14 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decodeFlop, PfFlop } from "../postflop/decode";
+import type { PfFlop } from "../postflop/decode";
 import { advance, buildPostQuestion, pathSteps, pickSpotNode, spotCandidates } from "../postflop/practice";
 import { COMBOS, NC } from "../postflop/combos";
 import { contextAt, labelEdge, lineReach } from "../postflop/replay";
 import { metricOf } from "../postflop/report";
 import { judge } from "../practice/engine";
 import { mulberry32 } from "../util/rng";
+import { shippedFlop } from "./helpers";
 
 const DIR = path.resolve(__dirname, "../../../public/postflop");
 const index = JSON.parse(readFileSync(path.join(DIR, "index.json"), "utf8"));
@@ -19,7 +19,7 @@ for (const sc of readdirSync(DIR, { withFileTypes: true }).filter((d) => d.isDir
 const cache = new Map<string, PfFlop>();
 const load = (scenario: string, flop: number) => {
   const k = `${scenario}/${flop}`;
-  if (!cache.has(k)) cache.set(k, decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, scenario, `${flop}.bin.gz`))))));
+  if (!cache.has(k)) cache.set(k, shippedFlop(scenario, flop));
   return cache.get(k)!;
 };
 const scenarioOf = (id: string) => index.scenarios.find((s: { id: string }) => s.id === id);

@@ -166,6 +166,25 @@ node × nNodes (DFS順):
 - **読み込み**: Rust は `measure.rs` の `parse_tsp1`（v2・v3 両方。`FileNode::ranges`、`QRange::dense`）、web は `lib/postflop/decode.ts` の `decodeFlop`（v2・v3 両方。`PfFlop.version`、リバー開始点は `type: "chance"`・辺なし・`riverStart`）。`decodeFlop` は木（ノードと辺）だけをその場で読み、決定ノードの数字（`data`）とリバー開始点のレンジは、画面が最初に見たときに元のバイト列から読んで取っておく（1 フロップのメモリが平均 13.5 → 5.7 MB、読む時間が 73 → 2.4 ms。REFACTOR_PLAN 6-3）。`riverStartRanges(flop, nodeId, riverCard)` が、選んだリバーのカードのコンボを 0 にした両者のレンジ（1,326 幅）を返す（ボード上のカードや、リバー開始点でないノードは `null`）。固定データ: `web/src/lib/__tests__/fixtures/tsp1-v3.bin`（Rust のテスト `v3_fixture_for_the_web_tests` が書き、一致を検査する）。
 - **互換**: v2 のファイルはそのまま読める。v2 の読み手（3-3-5 より前のアプリ）は version 3 を拒否する。`index.json` の形は変えない（`turnCards` 49・`riverCards` 48 で全カードの解と分かる）。`gen_postflop --all-cards` はフロップごとに `<n>.bin` と `<n>.stats.json` をすぐ書き、`index.json` を書き直す（中断しても済んだフロップは失わず、再実行で飛ばす）。
 
+### 詰めたファイル: `TSPK`（REFACTOR_PLAN 6-4）
+
+公開する `.bin.gz` の中身は、`TSP1` v3 をさらに小さく詰めた形にする。開くと、詰める前の `TSP1` v3 と**バイトまで同じ**に戻る（数字は 1 つも変わらない）。大きさは、gzip だけのときの 46%（[14](14-postflop-all-cards.md) §28）。
+
+```
+"TSPK" | u8 版(1) | u32 開いたときの長さ | u32 開いたファイルの検査の値 | TSP1 の 4〜18 バイト目（version・ボード・ポット・スタック・ノード数） | 違いの列
+```
+
+- 違いの列は、`TSP1` の値をノードの順に、「先に出てきた値からの予想」との違いだけで書いたもの。予想のしかたは `solver/src/packed.rs`。詰める側と開く側が同じ 1 つの関数（`Walk`）を通るので、予想は必ず同じになる。
+- 違い（16 ビットの整数）は、出てきた場面（`context`、3,275 通り）ごとに分け、似た場面をまとめた最大 128 本の列にして、列ごとに書く（`solver/src/symbols.rs`）。開く側は、先に全部の列を数に戻してから、予想しながら順に取り出す。
+
+```
+u8 列の数 | u8[3275] 場面ごとの列の番号 | 列ごと: 記号の割合（2^11 分のいくつか）と、数の個数 | u32[] 記号を畳んだ 4 つの長い数（rANS。順番に 1 つずつ使う）
+```
+
+- 開くのは、アプリでも同じ Rust のコード（WebAssembly。`web/src/lib/postflop/unpack.ts` の `unpackFlop`）。`npm run wasm` が `unpacker.wasm.json` に書き、アプリのコードと一緒に配る。gzip を解いた後の先頭が `TSPK` でなければ、`TSP1` のまま読む（6-4 より前のデータ）。
+- 検査の値（FNV-1a、8 バイトずつ）が合わない、途中で切れている、ありえない値になる、のどれでもエラーにする。違う数字のまま画面に出ることは無い。
+- **予想のしかたを変えると、前に詰めたファイルは開けなくなる**。変えるときは版の番号を上げ、公開中の版も読めるように残す（アプリとデータは同時には替わらない）。固定データ `web/src/lib/__tests__/fixtures/tspk-e2e.bin`（Rust のテスト `the_apps_fixture_is_what_this_packs` が書き、一致を検査する）が、変わったことを知らせる。
+
 ### ベットのサイズ（`scenarios[].bets`）
 
 各シナリオは、解いたときのベットのサイズを `bets` に持つ（REFACTOR_PLAN 3-4。`gen_postflop --sizes` が書く）。フロップ・ターン・リバーの順に、ポットに対する割合の一覧（例: 今のサイズは `[[0.33,0.75],[0.66],[0.5,1]]`）。端末のリバーの解き直しは、このリバーのサイズで木を作る（`lib/postflop/river.ts` の `riverBets`）。`measure_exploit` も、このサイズで木を作り直して測る。**`bets` の無い `index.json`（3-4 より前に書いたもの）は今のサイズ**として読む（`RIVER_SETTINGS`・`Config::default()`）。項目を足しただけで、ほかの項目の意味は変えていない。リバーの解き直しのキャッシュのキーは、リバーのサイズが今のサイズと違うときだけ、その一覧を含む（今のデータで解いたリバーのキーは変わらない）。

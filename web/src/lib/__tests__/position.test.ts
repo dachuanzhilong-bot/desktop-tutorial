@@ -5,16 +5,12 @@
  * before position keys (no `pos`) do not exist any more: they are deleted, and left out of backups and of sync
  * (step 1-4; the rules are in lib/storage/obsolete.ts and tested in obsolete.test.ts).
  */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { practiceItems } from "../analyze/aggregate";
 import { analyzeHand } from "../analyze/match";
 import { normalizeHand } from "../analyze/normalize";
 import { parseHandHistory } from "../analyze/parse";
 import { classByName } from "../poker/hands";
-import { decodeFlop } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { PF_INDEX } from "../postflop/loader";
 import { flopKey, postflopKey } from "../postflop/positionKey";
@@ -34,7 +30,7 @@ import { parsePostflopHash, parsePreflopHash, postflopLink, postflopTarget, post
 import { mulberry32 } from "../util/rng";
 import { H_BAD_3BET } from "./fixtures/hands";
 import { renumberFlop, renumberManifest } from "./fixtures/renumber";
-import { loadManifest, loadManifestFor, loadNode, walk } from "./helpers";
+import { loadManifest, loadManifestFor, loadNode, shippedFlop, walk } from "./helpers";
 
 const NOW = 1_800_000_000_000;
 const SOL = "cash6max-100bb";
@@ -48,7 +44,7 @@ const NODE = walk(m, "FFR");
 const HAND = classByName("AKs");
 
 const readFlop = (scenario: string, index: number): PfFlop => ({
-  ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.resolve(__dirname, `../../../public/postflop/${scenario}/${index}.bin.gz`))))),
+  ...shippedFlop(scenario, index),
   build: PF_INDEX.build[`${scenario}/${index}`],
 });
 const flop = readFlop(SCENARIO, FLOP);

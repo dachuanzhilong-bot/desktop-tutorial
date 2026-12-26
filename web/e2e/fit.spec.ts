@@ -64,6 +64,12 @@ test("short numbers stay on one line", async ({ page }) => {
   }
 });
 
+/**
+ * How often to look at chips that are sliding in or fading out. The pauses of `expect.poll` grow to a second: the last
+ * look of a limit of two seconds comes after 0.9 s, and on a busy machine chips take that long to get to their place.
+ */
+const intervals = [100];
+
 /** the chips on the table, and what covers them: a card, or the edge of the table */
 async function chipFaults(page: Page): Promise<{ n: number; faults: string[] }> {
   return page.getByTestId("post-table").evaluate((table) => {
@@ -93,7 +99,7 @@ test("post-flop practice: the opponent's bet is not covered by the board", async
   for (let i = 0; i < 25 && seen < 2; i++) {
     await expect(answer).toBeVisible({ timeout: 25_000 });
     // (the chips slide in for a moment)
-    await expect.poll(async () => (await chipFaults(page)).faults, { timeout: 2_000 }).toEqual([]);
+    await expect.poll(async () => (await chipFaults(page)).faults, { timeout: 2_000, intervals }).toEqual([]);
     seen += (await chipFaults(page)).n > 0 ? 1 : 0;
     await answer.click();
     await page.getByTestId("next-hand").click();
@@ -186,11 +192,11 @@ test("pre-flop practice: the chips are readable before and after the answer, and
   for (let i = 0; i < 8; i++) {
     await expect(answers.first()).toBeVisible({ timeout: 25_000 });
     // (the chips slide in for a moment)
-    await expect.poll(() => coveredChips(page), { message: `question ${i}`, timeout: 2_000 }).toEqual([]);
+    await expect.poll(() => coveredChips(page), { message: `question ${i}`, timeout: 2_000, intervals }).toEqual([]);
     await answers.nth(1).click();
     const result = page.getByTestId("result");
     await expect(result).toBeVisible();
-    await expect.poll(() => coveredChips(page), { message: `answer ${i}`, timeout: 2_000 }).toEqual([]);
+    await expect.poll(() => coveredChips(page), { message: `answer ${i}`, timeout: 2_000, intervals }).toEqual([]);
     expect(await brokenBars(page), `bars ${i}`).toEqual([]);
     await page.getByTestId("next-hand").click();
   }
@@ -255,7 +261,7 @@ const questionFaults = (page: Page) =>
 /** once the new chips and last actions are in place (they come after the old ones have faded out) */
 async function nothingWrong(faults: () => Promise<string[]>, message: string) {
   await new Promise((done) => setTimeout(done, 500));
-  await expect.poll(faults, { message, timeout: 3_000 }).toEqual([]);
+  await expect.poll(faults, { message, timeout: 3_000, intervals }).toEqual([]);
 }
 
 for (const [phone, width, height] of PHONES) {

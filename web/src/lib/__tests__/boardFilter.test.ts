@@ -1,11 +1,7 @@
 /** post-flop practice by board texture (lib/postflop/boardFilter.ts; REFACTOR_PLAN 5-7, docs/17 G10) */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { boardChoices, flopsMatching, isBoardFilter } from "../postflop/boardFilter";
 import { parseBoard } from "../postflop/combos";
-import { decodeFlop } from "../postflop/decode";
 import type { PfFlop } from "../postflop/decode";
 import { createPostflopDrill } from "../postflop/drillAdapter";
 import { PF_INDEX } from "../postflop/loader";
@@ -14,6 +10,7 @@ import { textureOf } from "../postflop/texture";
 import type { PostConfig } from "../postflop/types";
 import { MemoryRepo } from "../storage/memory";
 import { mulberry32 } from "../util/rng";
+import { shippedFlop } from "./helpers";
 
 const FLOPS = PF_INDEX.flops;
 const tex = (i: number) => textureOf(parseBoard(FLOPS[i]));
@@ -63,11 +60,10 @@ describe("choosing flops by texture", () => {
 });
 
 describe("the post-flop drill deals only flops of the chosen texture", () => {
-  const DIR = path.resolve(__dirname, "../../../public/postflop");
   const cache = new Map<string, PfFlop>();
   const load = async (s: string, f: number) => {
     const k = `${s}/${f}`;
-    if (!cache.has(k)) cache.set(k, decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, s, `${f}.bin.gz`))))));
+    if (!cache.has(k)) cache.set(k, shippedFlop(s, f));
     return cache.get(k)!;
   };
   const CONFIG: PostConfig = { kind: "spot", scenario: "srp-btn-bb", hero: null, streets: [0, 1], rng: false, timer: 0, flop: null };

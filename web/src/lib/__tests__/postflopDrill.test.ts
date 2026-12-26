@@ -13,11 +13,8 @@
  *   table     the `view` memo: the node shown, each player's last move, the chips on the street, who folded, the pot
  *   saving    recordAnswer with the score after the hint penalty, the time, the timeout and hint flags; session "p-…"
  */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { decodeFlop, PfFlop } from "../postflop/decode";
+import type { PfFlop } from "../postflop/decode";
 import { createPostflopDrill, postTableView } from "../postflop/drillAdapter";
 import type { PostflopOutcome, PostflopRound } from "../postflop/drillAdapter";
 import { PF_INDEX } from "../postflop/loader";
@@ -36,13 +33,12 @@ import type { Question } from "../practice/engine";
 import { classByName, NUM_CLASSES } from "../poker/hands";
 import { MemoryRepo } from "../storage/memory";
 import { mulberry32, weightedPick } from "../util/rng";
-import { loadManifest, loadNode, loadV2Flop, walk } from "./helpers";
+import { loadManifest, loadNode, loadV2Flop, shippedFlop, walk } from "./helpers";
 
-const DIR = path.resolve(__dirname, "../../../public/postflop");
 const cache = new Map<string, PfFlop>();
 const load = (scenario: string, flop: number): PfFlop => {
   const k = `${scenario}/${flop}`;
-  if (!cache.has(k)) cache.set(k, { ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(DIR, scenario, `${flop}.bin.gz`))))), build: `b-${k}` });
+  if (!cache.has(k)) cache.set(k, { ...shippedFlop(scenario, flop), build: `b-${k}` });
   return cache.get(k)!;
 };
 // the shipped data are v3 (no river node: the river is solved on the device), so no edge of them ends at a showdown; the v2 fixture keeps those ends covered

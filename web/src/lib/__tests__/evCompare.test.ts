@@ -1,15 +1,12 @@
 /** the EV of each action next to the best (lib/study/evCompare.ts; REFACTOR_PLAN 5-4, docs/17 G5) */
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { NUM_CLASSES } from "../poker/hands";
 import { buildQuestion, judge } from "../practice/engine";
 import { NC } from "../postflop/combos";
-import { decodeFlop, dense } from "../postflop/decode";
+import { dense } from "../postflop/decode";
 import { buildPostQuestion, comboStats } from "../postflop/practice";
 import { classStats, evCompare } from "../study/evCompare";
-import { loadManifest, loadNode, walk } from "./helpers";
+import { loadManifest, loadNode, shippedFlop, walk } from "./helpers";
 
 describe("the actions from the best EV down", () => {
   it("each with its EV, how much less than the best, and the grade of answering it", () => {
@@ -67,8 +64,7 @@ describe("Study shows what the practice grades", () => {
   });
 
   it("post-flop: every combo of the first decisions of a flop", () => {
-    const file = path.resolve(__dirname, "../../../public/postflop/srp-btn-bb/2.bin.gz");
-    const flop = decodeFlop(new Uint8Array(gunzipSync(readFileSync(file))));
+    const flop = shippedFlop("srp-btn-bb", 2);
     let checked = 0;
     for (const n of flop.nodes.filter((x) => x.type === "decision" && x.data).slice(0, 6)) {
       const d = dense(n)!;

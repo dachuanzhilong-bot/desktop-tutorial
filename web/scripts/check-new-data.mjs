@@ -1,12 +1,14 @@
 // Checks a new set of postflop data before it replaces the shipped one (the data-publish skill), and writes the tables of
 // docs/QUALITY.md §8 from the PC's summary. Nothing is written to disk.
 //
-//   node scripts/check-new-data.mjs <new index.json> <g1-summary.tsv> <postflop.tar or packed dir> [first new flop]
+//   node scripts/check-new-data.mjs <new index.json> <g1-summary.tsv> <dir with the files of the new postflop.tar> [first new flop]
 //
-// The shipped data is public/postflop/index.json: run it before that file is replaced. Exit code 1 = do not ship.
+// The shipped data is public/postflop: run it before the index.json there is replaced. Exit code 1 = do not ship.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { unpackFlop } from "../src/lib/postflop/unpack.ts";
 
 /** exploitability a shipped flop may have, % of the pot (REFACTOR_PLAN, "目標") */
 export const G1_TARGET = 0.3;
@@ -25,14 +27,24 @@ export function parseSummary(tsv) {
   });
 }
 
-/** everything that speaks against shipping `next` in place of `old`; empty = fine */
-export function problems({ old, next, rows, bytes }) {
+/**
+ * The flops of `old` that have another build ID in `next` though the solution inside is the same, byte for byte: only the
+ * form of the file changed (REFACTOR_PLAN 6-4). `shipped` and `packed` are the directories with the files of the two.
+ */
+export function onlyRepacked(old, next, shipped, packed) {
+  const inside = (dir, key) => unpackFlop(gunzipSync(readFileSync(join(dir, `${key}.bin.gz`))));
+  const changed = Object.keys(old.build).filter((key) => next.build[key] && next.build[key] !== old.build[key]);
+  return new Set(changed.filter((key) => Buffer.compare(inside(shipped, key), inside(packed, key)) === 0));
+}
+
+/** everything that speaks against shipping `next` in place of `old`; empty = fine. `repacked`: see `onlyRepacked` */
+export function problems({ old, next, rows, bytes, repacked = new Set() }) {
   const out = [];
   old.flops.forEach((f, i) => {
     if (next.flops[i] !== f) out.push(`flop ${i} was ${f} and is now ${next.flops[i]}: flops may only be added at the end`);
   });
   for (const s of old.scenarios) if (!next.scenarios.some((x) => x.id === s.id)) out.push(`scenario ${s.id} is gone`);
-  for (const [key, id] of Object.entries(old.build)) if (next.build[key] && next.build[key] !== id) out.push(`${key} changed: build ${id} is now ${next.build[key]}`);
+  for (const [key, id] of Object.entries(old.build)) if (next.build[key] && next.build[key] !== id && !repacked.has(key)) out.push(`${key} changed: build ${id} is now ${next.build[key]}`);
 
   const wanted = new Set(next.scenarios.flatMap((s) => next.flops.map((_, i) => `${s.id}/${i}`)));
   const byKey = new Map();
@@ -101,14 +113,17 @@ const bytesOf = (p) => (statSync(p).isDirectory() ? readdirSync(p).reduce((a, x)
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [index, summary, packed, from] = process.argv.slice(2);
   if (!packed) {
-    console.error("usage: node scripts/check-new-data.mjs <new index.json> <g1-summary.tsv> <postflop.tar or packed dir> [first new flop]");
+    console.error("usage: node scripts/check-new-data.mjs <new index.json> <g1-summary.tsv> <dir with the files of the new postflop.tar> [first new flop]");
     process.exit(2);
   }
-  const old = JSON.parse(readFileSync(resolve(import.meta.dirname, "../public/postflop/index.json"), "utf8"));
+  const shipped = resolve(import.meta.dirname, "../public/postflop");
+  const old = JSON.parse(readFileSync(join(shipped, "index.json"), "utf8"));
   const next = JSON.parse(readFileSync(index, "utf8"));
   const rows = parseSummary(readFileSync(summary, "utf8"));
   const bytes = bytesOf(packed);
-  const bad = problems({ old, next, rows, bytes });
+  const repacked = onlyRepacked(old, next, shipped, packed);
+  const bad = problems({ old, next, rows, bytes, repacked });
+  if (repacked.size) console.log(`${repacked.size} flops have a new build ID and the same solution inside: only the form of the file changed`);
   console.log(`${next.flops.length} flops x ${next.scenarios.length} scenarios (${rows.length} solutions), ${(bytes / 1e6).toFixed(1)} MB, highest G1 ${pct(Math.max(...rows.map((r) => r.g1)))}`);
   console.log(`${scenarioTable(next, rows)}\n\n${flopTable(next, rows, from === undefined ? old.flops.length : Number(from))}\n`);
   for (const b of bad) console.log(`NG  ${b}`);

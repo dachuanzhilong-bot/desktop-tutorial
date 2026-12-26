@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
-// Downloads and unzips one postflop solution file off the main thread. The page reads it (lib/postflop/decode.ts
+// Downloads, unzips and unpacks one postflop solution file off the main thread. The page reads it (lib/postflop/decode.ts
 // `decodeFlop`, a few ms): the bytes are handed over, not copied.
+import { unpackFlop } from "../lib/postflop/unpack";
 import { gunzip } from "../lib/solution/decode";
 
 self.onmessage = async (e: MessageEvent<{ id: number; url: string }>) => {
@@ -9,7 +10,7 @@ self.onmessage = async (e: MessageEvent<{ id: number; url: string }>) => {
   try {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`flop ${res.status}`);
-    const bytes = await gunzip(await res.arrayBuffer());
+    const bytes = unpackFlop(await gunzip(await res.arrayBuffer()));
     scope.postMessage({ id, bytes }, [bytes.buffer]);
   } catch (err) {
     scope.postMessage({ id, error: err instanceof Error ? err.message : String(err) });

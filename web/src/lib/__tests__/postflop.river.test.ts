@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { shippedFlop } from "./helpers";
 import { connectWorker } from "./workerHelper";
 import { SolverRpc } from "../solve/client";
 import { cardText, COMBOS, NC } from "../postflop/combos";
@@ -29,7 +29,6 @@ import { mulberry32 } from "../util/rng";
  * (tsp1-v3-river.bin / .json).
  */
 const FIX = path.resolve(__dirname, "fixtures");
-const SHIPPED = path.resolve(__dirname, "../../../public/postflop");
 const read = (f: string) => new Uint8Array(readFileSync(path.join(FIX, f)));
 const v3 = (): PfFlop => ({ ...decodeFlop(read("tsp1-v3-e2e.bin")), build: "testbuild001" });
 const riverBytes = read("tsp1-v3-river.bin");
@@ -355,7 +354,7 @@ describe("river solved on the device (3-3-6)", () => {
     const sc = PF_INDEX.scenarios[0];
     const flops = new Map<number, PfFlop>();
     const load = async (_: string, i: number): Promise<PfFlop> => {
-      if (!flops.has(i)) flops.set(i, { ...decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(SHIPPED, sc.id, `${i}.bin.gz`))))), build: `shipped-${i}`, bets: sc.bets });
+      if (!flops.has(i)) flops.set(i, { ...shippedFlop(sc.id, i), build: `shipped-${i}`, bets: sc.bets });
       return flops.get(i)!;
     };
     const ask = (config: Partial<PostConfig>, seed: number) =>

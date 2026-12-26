@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { boardAt, decodeFlop, dense, denseRange, RANGE_Q, riverStartRanges } from "../postflop/decode";
 import { COMBOS, NC } from "../postflop/combos";
-import { loadV2Flop } from "./helpers";
+import { loadV2Flop, shippedFlop } from "./helpers";
 
 /** lets the test runner answer between files: a loop over every file that never yields blocks it longer than its 60 s report timeout on CI (252 files since REFACTOR_PLAN 3-5) */
 const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -113,12 +112,11 @@ describe("TSP1 v3", () => {
   });
 
   it("the shipped files are all v3 (REFACTOR_PLAN 3-3-7): river starts with reach ranges, no river node", async () => {
-    const dir = path.resolve(__dirname, "../../../public/postflop");
-    const index = JSON.parse(readFileSync(path.join(dir, "index.json"), "utf8")) as { flops: string[]; scenarios: { id: string }[] };
+    const index = JSON.parse(readFileSync(path.resolve(__dirname, "../../../public/postflop/index.json"), "utf8")) as { flops: string[]; scenarios: { id: string }[] };
     let files = 0;
     for (const sc of index.scenarios)
       for (let i = 0; i < index.flops.length; i++) {
-        const f = decodeFlop(new Uint8Array(gunzipSync(readFileSync(path.join(dir, sc.id, `${i}.bin.gz`)))));
+        const f = shippedFlop(sc.id, i);
         expect(f.version, `${sc.id}/${i}`).toBe(3);
         expect(f.nodes.some((n) => n.street === 2), `${sc.id}/${i}`).toBe(false);
         expect(f.nodes.some((n) => n.riverStart), `${sc.id}/${i}`).toBe(true);

@@ -9,6 +9,10 @@ publish = false
 # No external crates on purpose: see docs/04-solver-selection.md
 [dependencies]
 
+[features]
+# the WebAssembly module that opens packed flop files, instead of the solver's (src/unpacker.rs, web/scripts/build-wasm.sh)
+unpacker = []
+
 [lib]
 name = "tessera_solver"
 path = "src/lib.rs"
