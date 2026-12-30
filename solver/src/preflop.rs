@@ -183,7 +183,7 @@ pub struct Config {
     /// not call it (`docs/07` §1).  Without it they only fold, and a 3-bet in position meets nobody but the opener.  So that nobody is
     /// left with fold as the only answer to an all-in, which spoiled the solutions with cold play before 3-4: over a 4-bet the ones who
     /// are in (they have opened, called or raised) may go all-in, and an all-in may be called by everybody while only the raiser is in,
-    /// and by the ones who are in as the third player too.
+    /// and by the ones who are in as the third player too (the one whose raise the all-in went over before the others).
     pub cold_four_bet: bool,
     pub real: Realization,
     /// rake in % of the pot of a hand that sees the flop (REFACTOR_PLAN 3-2, `rake.rs`); 0 = no rake
@@ -478,7 +478,9 @@ impl<'a> Builder<'a> {
         let entered = st.inv[p] > 1.0 + 1e-4;
         let cold_raise = self.cfg.cold_four_bet && (st.level == 2 || entered);
         let can_call = if self.cfg.cold_four_bet && st.level >= 2 && st.cur >= self.cfg.stack - 1e-3 {
-            matched <= if entered { 2 } else { 1 } // an all-in
+            // an all-in: the third place is for a player who is in, and kept for the one whose raise it went over until he has acted
+            let raised = |q: usize| st.inv[q] > st.prev - 1e-4;
+            matched <= if entered && (raised(p) || !st.pending.iter().any(|&q| raised(q))) { 2 } else { 1 }
         } else if cold {
             false
         } else if st.level == 0 {
@@ -1156,6 +1158,45 @@ mod tests {
         // without it they only fold (`no_cold_play_of_a_3_bet`)
         let plain = build_preflop(&Config::default(), &t);
         assert_eq!(acts(&plain, "R2.5-R7.5-F"), vec![fold]);
+    }
+
+    /// REFACTOR_PLAN 6-11: the player whose raise was moved all-in on can always call, whoever has called before him.  The third place used to go to the
+    /// opener first: with a short stack everybody behind a small 3-bet moves in or calls while nothing is learned yet, the 3-bettor could only fold,
+    /// aces included, gave the 3-bet up, and nobody ever learned how to answer it (at 20bb no solution had a 3-bet below all-in)
+    #[test]
+    fn the_raiser_can_always_call_an_all_in() {
+        /// how often it is the turn of the player whose raise an all-in went over (`raisers`: who has raised so far)
+        fn turns(pf: &Preflop, ni: usize, raisers: &mut Vec<usize>, stack: f32) -> usize {
+            let Kind::Decision { player, children } = &pf.game.nodes[ni].kind else { return 0 };
+            let (inv, actions) = (&pf.game.nodes[ni].inv, &pf.meta[ni].actions);
+            let mut seen = 0;
+            if let [.., before, last] = raisers[..] {
+                if before == *player && inv[last] > stack - 1e-3 {
+                    assert!(actions.contains(&(1, stack)), "{} seats, {}bb: {:?}", pf.game.n_players, stack, inv);
+                    seen = 1;
+                }
+            }
+            for (&c, a) in children.iter().zip(actions) {
+                let raise = a.0 >= 2;
+                raisers.extend(raise.then_some(*player));
+                seen += turns(pf, c, raisers, stack);
+                raisers.truncate(raisers.len() - raise as usize);
+            }
+            seen
+        }
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        for cfg in [Config { stack: 20.0, ..Config::for_seats(6) }, Config::for_seats(6), Config::tournament(9, 20.0, 1.0), Config::tournament(9, 40.0, 1.0)] {
+            let stack = cfg.stack;
+            let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..cfg }, &t);
+            assert!(turns(&pf, 0, &mut Vec::new(), stack) > 100);
+        }
+        // the opener is in too, and takes the third place when the 3-bettor's turn is over
+        let pf = build_preflop(&Config { stack: 20.0, cold_four_bet: true, ..Config::default() }, &t);
+        let acts = |key: &str| pf.meta[find_key(&pf, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        assert_eq!(acts("R2.5-R6-A20-C-F-F"), vec![(0, 0.0)]);
+        assert_eq!(acts("R2.5-R6-A20-C-F-F-F"), vec![(0, 0.0), (1, 20.0)]);
+        assert_eq!(acts("R2.5-R6-A20-F-F-F"), vec![(0, 0.0), (1, 20.0)]);
+        assert_eq!(acts("R2.5-F-F-R6-A20-F-C"), vec![(0, 0.0), (1, 20.0)]);
     }
 
     /// REFACTOR_PLAN 6-11: the lines whose flops are measured are lines of the tree the solutions are made with

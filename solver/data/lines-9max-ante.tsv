@@ -28,6 +28,7 @@ srp-lj-sb	F-F-F-R2.3-F-F-F-C-F
 3bp-co-btn	F-F-F-F-F-R2.3-R7-F-F-C
 3bp-lj-co	F-F-F-R2.3-F-R7-F-F-F-C
 3bp-utg-lj	R2.3-F-F-R7-F-F-F-F-F-C
+3bp-co-btn5	F-F-F-F-F-R2.3-R5.5-F-F-C
 3bp-lj-hj5	F-F-F-R2.3-R5.5-F-F-F-F-C
 3bp-btn-sb	F-F-F-F-F-F-R2.3-R10.5-F-C
 3bp-lj-sb	F-F-F-R2.3-F-F-F-R10.5-F-C
@@ -35,6 +36,7 @@ srp-lj-sb	F-F-F-R2.3-F-F-F-C-F
 3bp-lj-bb	F-F-F-R2.3-F-F-F-F-R10.5-C
 3bp-lj-sb8	F-F-F-R2.3-F-F-F-R8.5-F-C
 3bp-btn-bb8	F-F-F-F-F-F-R2.3-F-R8.5-C
+3bp-btn-sb8	F-F-F-F-F-F-R2.3-R8.5-F-C
 4bp-co-btn	F-F-F-F-F-R2.3-R7-F-F-R19.5-C
 4bp-lj-hj5	F-F-F-R2.3-R5.5-F-F-F-F-R15.5-C
 4bp-btn-sb	F-F-F-F-F-F-R2.3-R10.5-F-R24-C
