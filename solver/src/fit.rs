@@ -97,6 +97,8 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
     let mut names: Vec<Vec<String>> = Vec::new();
     let mut shift: Vec<[Vec<[f64; 2]>; 2]> = Vec::new();
     let mut near: Vec<[Vec<f32>; 2]> = Vec::new();
+    // per line, player and class: the combos of its range on all flops, and how many the flops leave it
+    let mut dealt: Vec<[Vec<[f64; 2]>; 2]> = Vec::new();
     for r in rows {
         let cell = |i: usize| r.get(i).copied().ok_or("a short row".to_string());
         let number = |i: usize| cell(i)?.parse::<f64>().map_err(|e| format!("{}: {}", r.join(" "), e));
@@ -112,6 +114,7 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
                 let last = &end.keys[end.caller()];
                 let folds = if end.call > 0.0 { range(&format!("{}F", &last[..last.len() - 1]))? } else { Vec::new() };
                 out.push(Measured { id: id.to_string(), at: end.clone(), flops: 0, ranges: [range(&end.keys[0])?, range(&end.keys[1])?], folds, hands: Default::default(), round });
+                dealt.push([vec![[0.0; 2]; K], vec![[0.0; 2]; K]]);
                 near.push([0, 1].map(|p| sol.near(&end.keys[p], 0.04 * end.pot).unwrap()));
                 names.push(Vec::new());
                 shift.push(Default::default());
@@ -129,6 +132,9 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
         m.flops = names[l].len();
         let c = number(class)? as usize;
         let [combos, w, mut share, meets, mut best, equity] = [number(numbers[0])?, number(numbers[1])?, number(numbers[2])?, number(numbers[3])?, number(numbers[4])?, number(numbers[5])?];
+        let free = class_combos(c).iter().filter(|(a, b)| !name.contains(&card_name(*a)) && !name.contains(&card_name(*b))).count();
+        let d = &mut dealt[l][p][c];
+        (d[0], d[1]) = (d[0] + combos, d[1] + free as f64);
         if meets <= 0.0 {
             continue;
         }
@@ -143,6 +149,14 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
         }
         plays[16] = (1.0 - plays[..10].iter().sum::<f64>()).clamp(0.0, 1.0);
         m.hands[p].push(Hand { flop: f, class: c, combos, meets, counts: (near[l][p][c] as f64).max(0.01), equity, more: best - equity, plays });
+    }
+    // the ranges the flops were solved with (a class that no flop leaves a combo to keeps the solution's)
+    for (m, dealt) in out.iter_mut().zip(&dealt) {
+        for (range, dealt) in m.ranges.iter_mut().zip(dealt) {
+            for (r, [combos, free]) in range.iter_mut().zip(dealt).filter(|(_, d)| d[1] > 0.0) {
+                *r = combos / free;
+            }
+        }
     }
     // the value of a hand is its best answer's: on every flop the hands of the range get together what they get in the solution
     for (m, shift) in out.iter_mut().zip(&shift) {
@@ -719,13 +733,14 @@ mod tests {
         let lines = vec![("srp".to_string(), at_the_flop("R2.5-C", 2, 100.0, 0.0).unwrap())];
         let none = "\t0".repeat(16);
         let head = format!("line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}", PARTS[..16].join("\t"));
-        let row = |role: &str, class: usize, w: f64, share: f64, best: f64| format!("srp\tAs7d2c\t{}\t{}\tx\t6\t{}\t{}\t0.5\t10\t{}\t0.5{}", role, class, w, share, best, none);
-        let text = [head.clone(), row("OOP", 0, 10.0, 0.6, 0.62), row("OOP", 1, 5.0, 0.5, 0.53), row("OOP", 2, 0.0, 0.0, 0.4), row("IP", 0, 10.0, 0.5, 0.5)].join("\n");
+        // the flops were solved with other ranges than the solution has: AA always, A Ks two times in five, A Qs never
+        let row = |role: &str, class: usize, combos: f64, w: f64, share: f64, best: f64| format!("srp\tAs7d2c\t{}\t{}\tx\t{}\t{}\t{}\t0.5\t10\t{}\t0.5{}", role, class, combos, w, share, best, none);
+        let text = [head.clone(), row("OOP", 0, 3.0, 10.0, 0.6, 0.62), row("OOP", 1, 1.2, 5.0, 0.5, 0.53), row("OOP", 2, 0.0, 0.0, 0.0, 0.4), row("IP", 0, 3.0, 10.0, 0.5, 0.5)].join("\n");
         let small = read(&text, &sol, &lines, 3).unwrap();
         let plan = read(&format!("# tree plan\n{}", text), &sol, &lines, 3).unwrap();
         let (m, exact) = (&small[0], &plan[0]);
         assert_eq!((small.len(), m.id.as_str(), m.flops, m.round, m.hands[0].len(), m.hands[1].len()), (1, "srp", 1, 3, 3, 1));
-        assert_eq!((m.ranges[0][0], m.ranges[0][1], m.ranges[0][2]), (1.0, 0.5, 0.0));
+        assert!(m.ranges[0][..4].iter().zip([1.0, 0.4, 0.0, 0.0]).all(|(got, want)| (got - want).abs() < 1e-9), "{:?}", &m.ranges[0][..4]);
         assert_eq!(m.folds[..3], [0.0, 0.5, 1.0], "what the big blind does instead of the call");
         // the best answers are worth (10 x 0.02 + 5 x 0.03) / 15 more than the solution gives: off all of them
         let more: Vec<f64> = exact.hands[0].iter().map(|h| h.more).collect();

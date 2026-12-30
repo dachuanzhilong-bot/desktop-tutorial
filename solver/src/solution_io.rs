@@ -221,6 +221,15 @@ impl PfSolution {
         Some((0..K).map(|h| d.weight[h] * d.freq[ai * K + h]).collect())
     }
 
+    /// How often a line is played to its end (`line_end`), out of all hands dealt; None if the solution has no such line
+    pub fn played(&self, key: &str) -> Option<f32> {
+        let (node, ai) = self.line_end(key)?;
+        let n = &self.nodes[node as usize];
+        let d = self.data[n.chunk].get(&node)?;
+        let combos = |range: &[f32]| (0..K).map(|c| crate::cards::class_combos(c).len() as f32 * range[c]).sum::<f32>();
+        Some(n.reach * combos(&self.range_at(node, ai)?) / combos(&d.weight).max(1e-9))
+    }
+
     /// How much the value of a class matters at the end of a line (`line_end`): 1 for a hand that always gets there and takes the last action, less
     /// the more it would lose by that action (in units of `unit` bb), and little for a hand that seldom gets to the decision
     pub fn near(&self, key: &str, unit: f32) -> Option<Vec<f32>> {

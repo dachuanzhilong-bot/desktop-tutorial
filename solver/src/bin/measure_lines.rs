@@ -3,7 +3,7 @@
 //! the pot the class gets and its equity.
 //!
 //!   measure_lines --pre out/pre/cash6max-100bb --lines data/lines-6max.tsv --flops 12 --seed 1 --out values.tsv
-//!                 [--seats 6 --stack 100 --ante 0] [--pots deep|shallow] [--only LINE[,LINE]]
+//!                 [--seats 6 --stack 100 --ante 0] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
 //!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4]
 //!   measure_lines --from-tsp1 DIR --only ID[,ID] --out values.tsv      (the same table from flops that `gen_postflop` solved)
 //!
@@ -16,7 +16,7 @@ use tessera_solver::allcards::{checked_exploitability, run_until, Looks};
 use tessera_solver::cards::{card_name, class_name, class_of};
 use tessera_solver::lines::{parts, read_lines, sample_flops, PARTS};
 use tessera_solver::postflop::*;
-use tessera_solver::scenarios::{class_range, expand};
+use tessera_solver::scenarios::{expand, range_to_measure};
 use tessera_solver::solution_io;
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
@@ -85,17 +85,24 @@ fn main() {
     let only: String = arg(&args, "--only", String::new());
     let list: String = arg(&args, "--lines", "data/lines-6max.tsv".into());
     let text = std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {}", list, e));
+    let min_played: f32 = arg(&args, "--min-played", 0.0);
     let mut lines = Vec::new();
     for (id, at) in read_lines(&text, arg(&args, "--seats", 6), arg(&args, "--stack", 100.0), arg(&args, "--ante", 0.0)).unwrap_or_else(|e| panic!("{}: {}", list, e)) {
         let deep = at.stack / at.pot > 10.0;
         if !only.is_empty() && !only.split(',').any(|x| x == id) || match arg(&args, "--pots", String::new()).as_str() { "deep" => !deep, "shallow" => deep, _ => false } {
             continue;
         }
-        if at.keys.iter().any(|k| sol.line_end(k).is_none()) {
+        let [Some(oop), Some(ip)] = at.keys.each_ref().map(|k| range_to_measure(&sol, k)) else {
             eprintln!("{}: the solution does not have this line (skipped)", id);
             continue;
+        };
+        // everybody's actions end with that of the player who acted last
+        let played = at.keys.iter().max_by_key(|k| k.len()).and_then(|k| sol.played(k)).unwrap_or(0.0);
+        if played < min_played {
+            eprintln!("{}: played in {:.2}% of the hands (skipped)", id, 100.0 * played);
+            continue;
         }
-        let ranges = at.keys.each_ref().map(|k| expand(&class_range(&sol, k)));
+        let ranges = [expand(&oop), expand(&ip)];
         let n = ranges.each_ref().map(|r| r.iter().sum::<f32>());
         eprintln!("{:<16} OOP {:6.1} combos ({:4.1}%)  IP {:6.1} combos ({:4.1}%)  pot {} stack {}", id, n[0], n[0] / 13.26, n[1], n[1] / 13.26, at.pot, at.stack);
         if n[0] < 4.0 || n[1] < 4.0 {
