@@ -97,9 +97,10 @@ export function writeAddress(hash: string) {
 export function useAddress(open: (hash: string) => void) {
   const latest = useLatest(open);
   useEffect(() => {
-    const followed = () => {
-      replaceHash(location.hash); // (an empty "#" goes)
-      latest.current(known);
+    const followed = (e: HashChangeEvent) => {
+      const { hash } = new URL(e.newURL);
+      replaceHash(hash); // Next may have written the one before over it in between; an empty "#" goes
+      latest.current(hash);
     };
     known = location.hash;
     latest.current(known);
