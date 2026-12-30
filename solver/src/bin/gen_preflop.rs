@@ -223,8 +223,13 @@ fn main() {
         return;
     }
     let info = format!(
-        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},\"model\":\"169-class CFR+, up to 3-way flops, EQR model\",\"real\":{{\"ipMean\":{},\"ipSlope\":{},\"oopMean\":{},\"oopSlope\":{},\"sprScale\":{}}}}}",
-        iters, polish, samples, last_gap.0, last_gap.1, cfg.real.ip_mean, cfg.real.ip_slope, cfg.real.oop_mean, cfg.real.oop_slope, cfg.real.spr_scale
+        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},{}}}",
+        iters,
+        polish,
+        samples,
+        last_gap.0,
+        last_gap.1,
+        cfg.real.info()
     );
     let st = export(&pf, &ev, &out, &id, &info, min_reach).expect("export failed");
     eprintln!("exported {} decision nodes, {:.2} MB raw -> {}", st.nodes, st.bytes as f64 / 1e6, out);

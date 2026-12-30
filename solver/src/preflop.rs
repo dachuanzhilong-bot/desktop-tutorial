@@ -90,6 +90,21 @@ impl Realization {
     pub fn tournament() -> Self {
         Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None, lines: None }
     }
+
+    /// What the `info` of a solution's manifest says about the value of a flop (fields of a JSON object): the numbers of the hand-made model,
+    /// or how many lines were measured and the first line of the table's note
+    pub fn info(&self) -> String {
+        match &self.lines {
+            None => format!(
+                "\"model\":\"169-class CFR+, up to 3-way flops, EQR model\",\"real\":{{\"ipMean\":{},\"ipSlope\":{},\"oopMean\":{},\"oopSlope\":{},\"sprScale\":{}}}",
+                self.ip_mean, self.ip_slope, self.oop_mean, self.oop_slope, self.spr_scale
+            ),
+            Some(t) => {
+                let note: String = t.note.lines().next().unwrap_or("").chars().map(|c| if c == '"' || c == '\\' { '\'' } else { c }).collect();
+                format!("\"model\":\"169-class CFR+, up to 3-way flops, measured flops\",\"lines\":{{\"count\":{},\"note\":\"{}\"}}", t.lines.len(), note)
+            }
+        }
+    }
 }
 
 /// "playability" of a hand class in [0,1]: suitedness, connectedness, high cards.
@@ -1147,14 +1162,24 @@ mod tests {
     #[test]
     fn every_measured_line_is_in_the_tree() {
         let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
-        for (seats, lines) in [(6, include_str!("../data/lines-6max.tsv")), (2, include_str!("../data/lines-2max.tsv"))] {
-            let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..Config::for_seats(seats) }, &t);
+        let (six, two, nine, antes) =
+            (include_str!("../data/lines-6max.tsv"), include_str!("../data/lines-2max.tsv"), include_str!("../data/lines-9max.tsv"), include_str!("../data/lines-9max-ante.tsv"));
+        // (a tournament's opens are 2bb at 40bb and 2.3bb at 100bb: every line is in one of the two trees)
+        let lists = [(six, vec![Config::for_seats(6)]), (two, vec![Config::for_seats(2)]), (nine, vec![Config::for_seats(9)]), (antes, vec![Config::tournament(9, 40.0, 1.0), Config::tournament(9, 100.0, 1.0)])];
+        for (lines, games) in lists {
+            let trees: Vec<Preflop> = games.into_iter().map(|c| build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..c }, &t)).collect();
+            let mut ids = Vec::new();
             for line in lines.lines().filter(|l| !l.starts_with('#')) {
                 let (id, path) = line.split_once('\t').unwrap();
                 let (before, last) = path.rsplit_once('-').unwrap();
-                let node = find_key(&pf, before).unwrap_or_else(|| panic!("{}: no {} with {} seats", id, before, seats));
-                assert!(pf.meta[node].actions.iter().any(|&(k, to)| crate::solution_io::key_token_matches(k, to, last)), "{}: no {} after {}", id, last, before);
+                let there = |pf: &Preflop| find_key(pf, before).is_some_and(|n| pf.meta[n].actions.iter().any(|&(k, to)| crate::solution_io::key_token_matches(k, to, last)));
+                assert!(trees.iter().any(there), "{}: no {} with {} seats", id, path, trees[0].cfg.seats);
+                ids.push(id);
             }
+            let names = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), names, "two lines with one name");
         }
     }
 
@@ -1850,6 +1875,18 @@ mod tests {
                 near(&format!("what node {} is worth", i), &a.ev, &b.ev);
             }
         }
+    }
+
+    /// a solution's manifest says where the value of a flop comes from: the numbers of the hand-made model, or the table of measured lines
+    #[test]
+    fn the_manifest_says_what_a_flop_is_worth() {
+        let mut real = Realization::default();
+        assert_eq!(
+            real.info(),
+            r#""model":"169-class CFR+, up to 3-way flops, EQR model","real":{"ipMean":0.1,"ipSlope":0.25,"oopMean":-0.22,"oopSlope":0.32,"sprScale":3.5}"#
+        );
+        real.lines = Some(Arc::new(LineTable { note: "a \"test\"\nand more\n".into(), ..(*some_lines()).clone() }));
+        assert_eq!(real.info(), r#""model":"169-class CFR+, up to 3-way flops, measured flops","lines":{"count":4,"note":"a 'test'"}"#);
     }
 
     /// with measured lines, what the app shows as the realisation of a call that ends the betting is what the solution's own value of
