@@ -168,7 +168,7 @@ export const ja = {
   "practice.rngRoll": "乱数",
   "practice.rngInstruction": "頻度に従って、乱数が示すアクションを選ぼう",
   "practice.rngNeeded": "乱数が指すアクション",
-  "practice.timeUp": "時間切れ（自動でフォールド）",
+  "practice.timeUp": "時間切れ（自動で{action}）",
   "practice.evLoss": "EV損失",
   "practice.noLoss": "損失なし",
   "practice.youChose": "あなたの選択",

@@ -117,7 +117,7 @@ export function ResultPanel({
   const { t } = useSettings();
   const j = a.j;
   const loss = j.evLoss < 0.005 ? "0.00" : `−${j.evLoss.toFixed(2)}`;
-  const notes = [a.timeout && "practice.timeUp", a.hint && "practice.hintUsed", j.rngMiss && "practice.rngMiss"].filter(Boolean) as Key[];
+  const notes = [a.timeout && t("practice.timeUp", { action: actions[j.chosen].label }), a.hint && t("practice.hintUsed"), j.rngMiss && t("practice.rngMiss")].filter((n) => n !== false);
   const swipe = (dx: number) => {
     if (dx > 70) onNext();
     else if (dx < -70) onTogglePane();
@@ -143,7 +143,7 @@ export function ResultPanel({
           <div className="flex flex-1 basis-32 flex-wrap justify-end gap-1.5 text-xs font-semibold text-muted">
             {notes.map((n) => (
               <span key={n} className="rounded-full bg-surface-2 px-2 py-0.5">
-                {t(n)}
+                {n}
               </span>
             ))}
           </div>

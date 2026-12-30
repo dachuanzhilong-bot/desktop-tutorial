@@ -170,7 +170,7 @@ export const en: Record<Key, string> = {
   "practice.rngRoll": "Roll",
   "practice.rngInstruction": "Follow the frequencies: choose the action the roll points to",
   "practice.rngNeeded": "Action the roll points to",
-  "practice.timeUp": "Time's up (auto-fold)",
+  "practice.timeUp": "Time's up (auto: {action})",
   "practice.evLoss": "EV loss",
   "practice.noLoss": "No loss",
   "practice.youChose": "Your choice",
