@@ -34,9 +34,10 @@ pub enum Class {
         /// rows = y hands, cols = x hands: P_x[b][a] * s_y(b,a)
         b: Vec<f32>,
     },
-    /// The raw equity and what each of the two hands is worth above it, s_x(a,b) = equity(a,b) + x[a] - y[b], with this much (0 to 1) of what the
-    /// hands of one range take from each other.  All these pots use the matrices of `Game::added`
-    Added { x: Vec<f32>, y: Vec<f32>, crowd: f32 },
+    /// The raw equity and what every hand is worth above it, by player (`x`, `y` or the three `p`), less what the others' hands are worth above theirs:
+    /// s_x(a,b) = equity(a,b) + above_x[a] - above_y[b]; with three players a third of the two equities, and the mean of the two others.  And this much
+    /// (0 to 1) of what the hands of one range take from each other.  All these pots use the matrices of `Game::added`
+    Added { above: Vec<Vec<f32>>, crowd: f32 },
 }
 
 impl Class {
@@ -69,8 +70,8 @@ pub enum Kind {
     Fold { winner: usize },
     Showdown { x: usize, y: usize, class: usize },
     /// Three players see the flop.  `p` is ordered out-of-position first (earliest
-    /// post-flop actor) to in-position last.  Each player's share of the pot is the
-    /// average of the three heads-up shares:  S_i = (s_ij + s_ik) / 3  (zero-sum).
+    /// post-flop actor) to in-position last.  With a `Class::Table` each player's share of the pot is
+    /// the average of the three heads-up shares:  S_i = (s_ij + s_ik) / 3  (zero-sum).
     Showdown3 { p: [usize; 3], class: usize },
     /// Everybody else folded: every player gets a fixed value (used by the ICM games, where the value
     /// is the prize-pool equity of the resulting stacks, so folding is *not* value neutral).
@@ -639,9 +640,9 @@ impl<'g> Solver<'g> {
                             out[y * k + h] = f[h] * (pot * tmp[h] - node.inv[y] * st.m[x * k + h]);
                         }
                     }
-                    Class::Added { x: line_x, y: line_y, crowd } => {
+                    Class::Added { above, crowd } => {
                         self.keep(&[x, y], *crowd, st);
-                        let (won, lost) = (self.above(x, line_x, *crowd, st), self.above(y, line_y, *crowd, st));
+                        let (won, lost) = (self.above(x, &above[0], *crowd, st), self.above(y, &above[1], *crowd, st));
                         for (q, o, [above, _], [_, lost]) in [(x, y, &won, &lost), (y, x, &lost, &won)] {
                             let (even, m) = (&st.kept[o].as_ref().unwrap().even[..k], &st.m[o * k..(o + 1) * k]);
                             let out = &mut out[q * k..(q + 1) * k];
@@ -654,13 +655,12 @@ impl<'g> Solver<'g> {
             }
             Kind::Showdown3 { p: trio, class } => {
                 let f = st.others(trio);
-                // s[i][h] accumulates sum_j (Mat_ij r_j)(h) * m_third(h), for trio slot i
-                let mut sacc = [vec![0f32; k], vec![0f32; k], vec![0f32; k]];
-                let pairs = [(0usize, 1usize), (0, 2), (1, 2)];
                 match &g.classes[*class] {
                     Class::Table { a, b } => {
+                        // s[i][h] accumulates sum_j (Mat_ij r_j)(h) * m_third(h), for trio slot i
+                        let mut sacc = [vec![0f32; k], vec![0f32; k], vec![0f32; k]];
                         let mut tmp = vec![0f32; k];
-                        for (oi, ii) in pairs {
+                        for (oi, ii) in [(0usize, 1usize), (0, 2), (1, 2)] {
                             let (oop, ip) = (trio[oi], trio[ii]);
                             let third = trio[3 - oi - ii];
                             // IP hand vs OOP range
@@ -674,29 +674,29 @@ impl<'g> Solver<'g> {
                                 sacc[oi][h] += tmp[h] * st.m[third * k + h];
                             }
                         }
-                    }
-                    Class::Added { x: line_ip, y: line_oop, crowd } => {
-                        self.keep(trio, *crowd, st);
-                        // slot 0 is never in position, slot 2 always
-                        let as_ip = [1, 2].map(|i: usize| self.above(trio[i], line_ip, *crowd, st));
-                        let as_oop = [0, 1].map(|i: usize| self.above(trio[i], line_oop, *crowd, st));
-                        for (oi, ii) in pairs {
-                            let third = &st.m[trio[3 - oi - ii] * k..][..k];
-                            for (i, j, [above, _], [_, lost]) in [(ii, oi, &as_ip[ii - 1], &as_oop[oi]), (oi, ii, &as_oop[oi], &as_ip[ii - 1])] {
-                                let (even, m) = (&st.kept[trio[j]].as_ref().unwrap().even[..k], &st.m[trio[j] * k..][..k]);
-                                let sum = &mut sacc[i][..k];
-                                for h in 0..k {
-                                    sum[h] += (even[h] + above[h] * m[h] - lost[h]) * third[h];
-                                }
+                        for slot in 0..3 {
+                            let i = trio[slot];
+                            let (j, l) = (trio[(slot + 1) % 3], trio[(slot + 2) % 3]);
+                            for h in 0..k {
+                                out[i * k + h] = f[h] * (pot / 3.0 * sacc[slot][h] - node.inv[i] * st.m[j * k + h] * st.m[l * k + h]);
                             }
                         }
                     }
-                }
-                for slot in 0..3 {
-                    let i = trio[slot];
-                    let (j, l) = (trio[(slot + 1) % 3], trio[(slot + 2) % 3]);
-                    for h in 0..k {
-                        out[i * k + h] = f[h] * (pot / 3.0 * sacc[slot][h] - node.inv[i] * st.m[j * k + h] * st.m[l * k + h]);
+                    Class::Added { above, crowd } => {
+                        self.keep(trio, *crowd, st);
+                        let worth = [0, 1, 2].map(|slot: usize| self.above(trio[slot], &above[slot], *crowd, st));
+                        for slot in 0..3 {
+                            let [(even1, lost1, m1), (even2, lost2, m2)] = [(slot + 1) % 3, (slot + 2) % 3].map(|o| {
+                                let q = trio[o];
+                                (&st.kept[q].as_ref().unwrap().even[..k], &worth[o][1][..k], &st.m[q * k..(q + 1) * k])
+                            });
+                            let (above, inv) = (&worth[slot][0][..k], node.inv[trio[slot]]);
+                            let out = &mut out[trio[slot] * k..(trio[slot] + 1) * k];
+                            for h in 0..k {
+                                let share = (even1[h] * m2[h] + even2[h] * m1[h]) / 3.0 + above[h] * m1[h] * m2[h] - 0.5 * (lost1[h] * m2[h] + lost2[h] * m1[h]);
+                                out[h] = f[h] * (pot * share - inv * m1[h] * m2[h]);
+                            }
+                        }
                     }
                 }
             }
@@ -919,19 +919,19 @@ mod tests {
     use super::*;
     use crate::rng::Rng;
 
-    /// Two or three players, four hands that do not block each other, one showdown for a pot of 10 (2 of it dead): the hand
-    /// numbers are the pot shares of `x` (a tenth each, whatever `y` holds).
+    /// Two or three players, four hands that do not block each other, one showdown for a pot of 10 (2 of it dead): what the first player wins
+    /// goes with his hand's number (a tenth of the pot each, whatever the others hold).
     fn one_showdown(players: usize, crowd: Option<[f32; 2]>) -> Game {
         let k = 4;
         let pm = build_pm(k, &vec![1.0; k * k], &[0.1, 0.2, 0.3, 0.4]);
-        let kind = if players == 2 { Kind::Showdown { x: 0, y: 1, class: 0 } } else { Kind::Showdown3 { p: [2, 1, 0], class: 0 } };
+        let (kind, first) = if players == 2 { (Kind::Showdown { x: 0, y: 1, class: 0 }, 0) } else { (Kind::Showdown3 { p: [2, 1, 0], class: 0 }, 2) };
         let mut inv = [0f32; MAXP];
         inv[..players].fill(8.0 / players as f32);
         let [own, alike] = crowd.unwrap_or_default();
         Game {
             n_players: players,
             k,
-            classes: vec![Class::Added { x: vec![0.0, 0.1, 0.2, 0.3], y: vec![0.0; k], crowd: if crowd.is_some() { 0.5 } else { 0.0 } }],
+            classes: vec![Class::Added { above: (0..players).map(|slot| (0..k).map(|h| if slot == first { 0.1 * h as f32 } else { 0.0 }).collect()).collect(), crowd: if crowd.is_some() { 0.5 } else { 0.0 } }],
             // hands 0 and 1 play the same part, 2 and 3 another; every hand is alike to itself
             added: Some(Added { even: (0..16).map(|i| 0.5 * pm[i % 4 * 4 + i / 4]).collect(), own, alike: (0..16).map(|i| if (i / 4) / 2 == (i % 4) / 2 { alike } else { 0.0 }).collect(), cards: false }),
             pm: vec![pm; players],
@@ -953,24 +953,20 @@ mod tests {
         Some([own, alike])
     }
 
-    /// Shares that are the equity and something for each hand are the shares of a table that says the same for every pair of hands: for two and
-    /// three players, with others who folded, and hands that block each other
+    /// Shares that are the equity and something for each hand are paid as counted deal by deal, and (for two players) as a table pays that says the
+    /// same for every pair of hands: with others who folded, and hands that block each other
     #[test]
-    fn added_shares_pay_as_their_table() {
+    fn added_shares_pay_what_every_deal_pays() {
         let (mut rng, k) = (Rng::new(21), 6);
         let mut some = |n: usize, from: f32, to: f32| -> Vec<f32> { (0..n).map(|_| from + (to - from) * rng.unit() as f32).collect() };
-        for trio in [false, true] {
+        for who in [&[3, 1][..], &[3, 0, 2]] {
             let prior: Vec<f32> = vec![1.0 / k as f32; k];
             let pm = build_pm(k, &some(k * k, 0.5, 1.0), &prior);
             let e = some(k * k, 0.2, 0.8);
             let equity = |a: usize, b: usize| if a < b { e[a * k + b] } else if a > b { 1.0 - e[b * k + a] } else { 0.5 };
-            let (x, y) = (some(k, -0.1, 0.2), some(k, -0.1, 0.2));
-            let share = |a: usize, b: usize| equity(a, b) + x[a] - y[b];
-            let table = Class::Table { a: (0..k * k).map(|i| pm[i] * share(i / k, i % k)).collect(), b: (0..k * k).map(|i| pm[i] * (1.0 - share(i % k, i / k))).collect() };
+            let above: Vec<Vec<f32>> = who.iter().map(|_| some(k, -0.1, 0.2)).collect();
             let added = Added { even: (0..k * k).map(|i| pm[i % k * k + i / k] * equity(i % k, i / k)).collect(), own: 0.0, alike: vec![0.0; k * k], cards: false };
-            let kind = || if trio { Kind::Showdown3 { p: [3, 0, 2], class: 0 } } else { Kind::Showdown { x: 3, y: 1, class: 0 } };
-            let mut inv = [0f32; MAXP];
-            inv[..5].copy_from_slice(&[3.0, 3.0, 3.0, 3.0, 0.5]);
+            let (rake, inv) = (0.3, [3.0, 3.0, 3.0, 3.0, 0.5, 0.0, 0.0, 0.0, 0.0]);
             let game = |class: Class, added: Option<Added>| Game {
                 n_players: 5,
                 k,
@@ -978,19 +974,40 @@ mod tests {
                 prior: vec![prior.clone(); 5],
                 classes: vec![class],
                 added,
-                nodes: vec![Node { kind: kind(), inv, aggressor: None, rake: 0.3, dead: 0.0 }],
+                nodes: vec![Node { kind: if let &[x, y, z] = who { Kind::Showdown3 { p: [x, y, z], class: 0 } } else { Kind::Showdown { x: who[0], y: who[1], class: 0 } }, inv, aggressor: None, rake, dead: 0.0 }],
                 raw_eq: None,
             };
-            let games = [game(table, None), game(Class::Added { x: x.clone(), y: y.clone(), crowd: 0.0 }, Some(added))];
             let reach = some(5 * k, 0.0, 1.0);
-            let [by_table, by_sum] = games.each_ref().map(|g| {
+            let paid = |g: Game| {
                 let mut out = vec![0f32; 5 * k];
-                Solver::new(g).terminal(0, &mut State::new(g, reach.clone()), &mut out);
+                Solver::new(&g).terminal(0, &mut State::new(&g, reach.clone()), &mut out);
                 out
-            });
-            assert!(by_table.iter().any(|v| v.abs() > 0.05), "{:?}", by_table);
-            for (i, (t, s)) in by_table.iter().zip(&by_sum).enumerate() {
-                assert!((t - s).abs() < 2e-6, "player {}, hand {}: {} by the table, {} by the sum", i / k, i % k, t, s);
+            };
+            let by_sum = paid(game(Class::Added { above: above.clone(), crowd: 0.0 }, Some(added)));
+            // every deal of the others who are in, times how likely those who folded are to have done so
+            let pot = inv.iter().sum::<f32>() - rake;
+            let met = |q: usize, a: usize, b: usize| pm[a * k + b] * reach[q * k + b];
+            for (i, &q) in who.iter().enumerate() {
+                let others: Vec<usize> = (0..who.len()).filter(|&j| j != i).collect();
+                for a in 0..k {
+                    let folded: f32 = (0..5).filter(|p| !who.contains(p)).map(|p| (0..k).map(|b| met(p, a, b)).sum::<f32>()).product();
+                    let mut wins = 0.0;
+                    for deal in 0..k.pow(others.len() as u32) {
+                        let theirs: Vec<(usize, usize)> = others.iter().enumerate().map(|(n, &j)| (j, deal / k.pow(n as u32) % k)).collect();
+                        let of = theirs.len() as f32;
+                        let share: f32 = above[i][a] + theirs.iter().map(|&(j, b)| equity(a, b) * 2.0 / (of * (of + 1.0)) - above[j][b] / of).sum::<f32>();
+                        wins += theirs.iter().map(|&(j, b)| met(who[j], a, b)).product::<f32>() * (pot * share - inv[q]);
+                    }
+                    assert!((by_sum[q * k + a] - folded * wins).abs() < 2e-5, "player {}, hand {}: {} by the sum, {} deal by deal", q, a, by_sum[q * k + a], folded * wins);
+                }
+            }
+            if let [x, y] = &above[..] {
+                let share = |a: usize, b: usize| equity(a, b) + x[a] - y[b];
+                let by_table = paid(game(Class::Table { a: (0..k * k).map(|i| pm[i] * share(i / k, i % k)).collect(), b: (0..k * k).map(|i| pm[i] * (1.0 - share(i % k, i / k))).collect() }, None));
+                assert!(by_table.iter().any(|v| v.abs() > 0.05), "{:?}", by_table);
+                for (i, (t, s)) in by_table.iter().zip(&by_sum).enumerate() {
+                    assert!((t - s).abs() < 2e-6, "player {}, hand {}: {} by the table, {} by the sum", i / k, i % k, t, s);
+                }
             }
         }
     }

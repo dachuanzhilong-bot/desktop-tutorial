@@ -3,11 +3,14 @@
 //! On a flop a hand wins a share of the pot that differs from its equity.  By how much is explained by the parts it plays there
 //! (`lines::PARTS`) and by its equity on that flop, in the same way for all hands of a player, less what the hands of a range take from each
 //! other (`engine::Added`, in the same way for all lines).  What is then left of a class, over all its flops, counts as far as it is more than
-//! noise.  Every hand is compared with the mean of its range on the same flop: the two means add up to the pot, and how the pot is split
-//! between the two players goes with the flop too (their equities and parts), so a few flops tell it for all.
+//! noise.  Every hand is compared with the mean of its range on the same flop: these means add up to the pot, and how the pot is split
+//! between the players goes with the flop too (their equities and parts), so a few flops tell it for all.
+//!
+//! With three players the equity of a hand is a third of its equities against the two others: what it would get if every two of them played for a
+//! third of the pot (`engine::Class::Added`).
 use crate::cards::*;
 use crate::equity::EquityTables;
-use crate::lines::{alike, mean_parts, AtTheFlop, LineTable, LineValues, Table, PARTS};
+use crate::lines::{alike, crowd, mean_parts, AtTheFlop, LineTable, LineValues, Table, PARTS};
 use crate::solution_io::PfSolution;
 
 const K: usize = NUM_CLASSES;
@@ -23,7 +26,7 @@ pub struct Hand {
     pub class: usize,
     /// its combos that the range has on this flop
     pub combos: f64,
-    /// the opponent's combos that its combos meet, whether the range has them or not
+    /// the opponents' hands (with two of them, pairs of hands) that its combos meet, whether the range has them or not
     pub meets: f64,
     /// how much its value matters (`PfSolution::near`: 1 = always played)
     pub counts: f64,
@@ -34,17 +37,17 @@ pub struct Hand {
     pub plays: [f64; 17],
 }
 
-/// A line measured on the ranges of one solution, `[out of position, in position]`
+/// A line measured on the ranges of one solution; by player, the first to act after the flop first
 #[derive(Clone, Debug)]
 pub struct Measured {
     pub id: String,
     pub at: AtTheFlop,
     pub flops: usize,
     /// class weights, 0 to 1
-    pub ranges: [Vec<f64>; 2],
+    pub ranges: Vec<Vec<f64>>,
     /// if the line ends with a call: how often every class folds instead
     pub folds: Vec<f64>,
-    pub hands: [Vec<Hand>; 2],
+    pub hands: Vec<Vec<Hand>>,
     /// the rounds of measuring and solving are counted up: a later one is nearer to the ranges that are looked for
     pub round: u32,
 }
@@ -54,14 +57,14 @@ pub struct Found {
     pub id: String,
     /// flops, each times the weight of its round
     pub flops: f64,
-    /// mean equity and mean share of the pot of the range in position
-    pub equity: f64,
-    pub share: f64,
-    /// by round: how far its share is from the mean
+    /// by player: mean equity and mean share of the pot of his range
+    pub equity: Vec<f64>,
+    pub share: Vec<f64>,
+    /// by round: how far the share of the last player, in position, is from the mean
     pub rounds: Vec<(u32, f64)>,
-    /// `[oop, ip]`: what is left of a hand on one flop, and how different the classes are beyond their parts and equity
-    pub noise: [f64; 2],
-    pub classes: [f64; 2],
+    /// by player: what is left of a hand on one flop, and how different the classes are beyond their parts and equity
+    pub noise: Vec<f64>,
+    pub classes: Vec<f64>,
 }
 
 /// A tree with one bet size gives strong hands less of a deep pot than the one the app's flops are solved with (`--sizes plan`), and the range in
@@ -85,6 +88,24 @@ fn between(points: &[(f64, f64)], x: f64) -> f64 {
     }
 }
 
+/// What is left of a measurement that was interrupted (`text`: the output of `measure_lines`, which begins with `head` and writes a flop in one
+/// go, a row for each class of each of the players, the last one being "IP"): the text up to the last flop that is complete, and the line and flop
+/// of each.  None if it is another measurement
+pub fn finished(text: &str, head: &str) -> Option<(String, Vec<(String, String)>)> {
+    let (mut kept, mut flops) = (head.to_string(), Vec::new());
+    let mut from = 0;
+    let rows: Vec<&str> = text.strip_prefix(head)?.split_inclusive('\n').filter(|r| r.ends_with('\n')).collect();
+    for (i, row) in rows.iter().enumerate() {
+        let cells: Vec<&str> = row.split('\t').take(4).map(str::trim_end).collect();
+        if let [id, flop, "IP", "168"] = cells[..] {
+            flops.push((id.to_string(), flop.to_string()));
+            kept.extend(rows[from..=i].iter().copied());
+            from = i + 1;
+        }
+    }
+    Some((kept, flops))
+}
+
 /// The measurements in `text` (the output of `measure_lines`), made on the ranges of `sol`; `lines` says what the ids stand for.
 pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: u32) -> Result<Vec<Measured>, String> {
     let plan_tree = text.lines().take_while(|l| l.starts_with('#')).any(|l| l.contains("tree plan"));
@@ -99,10 +120,10 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
     let mut out: Vec<Measured> = Vec::new();
     // per line of `out`: the names of its flops, and per player and flop the sums that shift the best values to the mean of the range's
     let mut names: Vec<Vec<String>> = Vec::new();
-    let mut shift: Vec<[Vec<[f64; 2]>; 2]> = Vec::new();
-    let mut near: Vec<[Vec<f32>; 2]> = Vec::new();
+    let mut shift: Vec<Vec<Vec<[f64; 2]>>> = Vec::new();
+    let mut near: Vec<Vec<Vec<f32>>> = Vec::new();
     // per line, player and class: the combos of its range on all flops, and how many the flops leave it
-    let mut dealt: Vec<[Vec<[f64; 2]>; 2]> = Vec::new();
+    let mut dealt: Vec<Vec<Vec<[f64; 2]>>> = Vec::new();
     for r in rows {
         let cell = |i: usize| r.get(i).copied().ok_or("a short row".to_string());
         let number = |i: usize| cell(i)?.parse::<f64>().map_err(|e| format!("{}: {}", r.join(" "), e));
@@ -115,18 +136,23 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
                     let (node, ai) = sol.line_end(key).ok_or(format!("{}: the solution has no line {}", id, key))?;
                     Ok(sol.range_at(node, ai).ok_or(format!("{}: no range at {}", id, key))?.iter().map(|&x| x as f64).collect())
                 };
-                let last = &end.keys[end.caller()];
-                let folds = if end.call > 0.0 { range(&format!("{}F", &last[..last.len() - 1]))? } else { Vec::new() };
-                out.push(Measured { id: id.to_string(), at: end.clone(), flops: 0, ranges: [range(&end.keys[0])?, range(&end.keys[1])?], folds, hands: Default::default(), round });
-                dealt.push([vec![[0.0; 2]; K], vec![[0.0; 2]; K]]);
-                near.push([0, 1].map(|p| sol.near(&end.keys[p], 0.04 * end.pot).unwrap()));
+                let folds = end.call.map(|(p, _)| range(&format!("{}F", end.keys[p].strip_suffix('C').unwrap()))).transpose()?.unwrap_or_default();
+                let ranges: Vec<Vec<f64>> = end.keys.iter().map(|key| range(key)).collect::<Result<_, _>>()?;
+                near.push(end.keys.iter().map(|key| sol.near(key, 0.04 * end.pot).unwrap()).collect());
+                dealt.push(ranges.iter().map(|_| vec![[0.0; 2]; K]).collect());
+                shift.push(vec![Vec::new(); ranges.len()]);
                 names.push(Vec::new());
-                shift.push(Default::default());
+                out.push(Measured { id: id.to_string(), at: end.clone(), flops: 0, hands: vec![Vec::new(); ranges.len()], ranges, folds, round });
                 out.len() - 1
             }
         };
         let m = &mut out[l];
-        let p = (cell(role)? == "IP") as usize;
+        let p = match cell(role)? {
+            "OOP" => 0,
+            "MID" if m.ranges.len() == 3 => 1,
+            "IP" => m.ranges.len() - 1,
+            other => return Err(format!("{}: no player {}", id, other)),
+        };
         let name = cell(flop)?;
         let f = names[l].iter().position(|n| n == name).unwrap_or_else(|| {
             names[l].push(name.to_string());
@@ -142,7 +168,7 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
         if meets <= 0.0 {
             continue;
         }
-        if !plan_tree && m.at.stack / m.at.pot > DEEP {
+        if !plan_tree && m.ranges.len() == 2 && m.at.stack / m.at.pot > DEEP {
             (share, best) = (share + between(&MORE_SIZES[p], share), best + between(&MORE_SIZES[p], best));
         }
         let s = &mut shift[l][p][f];
@@ -164,9 +190,9 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
     }
     // the value of a hand is its best answer's: on every flop the hands of the range get together what they get in the solution
     for (m, shift) in out.iter_mut().zip(&shift) {
-        for p in 0..2 {
-            for h in &mut m.hands[p] {
-                let [w, more] = shift[p][h.flop];
+        for (hands, shift) in m.hands.iter_mut().zip(shift) {
+            for h in hands {
+                let [w, more] = shift[h.flop];
                 h.more -= if w > 0.0 { more / w } else { 0.0 };
             }
         }
@@ -250,9 +276,19 @@ struct Side {
     mean_y: Vec<f64>,
 }
 
-/// the share of the range's crowding that is left with a shallow stack (`LineTable::crowded_at`)
 fn part(at: &AtTheFlop) -> f64 {
-    (at.stack as f64 / at.pot as f64 / 3.0).min(1.0)
+    crowd(at.stack / at.pot, at.seats.len()) as f64
+}
+
+/// The hands of every player of a measured line; what their ranges get above their equities adds up to 0 on every flop (three players: nearly, the
+/// opponents of a hand count as if they did not block each other)
+fn sides(m: &Measured) -> Vec<Side> {
+    let mut sides: Vec<Side> = (0..m.ranges.len()).map(|p| side(m, p)).collect();
+    for f in 0..m.flops {
+        let over = sides.iter().map(|s| s.mean_y[f]).sum::<f64>() / sides.len() as f64;
+        sides.iter_mut().for_each(|s| s.mean_y[f] -= over);
+    }
+    sides
 }
 
 fn side(m: &Measured, p: usize) -> Side {
@@ -302,7 +338,7 @@ fn side(m: &Measured, p: usize) -> Side {
 }
 
 /// What the hands of a range take from each other, common to all lines and not negative: every side is one witness, however noisy it is
-fn crowding(sides: &[[Side; 2]]) -> [f64; C] {
+fn crowding(sides: &[Vec<Side>]) -> [f64; C] {
     let (mut a, mut b) = ([[0.0; C]; C], [0.0; C]);
     for s in sides.iter().flatten() {
         let squares = Squares::new(s.x.iter().zip(s.w.iter().copied()));
@@ -336,25 +372,27 @@ fn crowding(sides: &[[Side; 2]]) -> [f64; C] {
     k
 }
 
-/// what the split of the pot goes with on a flop: how much more often the range in position plays each part, and its equity
-fn split_features(s: &[Side; 2], flop: usize) -> [f64; F] {
-    let (oop, ip) = (&s[0].mean_x[flop], &s[1].mean_x[flop]);
-    std::array::from_fn(|i| if i < 16 { ip[i] - oop[i] } else { ip[16] })
+/// what a player's share of the pot goes with on a flop: how much more often than the others he plays each part, and his equity
+fn split_features(s: &[Side], p: usize, flop: usize) -> [f64; F] {
+    let others = (s.len() - 1) as f64;
+    let mine = &s[p].mean_x[flop];
+    std::array::from_fn(|i| if i < 16 { mine[i] - s.iter().enumerate().filter(|(q, _)| *q != p).map(|(_, s)| s.mean_x[flop][i]).sum::<f64>() / others } else { mine[16] })
 }
 
-/// How the share of the player in position differs from flop to flop, by the features of the flop; common to all lines
-fn split_by_flop(sides: &[[Side; 2]]) -> [f64; F] {
+/// How the share of a player differs from flop to flop, by the features of the flop; common to all lines with as many players
+fn split_by_flop(sides: &[Vec<Side>], players: usize) -> [f64; F] {
     let (mut a, mut b) = ([[0.0; F]; F], [0.0; F]);
-    for s in sides.iter().filter(|s| s[1].mean_y.len() >= 3) {
-        let n = s[1].mean_y.len();
-        let x: Vec<[f64; F]> = (0..n).map(|f| split_features(s, f)).collect();
+    for (s, p) in sides.iter().filter(|s| s.len() == players && s[0].mean_y.len() >= 3).flat_map(|s| (0..players).map(move |p| (s, p))) {
+        let n = s[p].mean_y.len();
+        let x: Vec<[f64; F]> = (0..n).map(|f| split_features(s, p, f)).collect();
         let middle: [f64; F] = std::array::from_fn(|i| x.iter().map(|x| x[i]).sum::<f64>() / n as f64);
-        let y = s[1].mean_y.iter().sum::<f64>() / n as f64;
+        let y = s[p].mean_y.iter().sum::<f64>() / n as f64;
         for f in 0..n {
             let d: [f64; F] = std::array::from_fn(|i| x[f][i] - middle[i]);
+            // (every flop once, not once for each player)
             for i in 0..F {
-                b[i] += d[i] * (s[1].mean_y[f] - y);
-                (0..F).for_each(|j| a[i][j] += d[i] * d[j]);
+                b[i] += d[i] * (s[p].mean_y[f] - y) / players as f64;
+                (0..F).for_each(|j| a[i][j] += d[i] * d[j] / players as f64);
             }
         }
     }
@@ -389,25 +427,26 @@ fn worth(sides: &[(&Side, f64)], crowd: &[f64; C], against: &[f64], plays: &[[f6
     (v, noise.sqrt(), different.sqrt())
 }
 
-/// The ranges of a line against each other: per class, its combos times those it meets, and its equity
+/// The ranges of a line against each other: by player and class, its combos times what they meet, and its equity
 struct Meeting {
-    mass: [Vec<f64>; 2],
-    equity: [Vec<f64>; 2],
+    mass: Vec<Vec<f64>>,
+    equity: Vec<Vec<f64>>,
 }
 
-fn meeting(eq: &EquityTables, ranges: &[Vec<f64>; 2]) -> Meeting {
-    let of = |own: &[f64], opp: &[f64]| -> (Vec<f64>, Vec<f64>) {
-        (0..K)
-            .map(|a| {
-                let (n, e) = (&eq.n[a * K..(a + 1) * K], &eq.eq[a * K..(a + 1) * K]);
-                let met: f64 = n.iter().zip(opp).map(|(n, x)| *n as f64 * x).sum();
-                let won: f64 = n.iter().zip(e).zip(opp).map(|((n, e), x)| (n * e) as f64 * x).sum();
-                (own[a] * met, if met > 0.0 { won / met } else { 0.5 })
-            })
-            .unzip()
-    };
-    let ((m0, e0), (m1, e1)) = (of(&ranges[0], &ranges[1]), of(&ranges[1], &ranges[0]));
-    Meeting { mass: [m0, m1], equity: [e0, e1] }
+fn meeting(eq: &EquityTables, ranges: &[Vec<f64>]) -> Meeting {
+    let players = ranges.len();
+    let pairs = (players * (players - 1) / 2) as f64;
+    let (mut mass, mut equity) = (ranges.to_vec(), vec![vec![0.0; K]; players]);
+    for (p, q) in (0..players).flat_map(|p| (0..players).filter(move |&q| q != p).map(move |q| (p, q))) {
+        for a in 0..K {
+            let (n, e) = (&eq.n[a * K..(a + 1) * K], &eq.eq[a * K..(a + 1) * K]);
+            let met: f64 = n.iter().zip(&ranges[q]).map(|(n, x)| *n as f64 * x).sum();
+            let won: f64 = n.iter().zip(e).zip(&ranges[q]).map(|((n, e), x)| (n * e) as f64 * x).sum();
+            mass[p][a] *= met;
+            equity[p][a] += if met > 0.0 { won / met } else { 0.5 } / pairs;
+        }
+    }
+    Meeting { mass, equity }
 }
 
 /// `engine::Solver::crowding`: what every class gets more, for the classes of a range (`k` = the classes that play the same parts)
@@ -421,29 +460,27 @@ fn taken(range: &[f64], own: f64, k: &[f64], part: f64) -> Vec<f64> {
     own.iter().zip(&same).map(|(o, s)| part * (even - o - s)).collect()
 }
 
-/// By how much the player in position gets more on the flops of a line than on all flops, as far as their features tell
-fn kinder(m: &Measured, s: &[Side; 2], split: &[f64; F], plays: &[[f64; 17]], meet: &Meeting) -> Vec<f64> {
-    let part_of = |p: usize, k: usize| mean(&plays.iter().map(|x| x[k]).collect::<Vec<_>>(), &meet.mass[p]);
-    let all: [f64; F] = std::array::from_fn(|k| if k < 16 { part_of(1, k) - part_of(0, k) } else { mean(&meet.equity[1], &meet.mass[1]) });
-    (0..m.flops).map(|f| split_features(s, f).iter().zip(&all).zip(split).map(|((x, a), g)| (x - a) * g).sum()).collect()
+/// By how much a player gets more on the flops of a line than on all flops, as far as their features tell; `split`: `split_by_flop` for as many players
+fn kinder(m: &Measured, s: &[Side], p: usize, split: &[f64; F], plays: &[[f64; 17]], meet: &Meeting) -> Vec<f64> {
+    let part_of = |q: usize, k: usize| mean(&plays.iter().map(|x| x[k]).collect::<Vec<_>>(), &meet.mass[q]);
+    let others = (s.len() - 1) as f64;
+    let all: [f64; F] = std::array::from_fn(|k| {
+        if k < 16 { part_of(p, k) - (0..s.len()).filter(|&q| q != p).map(|q| part_of(q, k)).sum::<f64>() / others } else { mean(&meet.equity[p], &meet.mass[p]) }
+    });
+    (0..m.flops).map(|f| split_features(s, p, f).iter().zip(&all).zip(split).map(|((x, a), g)| (x - a) * g).sum()).collect()
 }
 
 /// The share of the pot that every hand of a player gets on its flop, brought to the average of all flops as far as the parts tell that are played on
 /// it: a few flops are not like all of them
-fn on_any_flop(m: &Measured, s: &[Side; 2], p: usize, split: &[f64; F], plays: &[[f64; 17]], eq: &EquityTables) -> Vec<f64> {
+fn on_any_flop(m: &Measured, s: &[Side], p: usize, split: &[f64; F], plays: &[[f64; 17]], eq: &EquityTables) -> Vec<f64> {
     let meet = meeting(eq, &m.ranges);
-    let kinder = kinder(m, s, split, plays, &meet);
+    let kinder = kinder(m, s, p, split, plays, &meet);
     let s = &s[p];
     let b = Squares::new(s.x.iter().zip(s.w.iter().copied())).fit(s.x.iter().zip(&s.y).zip(&s.w).map(|((x, y), w)| (x, *y, *w)));
     let usual: Vec<f64> = (0..K).map(|c| dot(&plays[c][..16], &b[..16]) + meet.equity[p][c] * b[16]).collect();
     let middle = mean(&usual, &meet.mass[p]);
     let hands = m.hands[p].iter().zip(&s.x).zip(&s.y);
-    hands
-        .map(|((h, x), y)| {
-            let range = s.mean_y[h.flop] - if p == 1 { kinder[h.flop] } else { -kinder[h.flop] };
-            meet.equity[p][h.class] + range + usual[h.class] - middle + y - dot(x, &b)
-        })
-        .collect()
+    hands.map(|((h, x), y)| meet.equity[p][h.class] + s.mean_y[h.flop] - kinder[h.flop] + usual[h.class] - middle + y - dot(x, &b)).collect()
 }
 
 /// The number of every round of measuring (`Measured::round`), by the table it was made at: they are counted up, and the last ones of all tables
@@ -457,9 +494,9 @@ pub fn count_rounds(tables: &[Table]) -> Vec<u32> {
 /// The table of all lines in `measured` (several rounds of the same line together: a round counts `keep` times as much as the one after it), and
 /// what was found out about each.  The values are for the ranges of the last round.
 pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, Vec<Found>) {
-    let sides: Vec<[Side; 2]> = measured.iter().map(|m| [side(m, 0), side(m, 1)]).collect();
+    let sides: Vec<Vec<Side>> = measured.iter().map(sides).collect();
     let crowd = crowding(&sides);
-    let split = split_by_flop(&sides);
+    let split = [2, 3].map(|players| split_by_flop(&sides, players));
     let mut table = LineTable { own: crowd[0] as f32, alike: std::array::from_fn(|i| crowd[1 + i] as f32), ..LineTable::default() };
     let same: Vec<f64> = alike(&table.alike).iter().map(|&x| x as f64).collect();
     let plays = mean_parts();
@@ -473,41 +510,53 @@ pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, V
         let weight = |i: usize| keep.powi((last - measured[i].round) as i32) * measured[i].flops as f64;
         let newest = &measured[*of.last().unwrap()];
         let at = &newest.at;
+        let players = at.seats.len();
+        let others = (players - 1) as f64;
         let now = meeting(eq, &newest.ranges);
-        let fitted: [(Vec<f64>, f64, f64); 2] = std::array::from_fn(|p| worth(&of.iter().map(|&i| (&sides[i][p], weight(i))).collect::<Vec<_>>(), &crowd, &now.equity[p], plays));
-        // what the player in position gets beyond his equity: told by every round on its own ranges
-        let mean_gap = |meet: &Meeting, ranges: &[Vec<f64>; 2]| -> [f64; 2] {
-            std::array::from_fn(|p| {
+        let fitted: Vec<(Vec<f64>, f64, f64)> = (0..players).map(|p| worth(&of.iter().map(|&i| (&sides[i][p], weight(i))).collect::<Vec<_>>(), &crowd, &now.equity[p], plays)).collect();
+        // what the hands of a range are worth above their equity, on the average
+        let gaps = |meet: &Meeting, ranges: &[Vec<f64>]| -> Vec<f64> {
+            let gap = |p: usize| {
                 let u = taken(&ranges[p], crowd[0], &same, part(at));
                 mean(&fitted[p].0.iter().zip(&u).map(|(v, u)| v + u).collect::<Vec<_>>(), &meet.mass[p])
-            })
+            };
+            (0..players).map(gap).collect()
         };
-        let told: Vec<(u32, f64, f64)> = of
+        // What is missing for the shares that the ranges get: told by every round on its own ranges.  A range gets what it is worth above its equity,
+        // less the mean of what the others are; the players' numbers add up to 0
+        let told: Vec<(u32, Vec<f64>, f64)> = of
             .iter()
             .map(|&i| {
                 let (m, s) = (&measured[i], &sides[i]);
                 let meet = meeting(eq, &m.ranges);
-                // the flops of this round, each brought to the mean of all flops
-                let level = s[1].mean_y.iter().zip(kinder(m, s, &split, plays, &meet)).map(|(y, k)| y - k).sum::<f64>() / m.flops as f64;
-                let gap = mean_gap(&meet, &m.ranges);
-                (m.round, level - (gap[1] - gap[0]), weight(i))
+                let gap = gaps(&meet, &m.ranges);
+                let missing = |p: usize| {
+                    // the flops of this round, each brought to the mean of all flops
+                    let level = s[p].mean_y.iter().zip(kinder(m, s, p, &split[players - 2], plays, &meet)).map(|(y, k)| y - k).sum::<f64>() / m.flops as f64;
+                    others / players as f64 * level - gap[p]
+                };
+                let missing: Vec<f64> = (0..players).map(missing).collect();
+                let over = missing.iter().sum::<f64>() / players as f64;
+                (m.round, missing.iter().map(|x| x - over).collect(), weight(i))
             })
             .collect();
-        let of_ip = mean(&told.iter().map(|t| t.1).collect::<Vec<_>>(), &told.iter().map(|t| t.2).collect::<Vec<_>>());
-        // the range out of position is worth 0 on the average: all of the split is in the values of the player in position
-        let gap = mean_gap(&now, &newest.ranges);
-        let bonus = [fitted[0].0.iter().map(|v| (v - gap[0]) as f32).collect(), fitted[1].0.iter().map(|v| (v + of_ip - gap[0]) as f32).collect()];
-        let equity = mean(&now.equity[1], &now.mass[1]);
+        let of_all = |p: usize| mean(&told.iter().map(|t| t.1[p]).collect::<Vec<_>>(), &told.iter().map(|t| t.2).collect::<Vec<_>>());
+        let missing: Vec<f64> = (0..players).map(of_all).collect();
+        let bonus = fitted.iter().zip(&missing).map(|(f, x)| f.0.iter().map(|v| (v + x) as f32).collect()).collect();
+        // what every range gets by the table
+        let worth: Vec<f64> = gaps(&now, &newest.ranges).iter().zip(&missing).map(|(g, x)| g + x).collect();
+        let equity: Vec<f64> = (0..players).map(|p| mean(&now.equity[p], &now.mass[p])).collect();
+        let last = players - 1;
         found.push(Found {
             id: id.to_string(),
             flops: told.iter().map(|t| t.2).sum(),
+            share: (0..players).map(|p| equity[p] + worth[p] - (worth.iter().sum::<f64>() - worth[p]) / others).collect(),
             equity,
-            share: equity + gap[1] + of_ip - gap[0],
-            rounds: told.iter().map(|t| (t.0, t.1 - of_ip)).collect(),
-            noise: [fitted[0].1, fitted[1].1],
-            classes: [fitted[0].2, fitted[1].2],
+            rounds: told.iter().map(|t| (t.0, (t.1[last] - missing[last]) * players as f64 / others)).collect(),
+            noise: fitted.iter().map(|f| f.1).collect(),
+            classes: fitted.iter().map(|f| f.2).collect(),
         });
-        table.lines.push(LineValues { id: id.to_string(), oop: at.oop, ip: at.ip, level: at.level, bet: at.bet, kind: at.kind, spr: at.stack / at.pot, bonus });
+        table.lines.push(LineValues { id: id.to_string(), seats: at.seats.clone(), level: at.level, bet: at.bet, kind: at.kind, spr: at.stack / at.pot, bonus });
     }
     (table, found)
 }
@@ -532,20 +581,24 @@ pub struct Calls {
 
 /// Whether the calls of a solution pay, by flops measured on its own ranges (`REFACTOR_PLAN` 6-11); all of `measured` belongs to one solution
 pub fn calls(measured: &[Measured], eq: &EquityTables) -> Vec<Calls> {
-    let sides: Vec<[Side; 2]> = measured.iter().map(|m| [side(m, 0), side(m, 1)]).collect();
-    let split = split_by_flop(&sides);
+    let sides: Vec<Vec<Side>> = measured.iter().map(sides).collect();
+    let split = [2, 3].map(|players| split_by_flop(&sides, players));
     let plays = mean_parts();
-    let mut ids: Vec<&str> = Vec::new();
-    measured.iter().filter(|m| m.at.call > 0.0 && m.flops > 0).for_each(|m| if !ids.contains(&m.id.as_str()) { ids.push(&m.id) });
+    let mut ids: Vec<(&str, usize, f32)> = Vec::new();
+    for m in measured.iter().filter(|m| m.flops > 0) {
+        if let (Some((p, price)), false) = (m.at.call, ids.iter().any(|x| x.0 == m.id)) {
+            ids.push((&m.id, p, price));
+        }
+    }
     ids.iter()
-        .map(|id| {
-            let of: Vec<usize> = (0..measured.len()).filter(|&i| measured[i].id == *id).collect();
+        .map(|&(id, p, price)| {
+            let of: Vec<usize> = (0..measured.len()).filter(|&i| measured[i].id == id).collect();
             let first = &measured[of[0]];
-            let (p, price, pot) = (first.at.caller(), first.at.call as f64, first.at.pot as f64);
-            // per class: (how often it meets the raiser on a flop, what a call then gets more than a fold)
+            let (price, pot) = (price as f64, first.at.pot as f64);
+            // per class: (how often it meets the others on a flop, what a call then gets more than a fold)
             let mut told: Vec<Vec<(f64, f64)>> = vec![Vec::new(); K];
             for &i in &of {
-                let shares = on_any_flop(&measured[i], &sides[i], p, &split, plays, eq);
+                let shares = on_any_flop(&measured[i], &sides[i], p, &split[first.at.seats.len() - 2], plays, eq);
                 measured[i].hands[p].iter().zip(shares).for_each(|(h, share)| told[h.class].push((h.meets, share * pot - price)));
             }
             let (calls, folds) = (&first.ranges[p], &first.folds);
@@ -585,27 +638,29 @@ mod tests {
         EquityTables { eq, n: crate::equity::disjoint_counts(), samples: 0 }
     }
 
-    /// what the measurements of the tests are made of
+    /// what the measurements of the tests are made of, by player
     struct Truth {
-        /// what a part and the equity are worth, `[oop, ip]`
-        parts: [[f64; F]; 2],
+        /// what a part and the equity are worth
+        parts: Vec<[f64; F]>,
         /// what a class is worth beyond them
-        class: [Vec<f64>; 2],
+        class: Vec<Vec<f64>>,
         crowd: [f64; C],
-        /// what the player in position gets more
-        ip: f64,
+        /// what the range of each player but the first gets more than its equity (the first one pays for it)
+        more: Vec<f64>,
     }
 
     /// `flops` flops of a line, solved by a solver that knows the truth, with some noise
-    fn measure(truth: &Truth, eq: &EquityTables, id: &str, line: &str, ranges: [Vec<f64>; 2], round: u32, seed: u64) -> Measured {
+    fn measure(truth: &Truth, eq: &EquityTables, id: &str, line: &str, ranges: Vec<Vec<f64>>, round: u32, seed: u64) -> Measured {
         let at = at_the_flop(line, 6, 100.0, 0.0).unwrap();
+        let players = ranges.len();
+        assert_eq!(players, at.seats.len());
         let mut rng = Rng::new(seed);
         let usual = mean_parts();
         let lucky = |plays: &[f64; 17]| 0.2 * (plays[1] + plays[4] - plays[16]);
         let boards = crate::lines::sample_flops(12, seed);
-        let mut hands: [Vec<Hand>; 2] = Default::default();
+        let mut hands: Vec<Vec<Hand>> = vec![Vec::new(); players];
         for (f, board) in boards.iter().enumerate() {
-            for p in 0..2 {
+            for p in 0..players {
                 for c in 0..K {
                     let live: Vec<_> = class_combos(c).into_iter().filter(|(a, b)| !board.contains(a) && !board.contains(b)).collect();
                     if live.is_empty() {
@@ -613,19 +668,22 @@ mod tests {
                     }
                     let mut plays = [0.0; 17];
                     live.iter().for_each(|&(a, b)| crate::lines::parts((a, b), board).iter().zip(&mut plays).for_each(|(&m, x)| *x += m as u8 as f64 / live.len() as f64));
-                    let against: Vec<f64> = (0..K).map(|b| ranges[1 - p][b] * eq.n[c * K + b] as f64).collect();
-                    let meets: f64 = against.iter().sum::<f64>() * live.len() as f64 / class_count(c) as f64;
-                    let equity = against.iter().enumerate().map(|(b, w)| w * eq.eq[c * K + b] as f64).sum::<f64>() / against.iter().sum::<f64>() + lucky(&plays) - lucky(&usual[c]);
+                    let (mut meets, mut equity) = (live.len() as f64 / class_count(c) as f64, lucky(&plays) - lucky(&usual[c]));
+                    for q in (0..players).filter(|&q| q != p) {
+                        let against: Vec<f64> = (0..K).map(|b| ranges[q][b] * eq.n[c * K + b] as f64).collect();
+                        meets *= against.iter().sum::<f64>();
+                        equity += against.iter().enumerate().map(|(b, w)| w * eq.eq[c * K + b] as f64).sum::<f64>() / against.iter().sum::<f64>() / if players == 3 { 3.0 } else { 1.0 };
+                    }
                     hands[p].push(Hand { flop: f, class: c, combos: ranges[p][c] * live.len() as f64, meets, counts: ranges[p][c].max(0.05), equity, more: 0.0, plays });
                 }
             }
         }
-        let folds = (0..K).map(|c| (0.5 - ranges[1][c]).max(0.0)).collect();
+        let folds = (0..K).map(|c| (0.5 - ranges[players - 1][c]).max(0.0)).collect();
         let mut m = Measured { id: id.into(), at, flops: 12, ranges, folds, hands, round };
         // `side` tells what the hands of the range take from each other: the shares follow from it, and add up to the pot on every flop
-        let sides = [side(&m, 0), side(&m, 1)];
-        let level: Vec<f64> = (0..12).map(|_| truth.ip + 0.1 * (rng.unit() - 0.5)).collect();
-        for p in 0..2 {
+        let sides: Vec<Side> = (0..players).map(|p| side(&m, p)).collect();
+        let of_others: Vec<Vec<f64>> = truth.more.iter().map(|x| (0..12).map(|_| x + 0.1 * (rng.unit() - 0.5)).collect()).collect();
+        for p in 0..players {
             let raw: Vec<f64> = (0..m.hands[p].len()).map(|i| dot(&sides[p].x[i], &truth.parts[p]) + dot(&sides[p].z[i], &truth.crowd) + truth.class[p][m.hands[p][i].class] + 0.05 * (rng.unit() - 0.5)).collect();
             let mut sum = [[0.0; 2]; 12];
             for (h, v) in m.hands[p].iter().zip(&raw) {
@@ -633,7 +691,7 @@ mod tests {
                 sum[h.flop] = [sum[h.flop][0] + w, sum[h.flop][1] + w * v];
             }
             for (h, v) in m.hands[p].iter_mut().zip(&raw) {
-                h.more = v - sum[h.flop][1] / sum[h.flop][0] + if p == 1 { level[h.flop] } else { -level[h.flop] };
+                h.more = v - sum[h.flop][1] / sum[h.flop][0] + if p > 0 { of_others[p - 1][h.flop] } else { -of_others.iter().map(|x| x[h.flop]).sum::<f64>() };
             }
         }
         m
@@ -650,43 +708,70 @@ mod tests {
             .collect()
     }
 
+    /// a measurement goes on after its last complete flop, be it one of two players or of three
+    #[test]
+    fn an_interrupted_measurement_goes_on() {
+        let head = "# tree 0.5\nline\tflop\trole\tclass\tw\n";
+        let flop = |id: &str, flop: &str, roles: &[&str]| roles.iter().flat_map(|r| (0..169).map(move |c| format!("{}\t{}\t{}\t{}\t1\n", id, flop, r, c))).collect::<String>();
+        let (one, two, three) = (flop("srp", "As7d2c", &["OOP", "IP"]), flop("three", "As7d2c", &["OOP", "MID", "IP"]), flop("3bp", "Kd8s3c", &["OOP", "IP"]));
+        let name = |id: &str, flop: &str| (id.to_string(), flop.to_string());
+        let all = [head, &one, &two, &three].concat();
+        assert_eq!(finished(&all, head), Some((all.clone(), vec![name("srp", "As7d2c"), name("three", "As7d2c"), name("3bp", "Kd8s3c")])));
+        for cut in [1, 2, 100, three.len() - 1] {
+            assert_eq!(finished(&all[..all.len() - cut], head), Some(([head, &one, &two].concat(), vec![name("srp", "As7d2c"), name("three", "As7d2c")])), "{} bytes missing", cut);
+        }
+        assert_eq!(finished(head, head), Some((head.to_string(), vec![])));
+        assert_eq!(finished(&all, "# tree 0.33\n"), None, "another tree");
+    }
+
     /// Measurements made of known values give the values back: what the hands of a range take from each other, what every class is worth, and how the
-    /// pot is split, also for ranges that change between the rounds
+    /// pot is split, also for ranges that change between the rounds; with two players and with three
     #[test]
     fn known_values_come_back_from_their_measurements() {
+        known_values_come_back(vec![0.06], &[("srp-btn-bb", "F-F-F-R2.5-F-C", &[8.0, 12.0]), ("srp-utg-bb", "R2.5-F-F-F-F-C", &[10.0, 16.0]), ("3bp-btn-bb", "F-F-F-R2.5-F-R11-C", &[17.0, 14.0])]);
+        known_values_come_back(vec![-0.05, 0.11], &[("srp-btn-sb-bb", "F-F-F-R2.5-C-C", &[13.0, 8.0, 12.0]), ("srp-co-btn-bb", "F-F-R2.5-C-F-C", &[9.0, 14.0, 14.0]), ("srp-utg-sb-bb", "R2.5-F-F-F-C-C", &[14.0, 10.0, 16.0])]);
+    }
+
+    fn known_values_come_back(more: Vec<f64>, lines: &[(&str, &str, &[f64])]) {
         let eq = tables();
         let mut rng = Rng::new(5);
-        let mut parts = [[0.0; F]; 2];
-        for (p, side) in parts.iter_mut().enumerate() {
-            (side[0], side[1], side[4], side[7], side[10], side[16]) = (0.5, 0.6 + 0.2 * p as f64, 0.1, -0.05, 0.12, 0.3);
-        }
+        let players = more.len() + 1;
+        let parts: Vec<[f64; F]> = (0..players)
+            .map(|p| {
+                let mut side = [0.0; F];
+                (side[0], side[1], side[4], side[7], side[10], side[16]) = (0.5, 0.6 + 0.2 * p as f64, 0.1, -0.05, 0.12, 0.3);
+                side
+            })
+            .collect();
         let mut crowd = [0.0; C];
         (crowd[0], crowd[2], crowd[5], crowd[17]) = (0.03, 2.0, 0.4, 0.1);
-        let class = [0, 1].map(|_| (0..K).map(|_| 0.06 * (rng.unit() - 0.5)).collect::<Vec<f64>>());
-        let truth = Truth { parts, class, crowd, ip: 0.06 };
+        let class = (0..players).map(|_| (0..K).map(|_| 0.06 * (rng.unit() - 0.5)).collect()).collect();
+        let truth = Truth { parts, class, crowd, more };
         let mut all = Vec::new();
-        for (id, line, a, b) in [("srp-btn-bb", "F-F-F-R2.5-F-C", 8.0, 12.0), ("srp-utg-bb", "R2.5-F-F-F-F-C", 10.0, 16.0), ("3bp-btn-bb", "F-F-F-R2.5-F-R11-C", 17.0, 14.0)] {
+        for &(id, line, from) in lines {
             for round in 1..=3u32 {
                 // the ranges move: the first round is far from the last
                 let off = (3 - round) as f64;
-                let ranges = [range(a + off, &mut rng), range(b - off, &mut rng)];
-                all.push(measure(&truth, &eq, id, line, ranges, round, round as u64 * 100 + a as u64));
+                let ranges = from.iter().enumerate().map(|(p, x)| range(x + if p == 0 { off } else { -off }, &mut rng)).collect();
+                all.push(measure(&truth, &eq, id, line, ranges, round, round as u64 * 100 + from[0] as u64));
             }
         }
         let (table, found) = fit(&all, &eq, 0.7);
-        assert_eq!(table.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), ["srp-btn-bb", "srp-utg-bb", "3bp-btn-bb"]);
+        assert_eq!(table.lines.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(), lines.iter().map(|l| l.0).collect::<Vec<_>>());
         assert!((table.own - 0.03).abs() < 0.004, "own {}", table.own);
         let same: Vec<f64> = alike(&table.alike).iter().map(|&x| x as f64).collect();
         let true_same: Vec<f64> = alike(&std::array::from_fn(|i| crowd[1 + i] as f32)).iter().map(|&x| x as f64).collect();
         let plays = mean_parts();
+        let others = (players - 1) as f64;
         for (line, found) in table.lines.iter().zip(&found) {
             let m = all.iter().rev().find(|m| m.id == line.id).unwrap();
             let meet = meeting(&eq, &m.ranges);
-            for p in 0..2 {
+            for p in 0..players {
                 // what every class gets more than the mean of its range: from the table, and from the truth
                 let (takes, truly) = (taken(&m.ranges[p], table.own as f64, &same, part(&m.at)), taken(&m.ranges[p], crowd[0], &true_same, part(&m.at)));
                 let (off, size) = takes.iter().zip(&truly).fold((0f64, 0f64), |(off, size), (a, b)| (off.max((a - b).abs()), size.max(b.abs())));
-                assert!(off < 0.15 * size, "{} player {}: the hands take {:.4} from each other, off by {:.4}", line.id, p, size, off);
+                // (with three players they take less from each other, and it is harder to tell from the noise)
+                assert!(off < if players == 3 { 0.4 } else { 0.15 } * size, "{} player {}: the hands take {:.4} from each other, off by {:.4}", line.id, p, size, off);
                 let centred = |v: Vec<f64>| -> Vec<f64> { let of = mean(&v, &meet.mass[p]); v.iter().map(|v| v - of).collect() };
                 let got = centred(line.bonus[p].iter().zip(taken(&m.ranges[p], table.own as f64, &same, part(&m.at))).map(|(b, u)| *b as f64 + u).collect());
                 let want = centred((0..K).map(|c| dot(&plays[c][..16], &truth.parts[p][..16]) + truth.parts[p][16] * meet.equity[p][c] + truth.class[p][c] + taken(&m.ranges[p], crowd[0], &true_same, part(&m.at))[c]).collect());
@@ -694,10 +779,14 @@ mod tests {
                 let size = mean(&want.iter().map(|w| w * w).collect::<Vec<_>>(), &meet.mass[p]).sqrt();
                 assert!(off < 0.25 * size && off < 0.012, "{} player {}: off by {:.4}, the values differ by {:.4}", line.id, p, off, size);
             }
-            assert!((found.share - found.equity - truth.ip).abs() < 0.02, "{}: {:.3} more in position instead of {}", line.id, found.share - found.equity, truth.ip);
-            // the table alone gives the same share, by the solver's formula: e + ip - oop, with what the ranges take from themselves
-            let worth = |p: usize| mean(&line.bonus[p].iter().zip(taken(&m.ranges[p], table.own as f64, &same, part(&m.at))).map(|(b, u)| *b as f64 + u).collect::<Vec<_>>(), &meet.mass[p]);
-            assert!((found.equity + worth(1) - worth(0) - found.share).abs() < 1e-4, "{}: {} by the table", line.id, found.equity + worth(1) - worth(0));
+            // the table alone gives the same shares, by the solver's formula: the equity and what a hand is worth above it, less the mean of the others
+            let worth: Vec<f64> = (0..players).map(|p| mean(&line.bonus[p].iter().zip(taken(&m.ranges[p], table.own as f64, &same, part(&m.at))).map(|(b, u)| *b as f64 + u).collect::<Vec<_>>(), &meet.mass[p])).collect();
+            for p in 0..players {
+                let by_table = found.equity[p] + worth[p] - (worth.iter().sum::<f64>() - worth[p]) / others;
+                assert!((by_table - found.share[p]).abs() < 1e-4, "{} player {}: {} by the table, {} found", line.id, p, by_table, found.share[p]);
+                let truly = if p > 0 { truth.more[p - 1] } else { -truth.more.iter().sum::<f64>() };
+                assert!((found.share[p] - found.equity[p] - truly).abs() < 0.02, "{} player {}: {:.3} more than the equity instead of {}", line.id, p, found.share[p] - found.equity[p], truly);
+            }
             assert_eq!(found.rounds.len(), 3);
         }
     }
@@ -708,14 +797,14 @@ mod tests {
         let eq = tables();
         let mut rng = Rng::new(9);
         // the button calls a 3-bet: 8.5 bb for a pot of 22.5 bb.  Every other hand is worth 0.12 of the pot less than its equity, the others as much more
-        let class = [vec![0.0; K], (0..K).map(|c| if c % 2 == 0 { -0.12 } else { 0.12 }).collect::<Vec<f64>>()];
-        let truth = Truth { parts: [[0.0; F]; 2], class, crowd: [0.0; C], ip: 0.02 };
-        let ranges = [range(16.0, &mut rng), range(10.0, &mut rng)];
+        let class = vec![vec![0.0; K], (0..K).map(|c| if c % 2 == 0 { -0.12 } else { 0.12 }).collect::<Vec<f64>>()];
+        let truth = Truth { parts: vec![[0.0; F]; 2], class, crowd: [0.0; C], more: vec![0.02] };
+        let ranges = vec![range(16.0, &mut rng), range(10.0, &mut rng)];
         let rounds: Vec<Measured> = (0..8).map(|i| measure(&truth, &eq, "3bp-btn-bb", "F-F-F-R2.5-F-R11-C", ranges.clone(), 0, 40 + i)).collect();
         let m = &rounds[0];
         let meet = meeting(&eq, &m.ranges);
-        let off = mean(&truth.class[1], &meet.mass[1]); // (`measure` brings the mean of the range to `ip`)
-        let wins: Vec<f64> = (0..K).map(|c| 22.5 * (meet.equity[1][c] + truth.class[1][c] - off + truth.ip) - 8.5).collect();
+        let off = mean(&truth.class[1], &meet.mass[1]); // (`measure` brings the mean of the range to `more`)
+        let wins: Vec<f64> = (0..K).map(|c| 22.5 * (meet.equity[1][c] + truth.class[1][c] - off + truth.more[0]) - 8.5).collect();
         let calling = &meet.mass[1];
         let folding: Vec<f64> = (0..K).map(|c| if m.ranges[1][c] > 0.0 { calling[c] / m.ranges[1][c] * m.folds[c] } else { 0.0 }).collect();
         let loses = mean(&wins.iter().map(|w| (-w).max(0.0)).collect::<Vec<_>>(), calling);

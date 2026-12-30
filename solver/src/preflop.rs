@@ -271,9 +271,9 @@ enum ClassDef {
     /// `kind`: who the aggressor is among the two players (0 OOP, 1 IP), 2 nobody (a limped pot), 3 three-way; 7 when the
     /// realisation has no table (the aggressor does not matter then, one class per SPR bucket as before)
     Flop { kq: i32, kind: u8 },
-    /// REFACTOR_PLAN 6-11: the values of measured lines (`Realization::lines`), averaged if there are two (a three-way pot),
-    /// `q` / 64 times; `r` / 64 of what the hands of a range take from each other (`LineTable::crowded_at`)
-    Line { at: [usize; 2], q: i32, r: i32 },
+    /// REFACTOR_PLAN 6-11: the values of a measured line (`Realization::lines`), `q` / 64 times, and `r` / 64 of what the hands of a range take
+    /// from each other (`LineTable::crowded_at`); for three players two lines, if no line of three was measured
+    Line { at: [usize; 2], q: i32, r: i32, trio: bool },
 }
 
 #[derive(Clone)]
@@ -309,7 +309,7 @@ struct Builder<'a> {
     term_type: Vec<u8>,
     class_ids: HashMap<i32, usize>,
     /// the same for `ClassDef::Line`
-    line_ids: HashMap<([usize; 2], i32, i32), usize>,
+    line_ids: HashMap<([usize; 2], i32, i32, bool), usize>,
     #[allow(dead_code)]
     classes: Vec<ClassDef>,
 }
@@ -394,29 +394,26 @@ impl<'a> Builder<'a> {
         let pot = self.pot(st);
         let spr = (self.cfg.stack - st.cur) / pot;
         if let Some(lines) = &self.cfg.real.lines {
-            let back = |p: usize| n - 1 - p;
-            let find = |oop: usize, ip: usize, kind: u8| {
-                let l = lines.nearest(back(oop), back(ip), st.level, st.cur, kind, spr).expect("no measured line");
-                (lines.lines.iter().position(|x| std::ptr::eq(x, l)).unwrap(), l.spr)
+            let find = |who: &[usize]| {
+                let seats: Vec<usize> = who.iter().map(|&p| n - 1 - p).collect();
+                let kind = who.iter().position(|&p| st.last_raiser == Some(p)).unwrap_or(who.len()) as u8;
+                let l = lines.nearest(&seats, st.level, st.cur, kind, spr)?;
+                Some((lines.lines.iter().position(|x| std::ptr::eq(x, l)).unwrap(), l.spr))
             };
-            let kind_of = |a: usize, b: usize| match st.last_raiser {
-                Some(r) if r == b => 1u8,
-                Some(r) if r == a => 0,
-                _ => 2,
-            };
-            let (at, spr0) = if live.len() == 2 {
-                let (i, s) = find(live[0], live[1], kind_of(live[0], live[1]));
-                ([i, i], s)
-            } else {
-                // three players: the mean of the pairs' lines in which the last raiser is in and out of position
-                let (i, s) = find(live[0], live[2], kind_of(live[0], live[2]));
-                let (j, _) = find(live[1], live[2], kind_of(live[1], live[2]));
-                ([i, j], s)
+            let trio = live.len() == 3;
+            let (at, spr0) = match find(&live) {
+                Some((i, s)) => ([i, i], s),
+                // three players, and no line of three was measured: the lines of the two that each of the others plays against the last
+                None if trio => {
+                    let [(i, s), (j, _)] = [0, 1].map(|p| find(&[live[p], live[2]]).expect("no measured line"));
+                    ([i, j], s)
+                }
+                None => panic!("no measured line"),
             };
             let q = (64.0 * self.cfg.real.k(spr) / self.cfg.real.k(spr0)).round() as i32;
-            let r = lines.crowded_at(spr);
-            let id = *self.line_ids.entry((at, q, r)).or_insert_with(|| {
-                self.classes.push(ClassDef::Line { at, q, r });
+            let r = lines.crowded_at(spr, live.len());
+            let id = *self.line_ids.entry((at, q, r, trio)).or_insert_with(|| {
+                self.classes.push(ClassDef::Line { at, q, r, trio });
                 self.classes.len() - 1
             });
             return (live.clone(), id, if live.len() == 3 { 3 } else { 1 });
@@ -598,7 +595,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
     let mut classes = Vec::new();
     for def in &b.classes {
         match *def {
-            ClassDef::AllIn if added.is_some() => classes.push(Class::Added { x: vec![0.0; k], y: vec![0.0; k], crowd: 0.0 }),
+            ClassDef::AllIn if added.is_some() => classes.push(Class::Added { above: vec![vec![0.0; k]; 3], crowd: 0.0 }),
             ClassDef::AllIn => {
                 let mut m = vec![0f32; k * k];
                 for i in 0..k * k {
@@ -606,10 +603,18 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                 }
                 classes.push(Class::Table { a: m.clone(), b: m });
             }
-            ClassDef::Line { at, q, r } => {
+            ClassDef::Line { at, q, r, trio } => {
                 let lines = cfg.real.lines.as_ref().expect("a line without a table");
-                let bonus = |role: usize| (0..k).map(|h| q as f32 / 64.0 * 0.5 * (lines.lines[at[0]].bonus[role][h] + lines.lines[at[1]].bonus[role][h])).collect();
-                classes.push(Class::Added { x: bonus(1), y: bonus(0), crowd: r as f32 / 64.0 });
+                let [a, b] = at.map(|i| &lines.lines[i].bonus);
+                let (times, crowd) = (q as f32 / 64.0, r as f32 / 64.0);
+                let sum = |parts: &[&Vec<f32>], w: f32| -> Vec<f32> { (0..k).map(|h| times * w * parts.iter().map(|x| x[h]).sum::<f32>()).collect() };
+                classes.push(match (trio, a.len()) {
+                    // (the first of a showdown of two is in position)
+                    (false, _) => Class::Added { above: vec![sum(&[&a[1]], 1.0), sum(&[&a[0]], 1.0)], crowd },
+                    (true, 3) => Class::Added { above: a.iter().map(|x| sum(&[x], 1.0)).collect(), crowd },
+                    // everybody gets a third of what he would get against each of the others
+                    _ => Class::Added { above: vec![sum(&[&a[0], &b[0]], 1.0 / 3.0), sum(&[&a[0], &b[0], &a[1], &b[1]], 1.0 / 6.0), sum(&[&a[1], &b[1]], 1.0 / 3.0)], crowd },
+                });
             }
             ClassDef::Flop { kq, kind } => {
                 let kk = kq as f32 / 32.0;
@@ -1774,27 +1779,27 @@ mod tests {
     /// a table of measured lines (REFACTOR_PLAN 6-11): the caller out of position gets less, the raiser in position more, and the
     /// strong classes (low numbers) more of both
     fn some_lines() -> Arc<LineTable> {
-        let line = |id: &str, oop, ip, level, bet, kind, spr, less: f32| crate::lines::LineValues {
+        let line = |id: &str, seats: [usize; 2], level, bet, kind, spr, less: f32| crate::lines::LineValues {
             id: id.into(),
-            oop,
-            ip,
+            seats: seats.into(),
             level,
             bet,
             kind,
             spr,
-            bonus: [(0..169).map(|c| 0.1 - 0.001 * c as f32 - less).collect(), (0..169).map(|c| 0.2 - 0.002 * c as f32).collect()],
+            bonus: vec![(0..169).map(|c| 0.1 - 0.001 * c as f32 - less).collect(), (0..169).map(|c| 0.2 - 0.002 * c as f32).collect()],
         };
         let lines = vec![
-            line("srp-btn-bb", 0, 2, 1, 2.5, 1, 97.5 / 5.5, 0.05),
-            line("srp-co-btn", 3, 2, 1, 2.5, 0, 97.5 / 6.5, 0.02),
-            line("3bp-btn-bb", 0, 2, 2, 11.0, 0, 89.0 / 22.5, 0.0),
-            line("limp-sb-bb", 1, 0, 0, 1.0, 2, 99.0 / 2.0, 0.01),
+            line("srp-btn-bb", [0, 2], 1, 2.5, 1, 97.5 / 5.5, 0.05),
+            line("srp-co-btn", [3, 2], 1, 2.5, 0, 97.5 / 6.5, 0.02),
+            line("3bp-btn-bb", [0, 2], 2, 11.0, 0, 89.0 / 22.5, 0.0),
+            line("limp-sb-bb", [1, 0], 0, 1.0, 2, 99.0 / 2.0, 0.01),
         ];
         Arc::new(LineTable { lines, own: 0.0, alike: [0.0; 17], note: String::new() })
     }
 
     /// REFACTOR_PLAN 6-11: a pot that sees a flop is shared as its line says (the equity, moved by what the two classes are worth), a
-    /// shallower one with less of it, a three-way pot with the mean of the two pairs' lines; the payouts add up to the pot
+    /// shallower one with less of it, a three-way pot by the most similar line of three, or if there is none by the lines of its pairs; the payouts
+    /// add up to the pot
     #[test]
     fn measured_lines_share_the_pots_that_see_a_flop() {
         let t = toy_tables();
@@ -1813,7 +1818,7 @@ mod tests {
             }
         };
         let share = |pf: &Preflop, class: usize, a: usize, c: usize| match &pf.game.classes[class] {
-            Class::Added { x, y, .. } => t.eq[a * k + c] + x[a] - y[c],
+            Class::Added { above, .. } => t.eq[a * k + c] + above[0][a] - above[1][c],
             Class::Table { .. } => panic!("a table"),
         };
         let near = |x: f32, y: f32| assert!((x - y).abs() < 1e-5, "{} is not {}", x, y);
@@ -1830,7 +1835,32 @@ mod tests {
         let less = |spr: f32| (64.0 * cfg.real.k(spr) / cfg.real.k(97.5 / 5.5)).round() / 64.0;
         let (class, kind) = class_after(&pf, "F-F-R2.5-C-F");
         assert_eq!(kind, 3);
-        near(share(&pf, class, 10, 40), t.eq[10 * k + 40] + less(97.5 / 8.0) * 0.5 * (of(0, 10, 40) + of(1, 10, 40)));
+        let above = |pf: &Preflop, class: usize| match &pf.game.classes[class] {
+            Class::Added { above, .. } => above.clone(),
+            Class::Table { .. } => panic!("a table"),
+        };
+        // a third of what each gets against the two others: BB is out of position twice, CO once
+        let (a, times) = (above(&pf, class), less(97.5 / 8.0));
+        for h in [0, 40, 168] {
+            let [oop, ip] = [0, 1].map(|p| lines.lines[0].bonus[p][h] + lines.lines[1].bonus[p][h]);
+            near(a[0][h], times * oop / 3.0);
+            near(a[1][h], times * (oop + ip) / 6.0);
+            near(a[2][h], times * ip / 3.0);
+        }
+        // a measured line of three is taken as it is, also by the blinds' calls of a CO open, who do not raise either
+        let mut measured = (*lines).clone();
+        let bonus = (0..3).map(|p| (0..169).map(|c| 0.01 * p as f32 - 0.0001 * c as f32).collect()).collect();
+        measured.lines.push(crate::lines::LineValues { id: "srp-co-btn-bb".into(), seats: vec![0, 3, 2], level: 1, bet: 2.5, kind: 1, spr: 97.5 / 8.0, bonus });
+        let mut with = Config::default();
+        with.real.lines = Some(Arc::new(measured));
+        let pf3 = build_preflop(&with, &t);
+        for key in ["F-F-R2.5-C-F", "F-F-R2.5-F-C"] {
+            let (class, kind) = class_after(&pf3, key);
+            assert_eq!(kind, 3);
+            let a = above(&pf3, class);
+            (0..3).for_each(|p| near(a[p][100], 0.01 * p as f32 - 0.01));
+        }
+        near(share(&pf3, class_after(&pf3, "F-F-F-R2.5-F").0, 90, 3), t.eq[90 * k + 3] + of(0, 90, 3)); // (two players: as before)
         // 20bb: 17.5 behind
         let mut short = Config { stack: 20.0, ..Config::default() };
         short.real.lines = Some(lines.clone());
@@ -1840,7 +1870,7 @@ mod tests {
         assert!(less > 0.5 && less < 0.65, "{}", less);
         near(share(&pf20, class, 0, 168), t.eq[168] + less * of(0, 0, 168));
 
-        for pf in [&pf, &pf20] {
+        for pf in [&pf, &pf20, &pf3] {
             let (g, s) = (&pf.game, Solver::new(&pf.game));
             for (i, node) in g.nodes.iter().enumerate().filter(|(_, n)| !matches!(n.kind, Kind::Decision { .. })) {
                 let out = s.terminal_values(i);

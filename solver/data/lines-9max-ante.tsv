@@ -45,3 +45,20 @@ iso-sb-bb	F-F-F-F-F-F-F-C-R4-C
 srp-sb-bb	F-F-F-F-F-F-F-R3-C
 3bp-sb-bb	F-F-F-F-F-F-F-R3-R9-C
 3bp-sb-bb7	F-F-F-F-F-F-F-R3-R7-C
+# three players: a third of the flops up to 40bb deep
+trio2-btn-sb-bb	F-F-F-F-F-F-R2-C-C
+trio2-hj-sb-bb	F-F-F-F-R2-F-F-C-C
+trio2-utg-sb-bb	R2-F-F-F-F-F-F-C-C
+trio2-co-btn-bb	F-F-F-F-F-R2-C-F-C
+trio2-lj-co-bb	F-F-F-R2-F-C-F-F-C
+trio2-utg-btn-bb	R2-F-F-F-F-F-C-F-C
+trio2-co-btn-sb	F-F-F-F-F-R2-C-C-F
+trio2-hj-co-btn	F-F-F-F-R2-C-C-F-F
+trio-btn-sb-bb	F-F-F-F-F-F-R2.3-C-C
+trio-hj-sb-bb	F-F-F-F-R2.3-F-F-C-C
+trio-utg-sb-bb	R2.3-F-F-F-F-F-F-C-C
+trio-co-btn-bb	F-F-F-F-F-R2.3-C-F-C
+trio-lj-co-bb	F-F-F-R2.3-F-C-F-F-C
+trio-utg-btn-bb	R2.3-F-F-F-F-F-C-F-C
+trio-co-btn-sb	F-F-F-F-F-R2.3-C-C-F
+trio-hj-co-btn	F-F-F-F-R2.3-C-C-F-F

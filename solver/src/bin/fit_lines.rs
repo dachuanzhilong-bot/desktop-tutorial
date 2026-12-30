@@ -35,10 +35,11 @@ fn main() {
     }
     let (mut table, found) = fit::fit(&measured, &eq, keep);
     println!("own {:.4}, alike {}", table.own, lines::PARTS.iter().zip(table.alike).filter(|(_, w)| *w > 0.0).map(|(p, w)| format!("{} {:.2}", p, w)).collect::<Vec<_>>().join(", "));
-    println!("{:<18} {:>6} {:>8} {:>8}   {:<13} {:<13} the share in position by round", "line", "flops", "equity", "share", "noise", "classes");
+    let by_player = |x: &[f64], digits: usize| x.iter().map(|x| format!("{:.*}", digits, x)).collect::<Vec<_>>().join(" / ");
+    println!("{:<18} {:>6} {:>21} {:>21} {:>18} {:>21} the share of the last by round", "line (by player)", "flops", "equity", "share", "noise", "classes");
     for f in &found {
         let rounds: Vec<String> = f.rounds.iter().map(|(r, d)| format!("{}: {:+.3}", r, d)).collect();
-        println!("{:<18} {:>6.1} {:>8.3} {:>8.3}   {:.2} / {:.2}   {:.3} / {:.3} {}", f.id, f.flops, f.equity, f.share, f.noise[0], f.noise[1], f.classes[0], f.classes[1], rounds.join("  "));
+        println!("{:<18} {:>6.1} {:>21} {:>21} {:>18} {:>21} {}", f.id, f.flops, by_player(&f.equity, 3), by_player(&f.share, 3), by_player(&f.noise, 2), by_player(&f.classes, 3), rounds.join("  "));
     }
     let out: String = arg(&args, "--out", String::new());
     if !out.is_empty() {

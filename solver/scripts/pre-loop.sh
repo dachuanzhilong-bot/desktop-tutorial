@@ -4,7 +4,8 @@
 #
 #   scripts/pre-loop.sh ROUND       measures on $OUT/r(ROUND-1), solves $OUT/r(ROUND); about an hour on 4 cores
 #
-# $OUT/r0 is the solution to start from (raw).  $OUT/r(N).tsv holds the measurements made on r(N).
+# $OUT/r0 is the solution to start from (raw).  $OUT/r(N)-shallow.tsv and -deep.tsv hold the measurements made on r(N); interrupted, the same
+# command goes on after the last flop that was finished.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 n=$1; last=$((n - 1))
@@ -18,8 +19,9 @@ measure() { # pots flops threads solve-threads: every round has flops of its own
   "$BIN/measure_lines" --pre "$pre" --pots "$1" --min-played "$MIN_PLAYED" --target "$TARGET" --flops "$2" --seed $((100 * n + ${#1})) --threads "$3" --solve-threads "$4" --out "$pre-$1.tsv.part" 2>> "$pre.log"
   mv "$pre-$1.tsv.part" "$pre-$1.tsv"
 }
+# (shallow: 3-bets, 4-bets and pots of three players, or not much behind; one thread for a flop)
 [ -s "$pre-shallow.tsv" ] || measure shallow "$FLOPS" 4 1
-echo "round $n: the pots of 3-bets and 4-bets are measured ($(date +%T))"
+echo "round $n: the shallow pots are measured ($(date +%T))"
 [ -s "$pre-deep.tsv" ] || measure deep "$DEEP_FLOPS" 2 2
 echo "round $n: the others too ($(date +%T))"
 rounds=$EXTRA_ROUNDS

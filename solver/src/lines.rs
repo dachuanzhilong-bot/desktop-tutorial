@@ -160,32 +160,24 @@ pub fn sample_flops(n: usize, seed: u64) -> Vec<[u8; 3]> {
     out
 }
 
-/// A pre-flop line that ends with two players and a flop
+/// A pre-flop line that ends with two or three players and a flop
 #[derive(Clone, Debug, PartialEq)]
 pub struct AtTheFlop {
-    /// the lines that end with the last action of the player out of position, and in position (position keys)
-    pub keys: [String; 2],
+    /// the lines that end with the last action of each player (position keys), the first to act after the flop first
+    pub keys: Vec<String>,
     pub pot: f32,
     pub stack: f32,
     /// as in `LineValues`
-    pub oop: usize,
-    pub ip: usize,
+    pub seats: Vec<usize>,
     pub level: u8,
     pub bet: f32,
     pub kind: u8,
-    /// what the call costs that the line ends with; 0 if it does not end with one
-    pub call: f32,
-}
-
-impl AtTheFlop {
-    /// who called the last raise: 0 = out of position, 1 = in position
-    pub fn caller(&self) -> usize {
-        1 - self.kind.min(1) as usize
-    }
+    /// if the line ends with a call: which of the players makes it, and what it costs
+    pub call: Option<(usize, f32)>,
 }
 
 /// The flop a whole line leads to (a position key with everybody's actions, "F-F-F-R2.5-F-C"); None if somebody still has to act, or if it is
-/// not two players with chips behind who see it
+/// not two or three players with chips behind who see it
 pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<AtTheFlop> {
     let mut paid = vec![0f32; seats];
     (paid[seats - 2], paid[seats - 1]) = (0.5, 1.0);
@@ -194,10 +186,10 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
     let mut folded = vec![false; seats];
     let mut to_act: std::collections::VecDeque<usize> = (0..seats).collect();
     let mut so_far = String::new();
-    let mut call = 0.0;
+    let mut call = None;
     for token in line.split('-') {
         let p = to_act.pop_front()?;
-        call = if token == "C" { bet - paid[p] } else { 0.0 };
+        call = (token == "C").then(|| (p, bet - paid[p]));
         so_far.push_str(if so_far.is_empty() { "" } else { "-" });
         so_far.push_str(token);
         keys[p] = Some(so_far.clone());
@@ -217,17 +209,16 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
     let place = |p: usize| if seats == 2 { 1 - p } else { (p + 2) % seats };
     let mut live: Vec<usize> = (0..seats).filter(|&p| !folded[p]).collect();
     live.sort_by_key(|&p| place(p));
-    let &[o, i] = &live[..] else { return None };
-    (to_act.is_empty() && stack > bet).then(|| AtTheFlop {
-        keys: [o, i].map(|p| keys[p].clone().unwrap()),
+    let which = |p: usize| live.iter().position(|&q| q == p);
+    ((2..=3).contains(&live.len()) && to_act.is_empty() && stack > bet).then(|| AtTheFlop {
+        keys: live.iter().map(|&p| keys[p].clone().unwrap()).collect(),
         pot: paid.iter().sum::<f32>() + ante,
         stack: stack - bet,
-        oop: seats - 1 - o,
-        ip: seats - 1 - i,
+        seats: live.iter().map(|&p| seats - 1 - p).collect(),
         level,
         bet,
-        kind: if raiser == Some(i) { 1 } else if raiser == Some(o) { 0 } else { 2 },
-        call,
+        kind: raiser.and_then(which).unwrap_or(live.len()) as u8,
+        call: call.and_then(|(p, price)| Some((which(p)?, price))),
     })
 }
 
@@ -258,31 +249,37 @@ pub fn read_lines(text: &str, &Table { seats, stack, ante }: &Table) -> Result<V
     let rows = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
     rows.map(|l| {
         let (id, line) = l.split_once('\t').ok_or(format!("bad line: {}", l))?;
-        at_the_flop(line.trim(), seats, f32::INFINITY, ante).ok_or(format!("{}: {} does not end with two players and a flop", id, line))?;
+        at_the_flop(line.trim(), seats, f32::INFINITY, ante).ok_or(format!("{}: {} does not end with two or three players and a flop", id, line))?;
         Ok(at_the_flop(line.trim(), seats, stack, ante).map(|at| (id.to_string(), at)))
     })
     .filter_map(|l| l.transpose())
     .collect()
 }
 
-/// What the flop is worth to every hand class on one pre-flop line (REFACTOR_PLAN 6-11), measured on flops solved with the
-/// line's ranges: the share of the pot that class `a` in position gets from class `c` out of position is
-/// `e + ip[a] - oop[c]`, `e` its raw equity.  It may be more than the pot (a set wins bets that come later) or less than 0.
-/// What the hands of a range take from each other (`engine::Added`) is left out of it and comes from the range that is being solved.
+/// What the flop is worth to every hand class on one pre-flop line (REFACTOR_PLAN 6-11), measured on flops solved with the line's ranges: the
+/// share of the pot that a hand gets above its equity (with three players: above a third of its equities against the two others), less what the
+/// hands of the others get above theirs (with three players: the mean of the two).  It may be more than the pot (a set wins bets that come later)
+/// or less than 0.  What the hands of a range take from each other (`engine::Added`) is left out of it and comes from the range that is being solved.
 #[derive(Clone, Debug)]
 pub struct LineValues {
     pub id: String,
-    /// the two seats, counted from the back of the table (0 = the big blind, 1 = the small blind, 2 = the button, ...)
-    pub oop: usize,
-    pub ip: usize,
-    /// the number of raises (0 = a limped pot) and the bet both have called, in bb
+    /// the seats of the players, counted from the back of the table (0 = the big blind, 1 = the small blind, 2 = the button, ...), the first to act
+    /// after the flop first
+    pub seats: Vec<usize>,
+    /// the number of raises (0 = a limped pot) and the bet everybody has called, in bb
     pub level: u8,
     pub bet: f32,
-    /// who raised last: 0 = out of position, 1 = in position, 2 = nobody
+    /// which of the players raised last; their number, if nobody did
     pub kind: u8,
     pub spr: f32,
-    /// per class: `[oop, ip]`
-    pub bonus: [Vec<f32>; 2],
+    /// by player and class
+    pub bonus: Vec<Vec<f32>>,
+}
+
+/// How much of what the hands of a range take from each other there is in a pot (0 to 1).  With less than three pots behind there is less to win from
+/// an opponent whose answers do not fit the hand (4-bet pots, at 1.5 to 2.3, showed 0.6 of the others')
+pub fn crowd(spr: f32, players: usize) -> f32 {
+    (spr / 3.0).min(1.0) * if players == 3 { 2.0 / 3.0 } else { 1.0 }
 }
 
 /// The lines that were measured; a line that was not takes the values of the one most like it (`nearest`).
@@ -302,21 +299,21 @@ impl LineTable {
         self.own > 0.0 || self.alike.iter().any(|&w| w > 0.0)
     }
 
-    /// How much of it at a stack-to-pot ratio (in 64ths): with less than three pots behind there is less to win from an opponent whose
-    /// answers do not fit the hand (4-bet pots, at 1.5 to 2.3, showed 0.6 of the others')
-    pub fn crowded_at(&self, spr: f32) -> i32 {
-        if self.crowded() { (64.0 * (spr / 3.0).min(1.0)).round() as i32 } else { 0 }
+    /// `crowd` in 64ths, if there is anything to take
+    pub fn crowded_at(&self, spr: f32, players: usize) -> i32 {
+        if self.crowded() { (64.0 * crowd(spr, players)).round() as i32 } else { 0 }
     }
 
-    /// The measured line most like this one: the same aggressor and number of raises first, then the seats and the depth.
-    pub fn nearest(&self, oop: usize, ip: usize, level: u8, bet: f32, kind: u8, spr: f32) -> Option<&LineValues> {
+    /// The measured line most like this one, with as many players: the same aggressor and number of raises first, then the seats and the depth.
+    pub fn nearest(&self, seats: &[usize], level: u8, bet: f32, kind: u8, spr: f32) -> Option<&LineValues> {
         let k = |s: f32| 1.0 - (-s / 3.5f32).exp();
         // the blinds are far from the other seats: they defend much wider
         let seat = |a: usize, b: usize| 0.5 * a.abs_diff(b) as f32 + if (a < 2) != (b < 2) { 2.5 } else { 0.0 };
         let far = |l: &LineValues| {
-            6.0 * (l.kind != kind) as u8 as f32 + 4.0 * l.level.abs_diff(level) as f32 + seat(l.oop, oop) + seat(l.ip, ip) + 4.0 * (k(l.spr) - k(spr)).abs() + 0.05 * (l.bet - bet).abs()
+            let seats: f32 = l.seats.iter().zip(seats).map(|(&a, &b)| seat(a, b)).sum();
+            6.0 * (l.kind != kind) as u8 as f32 + 4.0 * l.level.abs_diff(level) as f32 + seats + 4.0 * (k(l.spr) - k(spr)).abs() + 0.05 * (l.bet - bet).abs()
         };
-        self.lines.iter().min_by(|a, b| far(a).total_cmp(&far(b)))
+        self.lines.iter().filter(|l| l.seats.len() == seats.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
     /// The text that `from_text` reads
@@ -325,14 +322,15 @@ impl LineTable {
         s.push_str(&format!("own\t{:.5}\n", self.own));
         PARTS.iter().zip(self.alike).filter(|(_, w)| *w > 0.0).for_each(|(p, w)| s.push_str(&format!("alike\t{}\t{:.4}\n", p, w)));
         for l in &self.lines {
-            s.push_str(&format!("line\t{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\n", l.id, l.oop, l.ip, l.level, l.bet, l.kind, l.spr));
-            (0..NUM_CLASSES).for_each(|c| s.push_str(&format!("{}\t{}\t{:.5}\t{:.5}\n", l.id, c, l.bonus[0][c], l.bonus[1][c])));
+            let seats = l.seats.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
+            s.push_str(&format!("line\t{}\t{}\t{}\t{}\t{}\t{:.4}\n", l.id, seats, l.level, l.bet, l.kind, l.spr));
+            (0..NUM_CLASSES).for_each(|c| s.push_str(&format!("{}\t{}{}\n", l.id, c, l.bonus.iter().map(|b| format!("\t{:.5}", b[c])).collect::<String>())));
         }
         s
     }
 
-    /// Text form (tabs between): `# ...` comments, `own x`, `alike part x`, `line id oop ip level bet kind spr` per line, then `id class oop ip`
-    /// per class.
+    /// Text form (tabs between): `# ...` comments, `own x`, `alike part x`, `line id seats level bet kind spr` per line (`seats`: "0,2"), then `id
+    /// class` and the value for each player per class.
     pub fn from_text(text: &str) -> Result<LineTable, String> {
         let mut t = LineTable::default();
         for l in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -354,22 +352,18 @@ impl LineTable {
                 continue;
             }
             if f[0] == "line" {
-                t.lines.push(LineValues {
-                    id: f.get(1).ok_or_else(bad)?.to_string(),
-                    oop: n(2)? as usize,
-                    ip: n(3)? as usize,
-                    level: n(4)? as u8,
-                    bet: n(5)?,
-                    kind: n(6)? as u8,
-                    spr: n(7)?,
-                    bonus: [vec![f32::NAN; 169], vec![f32::NAN; 169]],
-                });
+                let seats: Vec<usize> = f.get(2).ok_or_else(bad)?.split(',').map(|p| p.parse()).collect::<Result<_, _>>().map_err(|_| bad())?;
+                if !(2..=3).contains(&seats.len()) {
+                    return Err(bad());
+                }
+                let bonus = vec![vec![f32::NAN; 169]; seats.len()];
+                t.lines.push(LineValues { id: f[1].to_string(), seats, level: n(3)? as u8, bet: n(4)?, kind: n(5)? as u8, spr: n(6)?, bonus });
                 continue;
             }
             let line = t.lines.iter_mut().find(|x| x.id == f[0]).ok_or_else(bad)?;
             let c: usize = f.get(1).and_then(|x| x.parse().ok()).filter(|&c| c < 169).ok_or_else(bad)?;
-            for r in 0..2 {
-                line.bonus[r][c] = f.get(2 + r).and_then(|x| x.parse().ok()).filter(|v: &f32| v.is_finite()).ok_or_else(bad)?;
+            for (r, bonus) in line.bonus.iter_mut().enumerate() {
+                bonus[c] = n(2 + r)?;
             }
         }
         match t.lines.iter().find(|l| l.bonus.iter().flatten().any(|v| v.is_nan())) {
@@ -477,20 +471,25 @@ mod tests {
         let at = |line: &str, seats: usize| at_the_flop(line, seats, 100.0, 0.0);
         let open = at("F-F-F-R2.5-F-C", 6).unwrap();
         assert_eq!(open.keys, ["F-F-F-R2.5-F-C", "F-F-F-R2.5"], "the big blind calls, the button is in position");
-        assert_eq!((open.pot, open.stack, open.oop, open.ip, open.level, open.bet, open.kind), (5.5, 97.5, 0, 2, 1, 2.5, 1));
+        assert_eq!((open.pot, open.stack, &open.seats[..], open.level, open.bet, open.kind), (5.5, 97.5, &[0, 2][..], 1, 2.5, 1));
         let three_bet = at("F-F-R2.5-R7.5-F-F-C", 6).unwrap();
         assert_eq!(three_bet.keys, ["F-F-R2.5-R7.5-F-F-C", "F-F-R2.5-R7.5"], "CO calls a 3-bet out of position");
-        assert_eq!((three_bet.pot, three_bet.stack, three_bet.oop, three_bet.ip, three_bet.level, three_bet.bet, three_bet.kind), (16.5, 92.5, 3, 2, 2, 7.5, 1));
+        assert_eq!((three_bet.pot, three_bet.stack, &three_bet.seats[..], three_bet.level, three_bet.bet, three_bet.kind), (16.5, 92.5, &[3, 2][..], 2, 7.5, 1));
         let limp = at("F-F-F-F-C-X", 6).unwrap();
         assert_eq!(limp.keys, ["F-F-F-F-C", "F-F-F-F-C-X"]);
-        assert_eq!((limp.pot, limp.stack, limp.oop, limp.ip, limp.level, limp.bet, limp.kind), (2.0, 99.0, 1, 0, 0, 1.0, 2));
+        assert_eq!((limp.pot, limp.stack, &limp.seats[..], limp.level, limp.bet, limp.kind), (2.0, 99.0, &[1, 0][..], 0, 1.0, 2));
         let two = at("R2.5-C", 2).unwrap();
-        assert_eq!((two.keys, two.oop, two.ip, two.kind), (["R2.5-C".to_string(), "R2.5".to_string()], 0, 1, 1), "heads-up the small blind has the button");
+        assert_eq!((two.keys, two.seats, two.kind), (vec!["R2.5-C".to_string(), "R2.5".to_string()], vec![0, 1], 1), "heads-up the small blind has the button");
         // the big blind has 1 of 2.5 in, CO 2.5 of 7.5; nobody calls at the end of a limped pot, nor with somebody behind
-        assert_eq!([&open, &three_bet, &limp, &at("F-F-F-R2.5-C-F", 6).unwrap()].map(|x| x.call), [1.5, 5.0, 0.0, 0.0]);
-        assert_eq!((open.caller(), three_bet.caller(), at("F-F-F-R2.5-F-R11-C", 6).unwrap().caller()), (0, 0, 1));
+        assert_eq!([&open, &three_bet, &limp, &at("F-F-F-R2.5-C-F", 6).unwrap()].map(|x| x.call), [Some((0, 1.5)), Some((0, 5.0)), None, None]);
+        assert_eq!(at("F-F-F-R2.5-F-R11-C", 6).unwrap().call, Some((1, 8.5)));
+        // three players: CO opens, the button and the big blind call
+        let three = at("F-F-R2.5-C-F-C", 6).unwrap();
+        assert_eq!(three.keys, ["F-F-R2.5-C-F-C", "F-F-R2.5", "F-F-R2.5-C"], "the big blind, CO and the button in position");
+        assert_eq!((three.pot, three.stack, &three.seats[..], three.level, three.bet, three.kind, three.call), (8.0, 97.5, &[0, 3, 2][..], 1, 2.5, 1, Some((0, 1.5))));
+        assert_eq!(at("F-F-F-C-C-X", 6).map(|x| (x.seats, x.kind, x.call)), Some((vec![1, 0, 2], 3, None)), "nobody raised");
         assert_eq!(at_the_flop("F-F-F-R2-F-C", 6, 30.0, 1.0).map(|x| (x.pot, x.stack)), Some((5.5, 28.0)), "with antes");
-        for (line, why) in [("F-F-F-R2.5-F", "the big blind has not acted"), ("F-F-F-R2.5-C-C", "three players"), ("F-F-F-R2.5-F-F", "nobody called"), ("F-F-F-F-A100-C", "nothing behind"), ("F-F-F-R2.5-F-C-X", "too long"), ("F-F-F-Rx-F-C", "no number")] {
+        for (line, why) in [("F-F-F-R2.5-F", "the big blind has not acted"), ("F-F-R2.5-C-C-C", "four players"), ("F-F-F-R2.5-F-F", "nobody called"), ("F-F-F-F-A100-C", "nothing behind"), ("F-F-F-R2.5-F-C-X", "too long"), ("F-F-F-Rx-F-C", "no number")] {
             assert_eq!(at(line, 6), None, "{}: {}", line, why);
         }
     }
@@ -516,25 +515,27 @@ mod tests {
         assert!(alike(&[0.0; 17]).iter().all(|&x| x == 0.0));
     }
 
-    /// a table of measured lines in its text form (`id`, then `oop ip level bet kind spr`), class `c` worth `0.002 c` more than its
-    /// equity in position and `0.001 c` less out of position
+    /// a table of measured lines in its text form (`id`, then `seats level bet kind spr`), class `c` worth `0.002 c` more than its
+    /// equity in position and `0.001 c` less out of position (the same between them)
     fn line_text(lines: &[(&str, &str)]) -> String {
         let mut s = String::from("# measured\n# for a test\nown\t0.03\nalike\tset\t2.5\n\n");
         for (id, about) in lines {
             s.push_str(&format!("line\t{}\t{}\n", id, about.replace(' ', "\t")));
-            (0..169).for_each(|c| s.push_str(&format!("{}\t{}\t{:.3}\t{:.3}\n", id, c, -0.001 * c as f32, 0.002 * c as f32)));
+            let between = if about.split(' ').next().unwrap().matches(',').count() == 2 { "\t0.000" } else { "" };
+            (0..169).for_each(|c| s.push_str(&format!("{}\t{}\t{:.3}{}\t{:.3}\n", id, c, -0.001 * c as f32, between, 0.002 * c as f32)));
         }
         s
     }
 
     #[test]
     fn a_table_of_measured_lines_is_read_whole_or_not_at_all() {
-        let text = line_text(&[("srp-btn-bb", "0 2 1 2.5 1 17.7273"), ("limp-sb-bb", "1 0 0 1 2 49.5")]);
+        let text = line_text(&[("srp-btn-bb", "0,2 1 2.5 1 17.7273"), ("limp-sb-bb", "1,0 0 1 2 49.5"), ("srp-co-btn-bb", "0,3,2 1 2.5 1 12.1875")]);
         let t = LineTable::from_text(&text).unwrap();
-        assert_eq!((t.own, t.alike[1], t.note.as_str(), t.lines.len()), (0.03, 2.5, "measured\nfor a test\n", 2));
+        assert_eq!((t.own, t.alike[1], t.note.as_str(), t.lines.len()), (0.03, 2.5, "measured\nfor a test\n", 3));
         let l = &t.lines[1];
-        assert_eq!((l.id.as_str(), l.oop, l.ip, l.level, l.bet, l.kind, l.spr), ("limp-sb-bb", 1, 0, 0, 1.0, 2, 49.5));
-        assert_eq!((l.bonus[0][100], l.bonus[1][100]), (-0.1, 0.2));
+        assert_eq!((l.id.as_str(), &l.seats[..], l.level, l.bet, l.kind, l.spr), ("limp-sb-bb", &[1, 0][..], 0, 1.0, 2, 49.5));
+        assert_eq!((l.bonus.len(), l.bonus[0][100], l.bonus[1][100]), (2, -0.1, 0.2));
+        assert_eq!((&t.lines[2].seats[..], t.lines[2].bonus.iter().map(|b| b[100]).collect::<Vec<_>>()), (&[0, 3, 2][..], vec![-0.1, 0.0, 0.2]));
         assert_eq!(LineTable::from_text(&t.to_text()).unwrap().to_text(), t.to_text(), "written and read again");
         assert_eq!(LineTable::from_text(&t.to_text()).unwrap().lines[1].bonus, l.bonus);
 
@@ -544,6 +545,8 @@ mod tests {
             ("a class there is not", text.replace("limp-sb-bb\t168\t", "limp-sb-bb\t169\t")),
             ("values of a line that was not named", text.replace("line\tlimp-sb-bb", "line\tlimp")),
             ("half a line", text.replace("\t2\t49.5", "")),
+            ("a hand of one player only", text.replace("limp-sb-bb\t100\t-0.100\t0.200", "limp-sb-bb\t100\t-0.100")),
+            ("four players", text.replace("\t0,3,2\t", "\t0,1,3,2\t")),
             ("a part there is not", text.replace("alike\tset", "alike\tsets")),
             ("no line at all", "# nothing\n".to_string()),
         ] {
@@ -556,17 +559,19 @@ mod tests {
     #[test]
     fn a_pot_without_its_own_line_takes_the_most_similar_one() {
         let t = LineTable::from_text(&line_text(&[
-            ("srp-utg-bb", "0 5 1 2.5 1 17.7"),
-            ("srp-btn-bb", "0 2 1 2.5 1 17.7"),
-            ("srp-btn-bb-20bb", "0 2 1 2.5 1 3.2"),
-            ("srp-co-btn", "3 2 1 2.5 0 15"),
-            ("limp-sb-bb", "1 0 0 1 2 49.5"),
-            ("3bp-btn-bb", "0 2 2 11 0 3.96"),
-            ("3bp-co-btn", "3 2 2 7.5 1 5.6"),
-            ("4bp-btn-bb", "0 2 3 25.5 1 1.45"),
+            ("srp-utg-bb", "0,5 1 2.5 1 17.7"),
+            ("srp-btn-bb", "0,2 1 2.5 1 17.7"),
+            ("srp-btn-bb-20bb", "0,2 1 2.5 1 3.2"),
+            ("srp-co-btn", "3,2 1 2.5 0 15"),
+            ("limp-sb-bb", "1,0 0 1 2 49.5"),
+            ("3bp-btn-bb", "0,2 2 11 0 3.96"),
+            ("3bp-co-btn", "3,2 2 7.5 1 5.6"),
+            ("4bp-btn-bb", "0,2 3 25.5 1 1.45"),
+            ("srp-btn-sb-bb", "1,0,2 1 2.5 2 13"),
+            ("srp-co-btn-bb", "0,3,2 1 2.5 1 12.2"),
         ]))
         .unwrap();
-        let like = |oop, ip, level, bet, kind, spr| t.nearest(oop, ip, level, bet, kind, spr).unwrap().id.as_str();
+        let like = |oop, ip, level, bet, kind, spr| t.nearest(&[oop, ip], level, bet, kind, spr).unwrap().id.as_str();
         assert_eq!(like(0, 2, 1, 2.5, 1, 17.7), "srp-btn-bb", "its own line");
         assert_eq!(like(0, 3, 1, 2.5, 1, 17.7), "srp-btn-bb", "CO against BB: one seat from BTN, two from UTG");
         assert_eq!(like(0, 7, 1, 2.5, 1, 17.7), "srp-utg-bb", "the first seat of nine");
@@ -577,7 +582,10 @@ mod tests {
         assert_eq!(like(1, 0, 1, 4.0, 1, 12.0), "srp-btn-bb", "BB raises a limp: raised once, by the player in position");
         assert_eq!(like(1, 2, 3, 25.5, 1, 1.5), "4bp-btn-bb", "BTN 4-bets SB");
         assert_eq!(like(0, 1, 0, 1.0, 2, 49.5), "limp-sb-bb", "nobody raised");
-        assert!(LineTable::default().nearest(0, 2, 1, 2.5, 1, 17.7).is_none());
+        let like = |seats: [usize; 3], kind| t.nearest(&seats, 1, 2.5, kind, 12.0).unwrap().id.as_str();
+        assert_eq!(like([0, 5, 2], 1), "srp-co-btn-bb", "three players, the raiser between the others");
+        assert_eq!(like([1, 0, 5], 2), "srp-btn-sb-bb", "UTG opens and both blinds call");
+        assert!(LineTable::default().nearest(&[0, 2], 1, 2.5, 1, 17.7).is_none());
     }
 
     /// Every list in `data/` reads at its table, and the same line of two tables has two names
