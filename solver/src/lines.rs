@@ -133,6 +133,99 @@ pub fn alike(weights: &[f32; 17]) -> Vec<f32> {
     sum
 }
 
+/// `n` flops that stand for all 22,100, each for the same share of them: every so many in the order of their texture (no pair with one, two and
+/// three suits, then the pairs) and ranks, from a place that `seed` draws
+pub fn sample_flops(n: usize, seed: u64) -> Vec<[u8; 3]> {
+    let mut flops = flops_up_to_suits();
+    flops.sort_by_key(|(f, _)| {
+        let mut r = f.map(|c| c >> 2);
+        r.sort_unstable_by(|a, b| b.cmp(a));
+        let suits = f.iter().fold(0u8, |m, &c| m | 1 << (c & 3)).count_ones();
+        let pair = r[0] == r[1] || r[1] == r[2];
+        (pair, if pair { 0 } else { suits }, r, suits, *f)
+    });
+    let step = 22100.0 / n as f64;
+    let from = crate::rng::Rng::new(seed).unit();
+    let mut out = Vec::new();
+    let mut passed = 0.0;
+    for (flop, times) in flops {
+        passed += times as f64;
+        while out.len() < n && (out.len() as f64 + from) * step < passed {
+            out.push(flop);
+        }
+    }
+    out
+}
+
+/// A pre-flop line that ends with two players and a flop
+#[derive(Clone, Debug, PartialEq)]
+pub struct AtTheFlop {
+    /// the lines that end with the last action of the player out of position, and in position (position keys)
+    pub keys: [String; 2],
+    pub pot: f32,
+    pub stack: f32,
+    /// as in `LineValues`
+    pub oop: usize,
+    pub ip: usize,
+    pub level: u8,
+    pub bet: f32,
+    pub kind: u8,
+}
+
+/// The flop a whole line leads to (a position key with everybody's actions, "F-F-F-R2.5-F-C"); None if somebody still has to act, or if it is
+/// not two players with chips behind who see it
+pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<AtTheFlop> {
+    let mut paid = vec![0f32; seats];
+    (paid[seats - 2], paid[seats - 1]) = (0.5, 1.0);
+    let (mut bet, mut level, mut raiser) = (1f32, 0u8, None);
+    let mut keys: Vec<Option<String>> = vec![None; seats];
+    let mut folded = vec![false; seats];
+    let mut to_act: std::collections::VecDeque<usize> = (0..seats).collect();
+    let mut so_far = String::new();
+    for token in line.split('-') {
+        let p = to_act.pop_front()?;
+        so_far.push_str(if so_far.is_empty() { "" } else { "-" });
+        so_far.push_str(token);
+        keys[p] = Some(so_far.clone());
+        match token {
+            "F" => folded[p] = true,
+            "C" | "X" => paid[p] = bet,
+            _ => {
+                bet = token.get(1..)?.parse().ok()?;
+                paid[p] = bet;
+                level += 1;
+                raiser = Some(p);
+                to_act = (1..seats).map(|j| (p + j) % seats).filter(|&q| !folded[q]).collect();
+            }
+        }
+    }
+    // the first to act after the flop is the small blind; heads-up it is the big blind
+    let place = |p: usize| if seats == 2 { 1 - p } else { (p + 2) % seats };
+    let mut live: Vec<usize> = (0..seats).filter(|&p| !folded[p]).collect();
+    live.sort_by_key(|&p| place(p));
+    let &[o, i] = &live[..] else { return None };
+    (to_act.is_empty() && stack > bet).then(|| AtTheFlop {
+        keys: [o, i].map(|p| keys[p].clone().unwrap()),
+        pot: paid.iter().sum::<f32>() + ante,
+        stack: stack - bet,
+        oop: seats - 1 - o,
+        ip: seats - 1 - i,
+        level,
+        bet,
+        kind: if raiser == Some(i) { 1 } else if raiser == Some(o) { 0 } else { 2 },
+    })
+}
+
+/// A list of lines (`data/lines-6max.tsv`): `id  line` (tabs between), `#` for comments
+pub fn read_lines(text: &str, seats: usize, stack: f32, ante: f32) -> Result<Vec<(String, AtTheFlop)>, String> {
+    let rows = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
+    rows.map(|l| {
+        let (id, line) = l.split_once('\t').ok_or(format!("bad line: {}", l))?;
+        Ok((id.to_string(), at_the_flop(line.trim(), seats, stack, ante).ok_or(format!("{}: {} does not end with two players and a flop", id, line))?))
+    })
+    .collect()
+}
+
 /// What the flop is worth to every hand class on one pre-flop line (REFACTOR_PLAN 6-11), measured on flops solved with the
 /// line's ranges: the share of the pot that class `a` in position gets from class `c` out of position is
 /// `e + ip[a] - oop[c]`, `e` its raw equity.  It may be more than the pot (a set wins bets that come later) or less than 0.
@@ -185,6 +278,18 @@ impl LineTable {
             6.0 * (l.kind != kind) as u8 as f32 + 4.0 * l.level.abs_diff(level) as f32 + seat(l.oop, oop) + seat(l.ip, ip) + 4.0 * (k(l.spr) - k(spr)).abs() + 0.05 * (l.bet - bet).abs()
         };
         self.lines.iter().min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// The text that `from_text` reads
+    pub fn to_text(&self) -> String {
+        let mut s: String = self.note.lines().map(|l| format!("# {}\n", l)).collect();
+        s.push_str(&format!("own\t{:.5}\n", self.own));
+        PARTS.iter().zip(self.alike).filter(|(_, w)| *w > 0.0).for_each(|(p, w)| s.push_str(&format!("alike\t{}\t{:.4}\n", p, w)));
+        for l in &self.lines {
+            s.push_str(&format!("line\t{}\t{}\t{}\t{}\t{}\t{}\t{:.4}\n", l.id, l.oop, l.ip, l.level, l.bet, l.kind, l.spr));
+            (0..NUM_CLASSES).for_each(|c| s.push_str(&format!("{}\t{}\t{:.5}\t{:.5}\n", l.id, c, l.bonus[0][c], l.bonus[1][c])));
+        }
+        s
     }
 
     /// Text form (tabs between): `# ...` comments, `own x`, `alike part x`, `line id oop ip level bet kind spr` per line, then `id class oop ip`
@@ -303,6 +408,51 @@ mod tests {
         assert_eq!(times("2h5h9h"), None, "the same as 2c5c9c");
     }
 
+    /// a sample has every texture as often as there are flops of it
+    #[test]
+    fn a_sample_of_flops_stands_for_all_of_them() {
+        let all = flops_up_to_suits();
+        for (n, seed) in [(12, 1), (12, 2), (100, 3)] {
+            let some = sample_flops(n, seed);
+            assert_eq!(some.len(), n);
+            assert_eq!(some, sample_flops(n, seed), "the same seed, the same flops");
+            assert!(some.iter().all(|f| all.iter().any(|(g, _)| f == g)));
+            type Has = fn(&[u8; 3]) -> bool;
+            let kinds: [(&str, Has); 3] = [
+                ("two suits", |f| f.iter().fold(0u8, |m, &c| m | 1 << (c & 3)).count_ones() == 2),
+                ("an ace", |f| f.iter().any(|c| c >> 2 == 12)),
+                ("a pair", |f| f[0] >> 2 == f[1] >> 2 || f[1] >> 2 == f[2] >> 2),
+            ];
+            for (what, of) in kinds {
+                let want = all.iter().filter(|(f, _)| of(f)).map(|x| x.1).sum::<u32>() as f64 / 22100.0 * n as f64;
+                let got = some.iter().filter(|f| of(f)).count() as f64;
+                assert!((got - want).abs() < 2.0, "{} of {} flops have {}, {:.1} would be even", got, n, what, want);
+            }
+        }
+        assert_ne!(sample_flops(12, 1), sample_flops(12, 2));
+    }
+
+    /// who meets on the flop, with what, and where in the line each of them took the last action
+    #[test]
+    fn a_line_leads_to_a_flop() {
+        let at = |line: &str, seats: usize| at_the_flop(line, seats, 100.0, 0.0);
+        let open = at("F-F-F-R2.5-F-C", 6).unwrap();
+        assert_eq!(open.keys, ["F-F-F-R2.5-F-C", "F-F-F-R2.5"], "the big blind calls, the button is in position");
+        assert_eq!((open.pot, open.stack, open.oop, open.ip, open.level, open.bet, open.kind), (5.5, 97.5, 0, 2, 1, 2.5, 1));
+        let three_bet = at("F-F-R2.5-R7.5-F-F-C", 6).unwrap();
+        assert_eq!(three_bet.keys, ["F-F-R2.5-R7.5-F-F-C", "F-F-R2.5-R7.5"], "CO calls a 3-bet out of position");
+        assert_eq!((three_bet.pot, three_bet.stack, three_bet.oop, three_bet.ip, three_bet.level, three_bet.bet, three_bet.kind), (16.5, 92.5, 3, 2, 2, 7.5, 1));
+        let limp = at("F-F-F-F-C-X", 6).unwrap();
+        assert_eq!(limp.keys, ["F-F-F-F-C", "F-F-F-F-C-X"]);
+        assert_eq!((limp.pot, limp.stack, limp.oop, limp.ip, limp.level, limp.bet, limp.kind), (2.0, 99.0, 1, 0, 0, 1.0, 2));
+        let two = at("R2.5-C", 2).unwrap();
+        assert_eq!((two.keys, two.oop, two.ip, two.kind), (["R2.5-C".to_string(), "R2.5".to_string()], 0, 1, 1), "heads-up the small blind has the button");
+        assert_eq!(at_the_flop("F-F-F-R2-F-C", 6, 30.0, 1.0).map(|x| (x.pot, x.stack)), Some((5.5, 28.0)), "with antes");
+        for (line, why) in [("F-F-F-R2.5-F", "the big blind has not acted"), ("F-F-F-R2.5-C-C", "three players"), ("F-F-F-R2.5-F-F", "nobody called"), ("F-F-F-F-A100-C", "nothing behind"), ("F-F-F-R2.5-F-C-X", "too long"), ("F-F-F-Rx-F-C", "no number")] {
+            assert_eq!(at(line, 6), None, "{}: {}", line, why);
+        }
+    }
+
     /// two classes are alike as often as they play the same part on the same flop: for sets it can be counted by hand
     #[test]
     fn classes_are_alike_when_they_play_the_same_part_on_the_same_flop() {
@@ -343,6 +493,8 @@ mod tests {
         let l = &t.lines[1];
         assert_eq!((l.id.as_str(), l.oop, l.ip, l.level, l.bet, l.kind, l.spr), ("limp-sb-bb", 1, 0, 0, 1.0, 2, 49.5));
         assert_eq!((l.bonus[0][100], l.bonus[1][100]), (-0.1, 0.2));
+        assert_eq!(LineTable::from_text(&t.to_text()).unwrap().to_text(), t.to_text(), "written and read again");
+        assert_eq!(LineTable::from_text(&t.to_text()).unwrap().lines[1].bonus, l.bonus);
 
         for (what, bad) in [
             ("a class without values", text.replace("limp-sb-bb\t168\t-0.168\t0.336\n", "")),

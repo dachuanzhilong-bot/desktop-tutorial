@@ -145,7 +145,7 @@ mod tests {
             for h in 0..169 {
                 freq[(h % na) * 169 + h] = 1.0;
             }
-            map.insert(id as u32, PfData { na, weight: vec![1.0; 169], freq });
+            map.insert(id as u32, PfData { na, weight: vec![1.0; 169], freq, ev: vec![0.0; na * 169] });
         }
         PfSolution { nodes, data: vec![map] }
     }

@@ -100,6 +100,8 @@ pub struct PfData {
     pub na: usize,
     pub weight: Vec<f32>,
     pub freq: Vec<f32>,
+    /// value of every action (bb), like `freq`
+    pub ev: Vec<f32>,
 }
 
 pub struct PfSolution {
@@ -171,11 +173,12 @@ pub fn load(dir: &str) -> std::io::Result<PfSolution> {
                 }
             }
             o += na * K;
-            o += na * K * 2; // ev
+            let ev = (0..na * K).map(|i| i16::from_le_bytes([b[o + 2 * i], b[o + 2 * i + 1]]) as f32 / 256.0).collect();
+            o += na * K * 2;
             if flags & 1 == 1 {
                 o += K;
             }
-            map.insert(id, PfData { na, weight, freq });
+            map.insert(id, PfData { na, weight, freq, ev });
         }
         data.push(map);
     }
@@ -216,6 +219,22 @@ impl PfSolution {
             return None;
         }
         Some((0..K).map(|h| d.weight[h] * d.freq[ai * K + h]).collect())
+    }
+
+    /// How much the value of a class matters at the end of a line (`line_end`): 1 for a hand that always gets there and takes the last action, less
+    /// the more it would lose by that action (in units of `unit` bb), and little for a hand that seldom gets to the decision
+    pub fn near(&self, key: &str, unit: f32) -> Option<Vec<f32>> {
+        let (node, ai) = self.line_end(key)?;
+        let d = self.data[self.nodes[node as usize].chunk].get(&node)?;
+        Some(
+            (0..K)
+                .map(|h| {
+                    let best = (0..d.na).map(|a| d.ev[a * K + h]).fold(f32::MIN, f32::max);
+                    let w = d.weight[h];
+                    (w * d.freq[ai * K + h]).max((-(best - d.ev[ai * K + h]) / unit).exp() * w.max(0.1))
+                })
+                .collect(),
+        )
     }
 
     /// The node and the action a line ends with: `key` is a position key (docs/03 "局面キー") whose last token is the
