@@ -157,19 +157,27 @@ pub fn matvec(mat: &[f32], x: &[f32], k: usize, out: &mut [f32]) {
     }
 }
 
-/// `out` = the matrix with these columns times `x`, column by column: faster than `matvec`, which has to add up every row
+/// `out` = the matrix with these columns times `x`, column by column: faster than `matvec`, which has to add up every row, and a hand that the
+/// range does not have costs nothing
 fn by_columns(columns: &[f32], x: &[f32], out: &mut [f32]) {
     let k = x.len();
     out.fill(0.0);
-    let (fours, rest) = x.as_chunks::<4>();
-    for (x, m) in fours.iter().zip(columns.chunks_exact(4 * k)) {
-        let ((a, b), (c, d)) = (m[..2 * k].split_at(k), m[2 * k..].split_at(k));
-        for ((((out, a), b), c), d) in out.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+    // (without a branch: which hands these are is hard to guess)
+    let (mut has, mut n) = (vec![0usize; k], 0);
+    for (b, x) in x.iter().enumerate() {
+        has[n] = b;
+        n += (*x != 0.0) as usize;
+    }
+    let column = |b: usize| &columns[b * k..(b + 1) * k];
+    let (fours, rest) = has[..n].as_chunks::<4>();
+    for &[a, b, c, d] in fours {
+        let x = [x[a], x[b], x[c], x[d]];
+        for ((((out, a), b), c), d) in out.iter_mut().zip(column(a)).zip(column(b)).zip(column(c)).zip(column(d)) {
             *out += x[0] * a + x[1] * b + x[2] * c + x[3] * d;
         }
     }
-    for (x, m) in rest.iter().zip(columns[4 * fours.len() * k..].chunks_exact(k)) {
-        out.iter_mut().zip(m).for_each(|(out, a)| *out += x * a);
+    for &b in rest {
+        out.iter_mut().zip(column(b)).for_each(|(out, a)| *out += x[b] * a);
     }
 }
 
@@ -197,7 +205,8 @@ pub fn regret_match(regret: &[f32], na: usize, k: usize, sigma: &mut [f32]) {
 
 #[derive(Clone, Copy)]
 enum Mode {
-    Train(f32),
+    /// the regrets there are times `keep` and what is new; the strategy goes into the average `counts` times
+    Train { keep: f32, counts: f32 },
     Eval,
     Br(usize),
 }
@@ -209,6 +218,9 @@ struct State {
     seen: Vec<f32>,
     /// what the range of each player means for all the pots of `Class::Added` it can come to, from the first one until the player acts again
     kept: Vec<Option<Kept>>,
+    /// the players who are settled (`Solver::settled`), and the product of their marginals
+    gone: u16,
+    rest: Vec<f32>,
 }
 
 impl State {
@@ -219,7 +231,21 @@ impl State {
             g.marginal(q, &r[q * g.k..(q + 1) * g.k], &mut m[q * g.k..(q + 1) * g.k]);
         }
         let seen = if g.classes.iter().any(Class::crowded) { r.clone() } else { Vec::new() };
-        State { r, m, seen, kept: (0..g.n_players).map(|_| None).collect() }
+        State { r, m, seen, kept: (0..g.n_players).map(|_| None).collect(), gone: 0, rest: vec![1.0; g.k] }
+    }
+
+    fn live(&self, q: usize) -> bool {
+        self.gone >> q & 1 == 0
+    }
+
+    /// How likely all players but `these` come here, by the hand of one of `these`: the product of their marginals
+    fn others(&self, these: &[usize]) -> Vec<f32> {
+        let k = self.rest.len();
+        let mut f = self.rest.clone();
+        for q in (0..self.m.len() / k).filter(|q| self.live(*q) && !these.contains(q)) {
+            f.iter_mut().zip(&self.m[q * k..(q + 1) * k]).for_each(|(f, m)| *f *= m);
+        }
+        f
     }
 }
 
@@ -275,6 +301,30 @@ pub struct Solver<'g> {
     qlast: Vec<Vec<f32>>,
     /// the children of every decision that are sizes of one raise (none or at least two)
     sizes: Vec<Vec<usize>>,
+    /// by node: who has folded (bits).  He loses the same at every end below it, so his value is known where he folds and is not carried to all of
+    /// them: most players of a full table have folded nearly everywhere.  Empty without `Game::added` (the sums stay the same, bit for bit)
+    pub(crate) settled: Vec<u16>,
+}
+
+/// `Solver::settled`: the players that no end of the hand below a node gives a share of the pot, and who do not act any more
+fn settled(g: &Game) -> Vec<u16> {
+    fn below(g: &Game, ni: usize, out: &mut [u16]) -> u16 {
+        let but = |stay: &[usize]| stay.iter().fold((1u16 << g.n_players) - 1, |all, q| all & !(1 << q));
+        out[ni] = match &g.nodes[ni].kind {
+            Kind::Decision { player, children } => children.iter().fold(but(&[*player]), |all, &c| all & below(g, c, out)),
+            Kind::Fold { winner } => but(&[*winner]),
+            Kind::Showdown { x, y, .. } => but(&[*x, *y]),
+            Kind::Showdown3 { p, .. } => but(p),
+            Kind::Const { .. } | Kind::Icm { .. } => 0,
+        };
+        out[ni]
+    }
+    let mut out = Vec::new();
+    if g.added.is_some() {
+        out.resize(g.nodes.len(), 0);
+        below(g, 0, &mut out);
+    }
+    out
 }
 
 /// The children of every decision that raise to different sizes and can lead to a flop where the hands of a range take value from each other.
@@ -317,7 +367,7 @@ impl<'g> Solver<'g> {
                 qlast.push(Vec::new());
             }
         }
-        Solver { g, regret, ssum, avg: Vec::new(), iters: 0, explore: 0.0, lambda: 4.0, discount: None, qlast, sizes: sizes(g) }
+        Solver { g, regret, ssum, avg: Vec::new(), iters: 0, explore: 0.0, lambda: 4.0, discount: None, qlast, sizes: sizes(g), settled: settled(g) }
     }
 
     /// Forget the strategy sums (keeps regrets) so the next phase averages from scratch.
@@ -419,7 +469,11 @@ impl<'g> Solver<'g> {
         let mut st = self.fresh_state();
         let mut out = vec![0f32; self.g.n_players * self.g.k];
         let mut none: Vec<Option<NodeEval>> = Vec::new();
-        self.walk(0, &mut st, &mut out, Mode::Train(t), &mut none);
+        let (keep, counts) = match self.discount {
+            None => (1.0, t),
+            Some([alpha, gamma]) => (t.powf(alpha) / (t.powf(alpha) + 1.0), t.powf(gamma)),
+        };
+        self.walk(0, &mut st, &mut out, Mode::Train { keep, counts }, &mut none);
     }
 
     /// Freeze the average strategy (falls back to the current regret-matching
@@ -544,36 +598,35 @@ impl<'g> Solver<'g> {
         [above, lost]
     }
 
+    /// out[q][h] = -inv_q * prod_{q' != q} m_q'[h]: player `q` loses what he has put in at node `ni`
+    fn lose(&self, ni: usize, q: usize, st: &State, out: &mut [f32]) {
+        let (k, inv) = (self.g.k, self.g.nodes[ni].inv[q]);
+        let out = &mut out[q * k..(q + 1) * k];
+        if inv == 0.0 {
+            out.fill(-inv);
+        } else {
+            out.iter_mut().zip(st.others(&[q])).for_each(|(o, f)| *o = -inv * f);
+        }
+    }
+
     fn terminal(&self, ni: usize, st: &mut State, out: &mut [f32]) {
         let g = self.g;
         let (n, k) = (g.n_players, g.k);
         let node = &g.nodes[ni];
         // the pot the players share; `x - 0.0 == x`, so without rake every value is the same as before, bit for bit
         let pot = node.pot() - node.rake;
-        // the product of m_q[h] over all players but `these`
-        let others = |these: &[usize], m: &[f32]| {
-            let mut f = vec![1f32; k];
-            for q in (0..n).filter(|q| !these.contains(q)) {
-                f.iter_mut().zip(&m[q * k..(q + 1) * k]).for_each(|(f, m)| *f *= m);
-            }
-            f
-        };
-        // out[q][h] = -inv_q * prod_{q' != q} m_q'[h]  (the "everybody else" payoff)
-        for (q, out) in out.chunks_exact_mut(k).take(n).enumerate() {
-            if node.inv[q] == 0.0 {
-                out.fill(-node.inv[q]);
-            } else {
-                out.iter_mut().zip(others(&[q], &st.m)).for_each(|(o, f)| *o = -node.inv[q] * f);
-            }
+        // the "everybody else" payoff (whoever is settled has his already)
+        for q in (0..n).filter(|&q| st.live(q)) {
+            self.lose(ni, q, st, out);
         }
         match &node.kind {
             Kind::Fold { winner } => {
                 let w = *winner;
-                out[w * k..(w + 1) * k].iter_mut().zip(others(&[w], &st.m)).for_each(|(o, f)| *o = (pot - node.inv[w]) * f);
+                out[w * k..(w + 1) * k].iter_mut().zip(st.others(&[w])).for_each(|(o, f)| *o = (pot - node.inv[w]) * f);
             }
             Kind::Showdown { x, y, class } => {
                 let (x, y) = (*x, *y);
-                let f = others(&[x, y], &st.m);
+                let f = st.others(&[x, y]);
                 match &g.classes[*class] {
                     Class::Table { a, b } => {
                         let mut tmp = vec![0f32; k];
@@ -600,7 +653,7 @@ impl<'g> Solver<'g> {
                 }
             }
             Kind::Showdown3 { p: trio, class } => {
-                let f = others(trio, &st.m);
+                let f = st.others(trio);
                 // s[i][h] accumulates sum_j (Mat_ij r_j)(h) * m_third(h), for trio slot i
                 let mut sacc = [vec![0f32; k], vec![0f32; k], vec![0f32; k]];
                 let pairs = [(0usize, 1usize), (0, 2), (1, 2)];
@@ -707,6 +760,26 @@ impl<'g> Solver<'g> {
     }
 
     fn walk(&mut self, ni: usize, st: &mut State, out: &mut [f32], mode: Mode, ev: &mut Vec<Option<NodeEval>>) {
+        let folded = self.settled.get(ni).map_or(0, |s| s & !st.gone);
+        if folded == 0 {
+            return self.play(ni, st, out, mode, ev);
+        }
+        let before = (st.gone, st.rest.clone());
+        let folded: Vec<usize> = (0..self.g.n_players).filter(|q| folded >> q & 1 == 1).collect();
+        for &q in &folded {
+            self.lose(ni, q, st, out);
+        }
+        let k = self.g.k;
+        for &q in &folded {
+            st.rest.iter_mut().zip(&st.m[q * k..(q + 1) * k]).for_each(|(f, m)| *f *= m);
+            st.gone |= 1 << q;
+        }
+        self.play(ni, st, out, mode, ev);
+        (st.gone, st.rest) = before;
+    }
+
+    /// `walk` for the players who are not settled
+    fn play(&mut self, ni: usize, st: &mut State, out: &mut [f32], mode: Mode, ev: &mut Vec<Option<NodeEval>>) {
         let g: &'g Game = self.g;
         let (n, k) = (g.n_players, g.k);
         let node = &g.nodes[ni];
@@ -720,7 +793,7 @@ impl<'g> Solver<'g> {
         let na = children.len();
         let mut sigma = vec![0f32; na * k];
         match mode {
-            Mode::Train(_) => {
+            Mode::Train { .. } => {
                 regret_match(&self.regret[ni], na, k, &mut sigma);
                 if self.explore > 0.0 && na <= 8 {
                     let (eps, lam) = (self.explore, self.lambda);
@@ -747,11 +820,11 @@ impl<'g> Solver<'g> {
         let old_m: Vec<f32> = st.m[p * k..(p + 1) * k].to_vec();
         let old_seen: Option<Vec<f32>> = st.seen.get(p * k..(p + 1) * k).map(|r| r.to_vec());
         let old_kept = st.kept[p].take();
-        let mut z = vec![1f32; k];
-        for q in (0..n).filter(|&q| q != p) {
-            z.iter_mut().zip(&st.m[q * k..(q + 1) * k]).for_each(|(z, m)| *z *= m);
+        let z = st.others(&[p]);
+        let live: Vec<usize> = (0..n).filter(|&q| q != p && st.live(q)).collect();
+        for &q in &live {
+            out[q * k..(q + 1) * k].fill(0.0);
         }
-        let mut acc = vec![0f32; n * k];
         let mut child_p = vec![0f32; na * k];
         let mut child_out = vec![0f32; n * k];
         for a in 0..na {
@@ -761,19 +834,18 @@ impl<'g> Solver<'g> {
             if let Some(old) = &old_seen {
                 let sizes = &self.sizes[ni];
                 let one = if sizes.contains(&a) { sizes.as_slice() } else { &[a] };
-                for h in 0..k {
-                    st.seen[p * k + h] = old[h] * one.iter().map(|&b| sigma[b * k + h]).sum::<f32>();
+                let seen = &mut st.seen[p * k..(p + 1) * k];
+                seen.fill(0.0);
+                for b in one {
+                    seen.iter_mut().zip(&sigma[b * k..(b + 1) * k]).for_each(|(s, x)| *s += x);
                 }
+                seen.iter_mut().zip(old).for_each(|(s, r)| *s *= r);
             }
             g.marginal(p, &st.r[p * k..(p + 1) * k], &mut st.m[p * k..(p + 1) * k]);
             st.kept[p] = None;
             self.walk(children[a], st, &mut child_out, mode, ev);
-            for q in 0..n {
-                if q != p {
-                    for h in 0..k {
-                        acc[q * k + h] += child_out[q * k + h];
-                    }
-                }
+            for &q in &live {
+                out[q * k..(q + 1) * k].iter_mut().zip(&child_out[q * k..(q + 1) * k]).for_each(|(sum, x)| *sum += x);
             }
             child_p[a * k..(a + 1) * k].copy_from_slice(&child_out[p * k..(p + 1) * k]);
         }
@@ -784,7 +856,6 @@ impl<'g> Solver<'g> {
             st.seen[p * k..(p + 1) * k].copy_from_slice(old);
         }
 
-        out[..n * k].copy_from_slice(&acc);
         let mut own = vec![0f32; k];
         for h in 0..k {
             own[h] = match mode {
@@ -795,11 +866,7 @@ impl<'g> Solver<'g> {
         out[p * k..(p + 1) * k].copy_from_slice(&own);
 
         match mode {
-            Mode::Train(t) => {
-                let (keep, counts) = match self.discount {
-                    None => (1.0, t),
-                    Some([alpha, gamma]) => (t.powf(alpha) / (t.powf(alpha) + 1.0), t.powf(gamma)),
-                };
+            Mode::Train { keep, counts } => {
                 for a in 0..na {
                     for h in 0..k {
                         let i = a * k + h;

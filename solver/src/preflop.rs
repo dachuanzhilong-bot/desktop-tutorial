@@ -1813,6 +1813,45 @@ mod tests {
         assert!(!build_preflop(&cfg, &toy_tables()).game.added.unwrap().cards);
     }
 
+    /// Who has folded loses what he has put in, whatever the others do below: with measured lines he is settled where he folds (`Solver::settled`)
+    /// instead of being carried to every end of the hand, and nobody's value changes by it
+    #[test]
+    fn who_has_folded_is_settled_there() {
+        let t = toy_tables();
+        let mut cfg = Config { cold_four_bet: true, ..Config::for_seats(4) };
+        assert!(Solver::new(&build_preflop(&cfg, &t).game).settled.is_empty(), "without lines everything stays as it was, bit for bit");
+        cfg.real.lines = Some(Arc::new(LineTable { own: 0.01, alike: [0.1; 17], ..(*some_lines()).clone() }));
+        let pf = build_preflop(&cfg, &t);
+        let near = |what: &str, a: &[f32], b: &[f32]| {
+            assert_eq!(a.len(), b.len(), "{}", what);
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                assert!((a - b).abs() < 2e-3, "{} {}: {} settled, {} carried along", what, i, a, b);
+            }
+        };
+        let (mut settled, mut carried) = (Solver::new(&pf.game), Solver::new(&pf.game));
+        carried.settled.clear();
+        // the button folds first: the small blind may not have folded, and at the end only the winner has not
+        let after = find_key(&pf, "F-F").unwrap();
+        assert_eq!((settled.settled[0], settled.settled[after]), (0, 0b0011));
+        settled.iterate();
+        carried.iterate();
+        for (i, (a, b)) in settled.regret.iter().zip(&carried.regret).enumerate() {
+            near(&format!("the regrets of node {}", i), a, b);
+        }
+        (0..5).for_each(|_| settled.iterate());
+        settled.finalize_avg();
+        carried.avg = settled.avg.clone();
+        near("the values", &settled.root_values(), &carried.root_values());
+        near("the best answers' gains", &settled.br_gaps(), &carried.br_gaps());
+        let decisions = settled.evaluate().into_iter().zip(carried.evaluate());
+        for (i, (a, b)) in decisions.enumerate().filter_map(|(i, x)| Some((i, (x.0?, x.1?)))) {
+            // (what a hand wins is divided by the chance to get there)
+            if a.reach > 1e-6 {
+                near(&format!("what node {} is worth", i), &a.ev, &b.ev);
+            }
+        }
+    }
+
     /// with measured lines, what the app shows as the realisation of a call that ends the betting is what the solution's own value of
     /// the call says: the share of the pot it gets, for the equity it has against the raiser
     #[test]

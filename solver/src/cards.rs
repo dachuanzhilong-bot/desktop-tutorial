@@ -70,25 +70,48 @@ pub fn class_count(cls: usize) -> usize {
     }
 }
 
+/// How many combos of a class (as on the chart: row and column 0 = ace, suited above the diagonal) have one given card of the rank of its row:
+/// three of an offsuit hand and one of a suited one; a pair counts half by its row and half by its column
+const WITH_A_CARD: [[f32; 13]; 13] = {
+    let mut n = [[1.0; 13]; 13];
+    let mut i = 0;
+    while i < 13 {
+        let mut j = 0;
+        while j < i {
+            n[i][j] = 3.0;
+            j += 1;
+        }
+        n[i][i] = 1.5;
+        i += 1;
+    }
+    n
+};
+
 /// `out[a]` = how much of `x` (a weight for each class, the same for all its combos) an opponent can hold when one holds a hand of class `a`,
 /// as a share of his 1,225 combos: all of it, less what has the first card, less what has the second, and the hand itself, which was
 /// taken off twice.  The same as the matrix of `disjoint_pairs` times `x`, in a fraction of the time
 pub fn unblocked(x: &[f32], out: &mut [f32]) {
     let (x, out) = (&x.as_chunks::<13>().0[..13], &mut out.as_chunks_mut::<13>().0[..13]);
-    // by rank (0 = ace, as on the chart): the combos with one given card of it.  Three of a pair, one of a suited hand, three of an offsuit one
+    // by rank: the combos with one given card of it
     let mut with = [0f32; 13];
+    for (x, n) in x.iter().zip(&WITH_A_CARD) {
+        with.iter_mut().zip(x).zip(n).for_each(|((w, x), n)| *w += x * n);
+    }
     for i in 0..13 {
-        let mut row = x[i];
-        row.iter_mut().take(i).for_each(|w| *w *= 3.0);
-        row[i] *= 1.5; // once by its row, once by its column
-        with[i] += row.iter().sum::<f32>();
-        with.iter_mut().zip(row).for_each(|(w, r)| *w += r);
+        // (two sums, for the speed)
+        let (mut even, mut odd) = (0f32, 0f32);
+        for j in 0..6 {
+            even += x[i][2 * j] * WITH_A_CARD[i][2 * j];
+            odd += x[i][2 * j + 1] * WITH_A_CARD[i][2 * j + 1];
+        }
+        with[i] += even + odd + x[i][12] * WITH_A_CARD[i][12];
     }
     // every combo has two cards, and every rank four
     let all = 2.0 * with.iter().sum::<f32>();
     for i in 0..13 {
+        let but = all - with[i];
         for j in 0..13 {
-            out[i][j] = (all - with[i] - with[j] + x[i][j]) / 1225.0;
+            out[i][j] = (but - with[j] + x[i][j]) * (1.0 / 1225.0);
         }
     }
 }
