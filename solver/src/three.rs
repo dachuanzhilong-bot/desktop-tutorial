@@ -17,7 +17,7 @@ const LANES: usize = 8;
 
 /// One number for each of the lines that are played side by side
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[repr(C, align(64))]
+#[repr(C, align(32))]
 struct V([f32; LANES]);
 
 const ZERO: V = V([0.0; LANES]);
@@ -733,13 +733,14 @@ impl Three {
         Three { spot: spot.clone(), ranges: ranges.clone(), g, book, rounds: 0 }
     }
 
-    /// Everybody learns `rounds` times more (discounted CFR: 1.5, 0.5, 2)
+    /// Everybody learns `rounds` times more (discounted CFR: 1, 0.5, 5.  With the usual 1.5, 0.5, 2 the first rounds, when everybody calls too much,
+    /// are remembered longer: after 45 of them the raiser's range got 0.2 to 0.7% of the pot too much, now 0 to 0.1%)
     pub fn learn(&mut self, rounds: u32) {
         for _ in 0..rounds {
             let t = self.rounds as f32;
             let keep = |power: f32| t.powf(power) / (t.powf(power) + 1.0);
             self.rounds += 1;
-            let how = How::Learning { keep: [keep(1.5), keep(0.5)], weight: (self.rounds as f32).powi(2) };
+            let how = How::Learning { keep: [keep(1.0), keep(0.5)], weight: (self.rounds as f32 / 45.0).powi(5) };
             for &me in &self.g.who {
                 Walk { g: &self.g, me, how }.play(&mut self.book);
             }
@@ -973,10 +974,10 @@ mod tests {
         // hands of both players, and some that one of them has more often
         let of_1 = hands[1].clone();
         hands[0].iter_mut().zip(&of_1).step_by(2).for_each(|(a, b)| *a = a.max(0.5 * b));
-        for (stack, all_in, close) in [(1000.0, false, 0.05), (6.0, true, 0.005)] {
+        for (stack, all_in, close, rounds) in [(1000.0, false, 0.05, 90), (6.0, true, 0.005, 180)] {
             let spot = Spot { flop: flop("Kd8s3c"), pot: 10.0, stack, bets: [0.5, 0.75, 0.75], raise: 3.0, turns: 49, rivers: 48, deal: 0 };
             let mut three = Three::new(&spot, &[hands[0].clone(), Vec::new(), hands[1].clone()]);
-            three.learn(60);
+            three.learn(rounds);
             let cfg = Config { pot: 10.0, stack, bets: [vec![0.5], vec![0.75], vec![0.75]], allow_allin: all_in, turn_cards: 49, river_cards: 48, flop_runouts: 1176, ..Config::default() };
             let tree = build_tree(&cfg, &spot.flop);
             let mut two = Solver::with_options(&tree, &hands, SolverOptions { threads: 2, update: Update::AltDcfrB05, ..Default::default() });
@@ -1024,6 +1025,22 @@ mod tests {
             three.learn(3);
             let shares = [0, 1, 2].map(|q| { let x = three.average(q); mean_of(&three, q, &x) });
             assert!((shares.iter().sum::<f64>() - 1.0).abs() < most, "{:?}", shares);
+        }
+    }
+
+    /// 45 rounds are enough to measure with: what is remembered of the first ones (everybody calls too much, and strong hands get too much) has gone
+    #[test]
+    fn a_few_rounds_tell_what_hundreds_do() {
+        let spot = Spot { flop: flop("Kd8s3c"), pot: 6.0, stack: 40.0, bets: [0.5, 0.75, 0.75], raise: 3.0, turns: 5, rivers: 4, deal: 0 };
+        let mut three = Three::new(&spot, &[some_range(150, 1), some_range(100, 2), some_range(120, 3)]);
+        let mut after = |rounds: u32| {
+            three.learn(rounds - three.rounds);
+            [0, 1, 2].map(|q| three.average(q))
+        };
+        let (few, many) = (after(45), after(300));
+        for q in 0..3 {
+            let off = |power: i32| mean_of(&three, q, &few[q].iter().zip(&many[q]).map(|(a, b)| (a - b).powi(power)).collect::<Vec<_>>());
+            assert!(off(1).abs() < 2e-3 && off(2).sqrt() < 0.016, "player {}: his range gets {} more, his hands by {}", q, off(1), off(2).sqrt());
         }
     }
 

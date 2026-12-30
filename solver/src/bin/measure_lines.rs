@@ -3,14 +3,14 @@
 //! the pot the class gets and its equity.
 //!
 //!   measure_lines --pre out/pre/cash6max-100bb --flops 12 --seed 1 --out values.tsv
-//!                 [--lines data/lines-6max.tsv] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
+//!                 [--lines data/lines-6max.tsv] [--pots deep|shallow|three] [--only LINE[,LINE]] [--min-played 0.0008]
 //!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4] [--boards As7d2c,Kd8s3c]
 //!                 [--three 8x6x45]
 //! (three times `--flops` for the biggest pots, with less than twice the pot behind: they take seconds, and 1% of them is half a big blind;
 //! started again with the same `--out`, it goes on where it was interrupted)
 //!
-//! A line that ends with three players is solved by `three.rs`: on a sample of `--three` turn x river cards, for so many rounds, one thread for a
-//! flop.  It counts as shallow (little memory), and its hands get twice as many flops: the smaller sample is noisier.
+//! A line that ends with three players (`--pots three`) is solved by `three.rs`: on a sample of `--three` turn x river cards, for so many rounds,
+//! one thread for a flop, and twice as many flops: a sample is noisier.  The head of the output says so (`fit::read` corrects for the few cards).
 //!
 //!   measure_lines --from-tsp1 DIR --only ID[,ID] --out values.tsv      (the same table from flops that `gen_postflop` solved)
 //!
@@ -172,10 +172,11 @@ fn main() {
     let list: String = arg(&args, "--lines", table.list());
     let text = std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {}", list, e));
     let min_played: f32 = arg(&args, "--min-played", 0.0);
+    let pots: String = arg(&args, "--pots", String::new());
     let mut lines = Vec::new();
     for (id, at) in read_lines(&text, &table).unwrap_or_else(|e| panic!("{}: {}", list, e)) {
-        let deep = at.seats.len() == 2 && at.stack / at.pot > 10.0;
-        if !only.is_empty() && !only.split(',').any(|x| x == id) || match arg(&args, "--pots", String::new()).as_str() { "deep" => !deep, "shallow" => deep, _ => false } {
+        let kind = if at.seats.len() == 3 { "three" } else if at.stack / at.pot > 10.0 { "deep" } else { "shallow" };
+        if !only.is_empty() && !only.split(',').any(|x| x == id) || !pots.is_empty() && pots != kind {
             continue;
         }
         let Some(ranges) = at.keys.iter().map(|k| range_to_measure(&sol, k).map(|r| expand(&r))).collect::<Option<Vec<_>>>() else {
@@ -225,7 +226,8 @@ fn main() {
     let threads: usize = arg(&args, "--threads", 1);
     let solve_threads: usize = arg(&args, "--solve-threads", 4);
     let out: String = arg(&args, "--out", String::new());
-    let head = format!("# tree {}\nline\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}\n", bets_arg, PARTS.join("\t"));
+    let cards = if lines.iter().any(|l| l.ranges.len() == 3) { format!(", three players {}", three) } else { String::new() };
+    let head = format!("# tree {}{}\nline\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}\n", bets_arg, cards, PARTS.join("\t"));
     let (kept, done) = std::fs::read_to_string(&out).ok().and_then(|text| finished(&text, &head)).unwrap_or((head, Vec::new()));
     if !done.is_empty() {
         eprintln!("{} flops were there already", done.len());

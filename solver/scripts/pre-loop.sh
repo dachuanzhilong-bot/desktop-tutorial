@@ -4,8 +4,8 @@
 #
 #   scripts/pre-loop.sh ROUND       measures on $OUT/r(ROUND-1), solves $OUT/r(ROUND); about an hour on 4 cores
 #
-# $OUT/r0 is the solution to start from (raw).  $OUT/r(N)-shallow.tsv and -deep.tsv hold the measurements made on r(N); interrupted, the same
-# command goes on after the last flop that was finished.
+# $OUT/r0 is the solution to start from (raw).  $OUT/r(N)-shallow.tsv, -three.tsv and -deep.tsv hold the measurements made on r(N); interrupted,
+# the same command goes on after the last flop that was finished.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 n=$1; last=$((n - 1))
@@ -19,14 +19,18 @@ measure() { # pots flops threads solve-threads: every round has flops of its own
   "$BIN/measure_lines" --pre "$pre" --pots "$1" --min-played "$MIN_PLAYED" --target "$TARGET" --flops "$2" --seed $((100 * n + ${#1})) --threads "$3" --solve-threads "$4" --out "$pre-$1.tsv.part" 2>> "$pre.log"
   mv "$pre-$1.tsv.part" "$pre-$1.tsv"
 }
-# (shallow: 3-bets, 4-bets and pots of three players, or not much behind; one thread for a flop)
+# (shallow: 3-bets and 4-bets, or not much behind; three: pots of three players.  One thread for a flop)
 [ -s "$pre-shallow.tsv" ] || measure shallow "$FLOPS" 4 1
-echo "round $n: the shallow pots are measured ($(date +%T))"
+[ -s "$pre-three.tsv" ] || measure three "$FLOPS" 4 1
+echo "round $n: the shallow pots and those of three players are measured ($(date +%T))"
 [ -s "$pre-deep.tsv" ] || measure deep "$DEEP_FLOPS" 2 2
 echo "round $n: the others too ($(date +%T))"
 rounds=$EXTRA_ROUNDS
 for i in $(seq 0 $last); do
-  if [ -s "$OUT/r$i-deep.tsv" ]; then rounds="$rounds --round $OUT/r$i=$OUT/r$i-deep.tsv,$OUT/r$i-shallow.tsv"; fi
+  if [ -s "$OUT/r$i-deep.tsv" ]; then
+    rounds="$rounds --round $OUT/r$i=$OUT/r$i-deep.tsv,$OUT/r$i-shallow.tsv"
+    if [ -s "$OUT/r$i-three.tsv" ]; then rounds="$rounds,$OUT/r$i-three.tsv"; fi
+  fi
 done
 "$BIN/fit_lines" --keep "$KEEP" $rounds --note "measured in $n rounds, the last on r$last" --out "$OUT/r$n.table.tsv" > "$OUT/r$n.fit.txt"
 "$BIN/gen_preflop" $SOLVE_ARGS --lines "$OUT/r$n.table.tsv" --out "$OUT/r$n" > "$OUT/r$n.report.txt" 2> "$OUT/r$n.solve.log"
