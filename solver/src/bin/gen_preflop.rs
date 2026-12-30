@@ -12,8 +12,8 @@
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
 //!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
-//!   cargo run --release --bin gen_preflop -- --lines TABLE --cold-four-bet --four-bet-oop 2.8 --discount 1.5,3   (REFACTOR_PLAN 6-11: a
-//!                                          flop is worth what was measured, players behind may 4-bet, a 4-bet out of position is bigger)
+//!   cargo run --release --bin gen_preflop -- --lines TABLE   (REFACTOR_PLAN 6-11: a flop is worth what was measured, `measure_lines` and
+//!                                          `fit_lines`; with the larger tree of `Config::measured` and `--discount 1.5,3`)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -49,8 +49,10 @@ fn main() {
     // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
     // (docs/07 §3).  The data shipped before 3-4 used 4,000.
     let polish: u32 = arg(&args, "--polish", 32000);
-    // REFACTOR_PLAN 6-11: `--discount 1.5,3` forgets what was learned long ago (`Solver::discount`)
-    let discount: String = arg(&args, "--discount", String::new());
+    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`, `fit_lines`)
+    let lines_path: String = arg(&args, "--lines", String::new());
+    // `--discount 1.5,3` forgets what was learned long ago (`Solver::discount`); the default with `--lines`
+    let discount: String = arg(&args, "--discount", if lines_path.is_empty() { "" } else { "1.5,3" }.into());
     let discount = (!discount.is_empty()).then(|| {
         let of = |x: Option<&str>| x.and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("--discount ALPHA,GAMMA, not {}", discount));
         let mut parts = discount.split(',');
@@ -69,6 +71,12 @@ fn main() {
     if ante > 0.0 {
         cfg = Config::tournament(seats, cfg.stack, ante);
     }
+    if !lines_path.is_empty() {
+        let text = std::fs::read_to_string(&lines_path).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        let lines = tessera_solver::lines::LineTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        eprintln!("{} measured lines: {}", lines.lines.len(), lines_path);
+        cfg = cfg.measured(std::sync::Arc::new(lines));
+    }
     cfg.open = arg(&args, "--open", cfg.open);
     // the small blind's open (default 3bb, as the shipped 6-seat solutions; heads-up 2.5bb, the button's open, REFACTOR_PLAN 3-6)
     cfg.sb_open = arg(&args, "--sb-open", cfg.sb_open);
@@ -77,9 +85,9 @@ fn main() {
     // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
     cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
     cfg.cold_play = args.iter().any(|x| x == "--cold-play");
-    // REFACTOR_PLAN 6-11: the size of a 4-bet out of position (times the 3-bet; default 2.3 as in position), and 4-bets by players behind
+    // the size of a 4-bet out of position (times the 3-bet) and 4-bets by players behind: 2.3 as in position and no, with `--lines` 2.8 and yes
     cfg.four_bet_oop_mult = arg(&args, "--four-bet-oop", cfg.four_bet_oop_mult);
-    cfg.cold_four_bet = args.iter().any(|x| x == "--cold-four-bet");
+    cfg.cold_four_bet |= args.iter().any(|x| x == "--cold-four-bet");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = cfg.solution_id();
@@ -96,14 +104,6 @@ fn main() {
         let table = tessera_solver::eqr::EqrTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", eqr_path, e));
         eprintln!("EQR table: {}", eqr_path);
         cfg.real.table = Some(std::sync::Arc::new(table));
-    }
-    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`)
-    let lines_path: String = arg(&args, "--lines", String::new());
-    if !lines_path.is_empty() {
-        let text = std::fs::read_to_string(&lines_path).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
-        let lines = tessera_solver::lines::LineTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
-        eprintln!("{} measured lines: {}", lines.lines.len(), lines_path);
-        cfg.real.lines = Some(std::sync::Arc::new(lines));
     }
 
     std::fs::create_dir_all("cache").ok();

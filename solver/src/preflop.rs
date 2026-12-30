@@ -221,6 +221,16 @@ impl Config {
     pub fn tournament(n: usize, stack: f32, ante: f32) -> Self {
         Config { seats: n, stack, ante, open: if stack <= 40.0 { 2.0 } else { 2.3 }, real: Realization::tournament(), ..Config::default() }
     }
+
+    /// This game with flops that were measured (REFACTOR_PLAN 6-11): a pot that sees a flop is shared as `lines` says, and the tree is the
+    /// larger one, in which the players behind may 4-bet over a 3-bet and a 4-bet out of position is 2.8 times the 3-bet.  Once a call of a
+    /// 3-bet was worth what it really is, the button 3-bet far too much on the old tree: nobody but the opener could answer (`docs/07` §1)
+    pub fn measured(mut self, lines: Arc<LineTable>) -> Self {
+        self.real.lines = Some(lines);
+        self.cold_four_bet = true;
+        self.four_bet_oop_mult = 2.8;
+        self
+    }
 }
 
 impl Default for Config {
@@ -1126,6 +1136,23 @@ mod tests {
         let plain = build_preflop(&Config::default(), &t);
         assert_eq!(raise(&plain, "F-F-R2.5-R7.5-F-F"), Some((2, 17.5)));
         assert_eq!(raise(&plain, "F-F-F-F-R3-R9"), Some((2, 20.5)));
+    }
+
+    /// REFACTOR_PLAN 6-11: a game whose flops were measured is played on the larger tree: the players behind may 4-bet over a 3-bet, and a
+    /// 4-bet out of position is 2.8 times the 3-bet.  Everything else stays as the game was
+    #[test]
+    fn a_measured_game_has_the_larger_tree() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        for game in [Config::for_seats(6), Config { stack: 40.0, ..Config::for_seats(2) }, Config::tournament(9, 40.0, 1.0)] {
+            let id = game.solution_id();
+            let by_hand = Config { cold_four_bet: true, four_bet_oop_mult: 2.8, real: Realization { lines: Some(some_lines()), ..game.real.clone() }, ..game.clone() };
+            let measured = game.measured(some_lines());
+            assert_eq!(format!("{:?}", measured), format!("{:?}", by_hand), "{}", id);
+            assert_eq!(measured.solution_id(), id);
+        }
+        let pf = build_preflop(&Config::for_seats(6).measured(some_lines()), &t);
+        assert!(find_key(&pf, "F-F-R2.5-R7.5-F-R21").is_some(), "the big blind 4-bets over the button's 3-bet");
+        assert!(find_key(&pf, "F-F-R2.5-R7.5-F-F-R21").is_some(), "CO 4-bets to 21");
     }
 
     /// REFACTOR_PLAN 6-11: with `cold_four_bet` the players who are not in the pot yet may 4-bet over a 3-bet (not call it), and
