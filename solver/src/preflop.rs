@@ -8,7 +8,7 @@
 //!     (EQR) function of position, hand shape and stack-to-pot ratio.
 use crate::cards::*;
 use crate::engine::*;
-use crate::eqr::{Aggr, EqrTable};
+use crate::eqr::{Aggr, EqrTable, LineTable};
 use crate::equity::EquityTables;
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -59,11 +59,14 @@ pub struct Realization {
     /// REFACTOR_PLAN 3-1: the realisation by hand class, role and aggressor, measured on solved flops (`eqr.rs`,
     /// `gen_eqr`): `R = 1 + k m`.  `None` = the hand-made means and slopes above (the output is then unchanged).
     pub table: Option<Arc<EqrTable>>,
+    /// REFACTOR_PLAN 6-11: what the flop is worth to every hand class, line by line, measured on solved flops.  With it neither
+    /// the hand-made realisation nor `table` is used for a pot that sees a flop.
+    pub lines: Option<Arc<LineTable>>,
 }
 
 impl Default for Realization {
     fn default() -> Self {
-        Realization { ip_mean: 0.10, ip_slope: 0.25, oop_mean: -0.22, oop_slope: 0.32, spr_scale: 3.5, table: None }
+        Realization { ip_mean: 0.10, ip_slope: 0.25, oop_mean: -0.22, oop_slope: 0.32, spr_scale: 3.5, table: None, lines: None }
     }
 }
 
@@ -84,7 +87,7 @@ impl Realization {
     /// falls away from 1 at smaller stack-to-pot ratios (`spr_scale` 2), for the shallow stacks tournaments are played at;
     /// the in-position line is `heads_up`'s, rescaled to be the same as there at 40bb (stack-to-pot ratio 6).
     pub fn tournament() -> Self {
-        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None }
+        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None, lines: None }
     }
 }
 
@@ -242,6 +245,9 @@ enum ClassDef {
     /// `kind`: who the aggressor is among the two players (0 OOP, 1 IP), 2 nobody (a limped pot), 3 three-way; 7 when the
     /// realisation has no table (the aggressor does not matter then, one class per SPR bucket as before)
     Flop { kq: i32, kind: u8 },
+    /// REFACTOR_PLAN 6-11: the values of measured lines (`Realization::lines`), averaged if there are two (a three-way pot),
+    /// `q` / 64 times; `r` / 64 of the table's `rare`
+    Line { at: [usize; 2], q: i32, r: i32 },
 }
 
 #[derive(Clone)]
@@ -276,6 +282,8 @@ struct Builder<'a> {
     meta: Vec<NodeMeta>,
     term_type: Vec<u8>,
     class_ids: HashMap<i32, usize>,
+    /// the same for `ClassDef::Line`
+    line_ids: HashMap<([usize; 2], i32, i32), usize>,
     #[allow(dead_code)]
     classes: Vec<ClassDef>,
 }
@@ -359,6 +367,34 @@ impl<'a> Builder<'a> {
         }
         let pot = self.pot(st);
         let spr = (self.cfg.stack - st.cur) / pot;
+        if let Some(lines) = &self.cfg.real.lines {
+            let back = |p: usize| n - 1 - p;
+            let find = |oop: usize, ip: usize, kind: u8| {
+                let l = lines.nearest(back(oop), back(ip), st.level, st.cur, kind, spr).expect("no measured line");
+                (lines.lines.iter().position(|x| std::ptr::eq(x, l)).unwrap(), l.spr)
+            };
+            let kind_of = |a: usize, b: usize| match st.last_raiser {
+                Some(r) if r == b => 1u8,
+                Some(r) if r == a => 0,
+                _ => 2,
+            };
+            let (at, spr0) = if live.len() == 2 {
+                let (i, s) = find(live[0], live[1], kind_of(live[0], live[1]));
+                ([i, i], s)
+            } else {
+                // three players: the mean of the pairs' lines in which the last raiser is in and out of position
+                let (i, s) = find(live[0], live[2], kind_of(live[0], live[2]));
+                let (j, _) = find(live[1], live[2], kind_of(live[1], live[2]));
+                ([i, j], s)
+            };
+            let q = (64.0 * self.cfg.real.k(spr) / self.cfg.real.k(spr0)).round() as i32;
+            let r = if lines.rare > 0.0 { (64.0 * lines.rare_at(spr) / lines.rare).round() as i32 } else { 0 };
+            let id = *self.line_ids.entry((at, q, r)).or_insert_with(|| {
+                self.classes.push(ClassDef::Line { at, q, r });
+                self.classes.len() - 1
+            });
+            return (live.clone(), id, if live.len() == 3 { 3 } else { 1 });
+        }
         let kq = (self.cfg.real.k(spr) * 32.0).round() as i32;
         let kind: u8 = if self.cfg.real.table.is_none() {
             7
@@ -491,6 +527,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         meta: Vec::new(),
         term_type: Vec::new(),
         class_ids: HashMap::new(),
+        line_ids: HashMap::new(),
         classes: Vec::new(),
     };
     let mut inv = [0f32; MAXP];
@@ -526,7 +563,20 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                 for i in 0..k * k {
                     m[i] = pm[i] * t.eq[i];
                 }
-                classes.push(Class { a: m.clone(), b: m });
+                classes.push(Class { a: m.clone(), b: m, rare: 0.0 });
+            }
+            ClassDef::Line { at, q, r } => {
+                let lines = cfg.real.lines.as_ref().expect("a line without a table");
+                let bonus = |role: usize, h: usize| q as f32 / 64.0 * 0.5 * (lines.lines[at[0]].bonus[role][h] + lines.lines[at[1]].bonus[role][h]);
+                let (mut ma, mut mb) = (vec![0f32; k * k], vec![0f32; k * k]);
+                for a in 0..k {
+                    for c in 0..k {
+                        let s = t.eq[a * k + c] + bonus(1, a) - bonus(0, c);
+                        ma[a * k + c] = pm[a * k + c] * s;
+                        mb[c * k + a] = pm[c * k + a] * (1.0 - s);
+                    }
+                }
+                classes.push(Class { a: ma, b: mb, rare: lines.rare * r as f32 / 64.0 });
             }
             ClassDef::Flop { kq, kind } => {
                 let kk = kq as f32 / 32.0;
@@ -551,7 +601,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                         mb[c * k + a] = pm[c * k + a] * (1.0 - s); // rows = OOP, cols = IP
                     }
                 }
-                classes.push(Class { a: ma, b: mb });
+                classes.push(Class { a: ma, b: mb, rare: 0.0 });
             }
         }
     }
@@ -727,6 +777,23 @@ pub struct ExportStats {
     pub bytes: usize,
 }
 
+/// What a call that ends the betting realises of its equity, by hand class (`None`: others act after it).  It is the model's factor;
+/// with measured lines (REFACTOR_PLAN 6-11) it is the share of the pot that the value of the call stands for, over the equity
+/// against the raiser (when three players see the flop a third of the pot is even).
+fn realisation(pf: &Preflop, node: usize, e: &NodeEval) -> Option<Vec<f32>> {
+    let (kq, ip, aggr) = pf.meta[node].call_real?;
+    let k = pf.game.k;
+    if pf.cfg.real.lines.is_none() {
+        return Some((0..k).map(|h| pf.cfg.real.factor_aggr(h, ip, aggr, kq as f32 / 32.0)).collect());
+    }
+    let Kind::Decision { player, children } = &pf.game.nodes[node].kind else { return None };
+    let call = pf.meta[node].actions.iter().position(|a| a.0 == ActKind::Call as u8)?;
+    let end = &pf.game.nodes[children[call]];
+    let even = if matches!(end.kind, Kind::Showdown3 { .. }) { 1.5 } else { 1.0 };
+    let pot = end.pot() - end.rake;
+    Some((0..k).map(|h| even * (e.ev[call * k + h] + end.inv[*player]) / pot / e.eq[h].max(0.01)).collect())
+}
+
 /// Write `manifest.json` and one raw `.bin` per chunk into `dir`.
 /// (gzip is applied by `web/scripts/pack-solutions.mjs`; the crate has no deps.)
 pub fn export(
@@ -846,8 +913,8 @@ pub fn export(
             let na = pf.meta[i].actions.len();
             buf.extend_from_slice(&(new_id[i] as u32).to_le_bytes());
             buf.push(na as u8);
-            let eqr_a = pf.meta[i].call_real;
-            buf.push(if eqr_a.is_some() { 1 } else { 0 });
+            let real = realisation(pf, i, e);
+            buf.push(if real.is_some() { 1 } else { 0 });
             for h in 0..k {
                 buf.push((e.weight[h].clamp(0.0, 1.0) * 255.0).round() as u8);
             }
@@ -870,11 +937,8 @@ pub fn export(
                     buf.extend_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Some((kq, ip, aggr)) = eqr_a {
-                for h in 0..k {
-                    let r = pf.cfg.real.factor_aggr(h, ip, aggr, kq as f32 / 32.0);
-                    buf.push((r * 100.0).round().clamp(0.0, 255.0) as u8);
-                }
+            for r in real.into_iter().flatten() {
+                buf.push((r * 100.0).round().clamp(0.0, 255.0) as u8);
             }
         }
         total_bytes += buf.len();
@@ -1501,5 +1565,116 @@ mod tests {
         assert_eq!(aggr, Aggr::Caller);
         let want = (1.0 + (kq as f32 / 32.0) * tab.get(0, false, Aggr::Caller)).max(0.05);
         assert_eq!(cfg.real.factor_aggr(0, false, aggr, kq as f32 / 32.0), want);
+    }
+
+    /// a table of measured lines (REFACTOR_PLAN 6-11): the caller out of position gets less, the raiser in position more, and the
+    /// strong classes (low numbers) more of both
+    fn some_lines() -> Arc<LineTable> {
+        let line = |id: &str, oop, ip, level, bet, kind, spr, less: f32| crate::eqr::LineValues {
+            id: id.into(),
+            oop,
+            ip,
+            level,
+            bet,
+            kind,
+            spr,
+            bonus: [(0..169).map(|c| 0.1 - 0.001 * c as f32 - less).collect(), (0..169).map(|c| 0.2 - 0.002 * c as f32).collect()],
+        };
+        let lines = vec![
+            line("srp-btn-bb", 0, 2, 1, 2.5, 1, 97.5 / 5.5, 0.05),
+            line("srp-co-btn", 3, 2, 1, 2.5, 0, 97.5 / 6.5, 0.02),
+            line("3bp-btn-bb", 0, 2, 2, 11.0, 0, 89.0 / 22.5, 0.0),
+            line("limp-sb-bb", 1, 0, 0, 1.0, 2, 99.0 / 2.0, 0.01),
+        ];
+        Arc::new(LineTable { lines, rare: 0.0, note: String::new() })
+    }
+
+    /// REFACTOR_PLAN 6-11: a pot that sees a flop is shared as its line says (the equity, moved by what the two classes are worth), a
+    /// shallower one with less of it, a three-way pot with the mean of the two pairs' lines; the payouts add up to the pot
+    #[test]
+    fn measured_lines_share_the_pots_that_see_a_flop() {
+        let t = toy_tables();
+        let lines = some_lines();
+        let mut cfg = Config::default();
+        cfg.real.lines = Some(lines.clone());
+        let pf = build_preflop(&cfg, &t);
+        let (g, k) = (&pf.game, pf.game.k);
+        let class_after = |pf: &Preflop, key: &str| {
+            let n = find_key(pf, key).unwrap_or_else(|| panic!("no node {}", key));
+            let Kind::Decision { children, .. } = &pf.game.nodes[n].kind else { panic!("no decision") };
+            let c = children[pf.meta[n].actions.iter().position(|a| a.0 == 1).expect("no call")];
+            match pf.game.nodes[c].kind {
+                Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. } => (class, pf.term_type[c]),
+                _ => panic!("{}: no flop", key),
+            }
+        };
+        let share = |pf: &Preflop, class: usize, a: usize, c: usize| pf.game.classes[class].a[a * k + c] / pf.game.pm[0][a * k + c];
+        let near = |x: f32, y: f32| assert!((x - y).abs() < 1e-5, "{} is not {}", x, y);
+        let of = |l: usize, a: usize, c: usize| lines.lines[l].bonus[1][a] - lines.lines[l].bonus[0][c];
+        // BTN opens, BB calls: the line itself; BB 3-bets and BTN calls: the other
+        for (key, l) in [("F-F-F-R2.5-F", 0), ("F-F-F-R2.5-F-R11", 2)] {
+            let (class, kind) = class_after(&pf, key);
+            assert_eq!(kind, 1);
+            for (a, c) in [(0, 168), (90, 3), (77, 77)] {
+                near(share(&pf, class, a, c), t.eq[a * k + c] + of(l, a, c));
+                // what one gets the other does not
+                near(g.classes[class].b[c * k + a] / g.pm[0][c * k + a], 1.0 - share(&pf, class, a, c));
+            }
+        }
+        // CO opens, BTN and BB call: BTN is in position against both.  97.5 behind for a pot of 8 instead of 5.5
+        let less = |spr: f32| (64.0 * cfg.real.k(spr) / cfg.real.k(97.5 / 5.5)).round() / 64.0;
+        let (class, kind) = class_after(&pf, "F-F-R2.5-C-F");
+        assert_eq!(kind, 3);
+        near(share(&pf, class, 10, 40), t.eq[10 * k + 40] + less(97.5 / 8.0) * 0.5 * (of(0, 10, 40) + of(1, 10, 40)));
+        // 20bb: 17.5 behind
+        let mut short = Config { stack: 20.0, ..Config::default() };
+        short.real.lines = Some(lines.clone());
+        let pf20 = build_preflop(&short, &t);
+        let (class, _) = class_after(&pf20, "F-F-F-R2.5-F");
+        let less = less(17.5 / 5.5);
+        assert!(less > 0.5 && less < 0.65, "{}", less);
+        near(share(&pf20, class, 0, 168), t.eq[168] + less * of(0, 0, 168));
+
+        for pf in [&pf, &pf20] {
+            let (g, s) = (&pf.game, Solver::new(&pf.game));
+            for (i, node) in g.nodes.iter().enumerate().filter(|(_, n)| !matches!(n.kind, Kind::Decision { .. })) {
+                let out = s.terminal_values(i);
+                let paid: f64 = (0..g.n_players).map(|q| (0..k).map(|h| g.prior[q][h] as f64 * (out[q * k + h] + node.inv[q]) as f64).sum::<f64>()).sum();
+                assert!((paid - node.pot() as f64).abs() < 1e-4 * node.pot() as f64, "node {}: {} paid out of a pot of {}", i, paid, node.pot());
+            }
+        }
+    }
+
+    /// with measured lines, what the app shows as the realisation of a call that ends the betting is what the solution's own value of
+    /// the call says: the share of the pot it gets, for the equity it has against the raiser
+    #[test]
+    fn the_realisation_shown_is_the_value_of_the_call() {
+        let t = toy_tables();
+        let mut cfg = Config { seats: 3, ..Config::default() };
+        cfg.real.lines = Some(some_lines());
+        let pf = build_preflop(&cfg, &t);
+        let mut s = Solver::new(&pf.game);
+        (0..50).for_each(|_| s.iterate());
+        s.finalize_avg();
+        let ev = s.evaluate();
+        // BB calls the open of BTN: 5.5 in the pot, 2.5 of it BB's
+        let n = find_key(&pf, "R2.5-F").unwrap();
+        let e = ev[n].as_ref().unwrap();
+        let shown = realisation(&pf, n, e).expect("the call ends the betting");
+        for h in [0, 50, 168] {
+            let call = e.ev[pf.game.k + h];
+            assert!((shown[h] - (call + 2.5) / 5.5 / e.eq[h]).abs() < 1e-4, "class {}: {} shown, the call is worth {}", h, shown[h], call);
+        }
+        // both of the others call: a third of the pot is even
+        let n = find_key(&pf, "R2.5-C").unwrap();
+        let e = ev[n].as_ref().unwrap();
+        let call = e.ev[pf.game.k + 20];
+        assert!((realisation(&pf, n, e).unwrap()[20] - (call + 2.5) / 7.5 * 1.5 / e.eq[20]).abs() < 1e-4);
+        // a call that lets others act has none, and without lines it is the model's factor
+        assert!(realisation(&pf, find_key(&pf, "R2.5").unwrap(), ev[find_key(&pf, "R2.5").unwrap()].as_ref().unwrap()).is_none());
+        let plain = build_preflop(&Config { seats: 3, ..Config::default() }, &t);
+        let n = find_key(&plain, "R2.5-F").unwrap();
+        let (kq, ip, aggr) = plain.meta[n].call_real.unwrap();
+        assert_eq!(realisation(&plain, n, e).unwrap()[7], plain.cfg.real.factor_aggr(7, ip, aggr, kq as f32 / 32.0));
     }
 }

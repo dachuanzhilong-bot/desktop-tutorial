@@ -29,6 +29,8 @@ pub struct Class {
     pub a: Vec<f32>,
     /// rows = y hands, cols = x hands: P_x[b][a] * s_y(b,a)
     pub b: Vec<f32>,
+    /// What a hand wins more the less often it is played (a share of the pot, 0 = nothing): see `Solver::surprise`
+    pub rare: f32,
 }
 
 pub enum Kind {
@@ -390,6 +392,21 @@ impl<'g> Solver<'g> {
         out
     }
 
+    /// What player `q`'s hands win more of the pot when they are seldom played: `rare / sqrt(width) * (1 - r)`, `r` how often
+    /// the hand gets here and `width` the share of all hands that do.  The opponents answer the range they know: a hand
+    /// that is hardly in it is paid as if it were not there, and the more so the narrower the range (docs/07 §2, measured on solved
+    /// flops).  Second value: what an opponent holding `h` expects to lose to it.
+    fn surprise(&self, q: usize, rare: f32, st: &State) -> [Vec<f32>; 2] {
+        let k = self.g.k;
+        let r = &st.r[q * k..(q + 1) * k];
+        let most = rare / dot(&self.g.prior[q], r).max(0.004).sqrt();
+        let more: Vec<f32> = r.iter().map(|x| most * (1.0 - x)).collect();
+        let met: Vec<f32> = r.iter().zip(&more).map(|(x, u)| x * u).collect();
+        let mut lost = vec![0f32; k];
+        matvec(&self.g.pm[q], &met, k, &mut lost);
+        [more, lost]
+    }
+
     fn terminal(&self, ni: usize, st: &State, out: &mut [f32]) {
         let g = self.g;
         let (n, k) = (g.n_players, g.k);
@@ -446,6 +463,13 @@ impl<'g> Solver<'g> {
                 for h in 0..k {
                     out[y * k + h] = f[h] * (pot * tmp[h] - node.inv[y] * st.m[x * k + h]);
                 }
+                if cl.rare > 0.0 {
+                    let ([more_x, lost_x], [more_y, lost_y]) = (self.surprise(x, cl.rare, st), self.surprise(y, cl.rare, st));
+                    for h in 0..k {
+                        out[x * k + h] += f[h] * pot * (more_x[h] * st.m[y * k + h] - lost_y[h]);
+                        out[y * k + h] += f[h] * pot * (more_y[h] * st.m[x * k + h] - lost_x[h]);
+                    }
+                }
             }
             Kind::Showdown3 { p: trio, class } => {
                 let cl = &g.classes[*class];
@@ -472,6 +496,14 @@ impl<'g> Solver<'g> {
                     matvec(&cl.b, &st.r[ip * k..(ip + 1) * k], k, &mut tmp);
                     for h in 0..k {
                         sacc[oi][h] += tmp[h] * st.m[third * k + h];
+                    }
+                }
+                if cl.rare > 0.0 {
+                    let sur = trio.map(|q| self.surprise(q, cl.rare, st));
+                    for (i, j, third) in [(0, 1, 2), (0, 2, 1), (1, 2, 0), (1, 0, 2), (2, 0, 1), (2, 1, 0)] {
+                        for h in 0..k {
+                            sacc[i][h] += (sur[i][0][h] * st.m[trio[j] * k + h] - sur[j][1][h]) * st.m[trio[third] * k + h];
+                        }
                     }
                 }
                 for slot in 0..3 {
@@ -665,8 +697,71 @@ impl<'g> Solver<'g> {
 
 #[cfg(test)]
 mod tests {
-    use super::regret_match;
+    use super::*;
     use crate::rng::Rng;
+
+    /// Two or three players, four hands that do not block each other, one showdown for a pot of 10 (2 of it dead): the hand
+    /// numbers are the pot shares of `x` (a tenth each, whatever `y` holds).
+    fn one_showdown(players: usize, rare: f32) -> Game {
+        let k = 4;
+        let pm = build_pm(k, &vec![1.0; k * k], &[0.1, 0.2, 0.3, 0.4]);
+        let share = |x: usize| 0.5 + 0.1 * x as f32;
+        let a = (0..k * k).map(|i| pm[i] * share(i / k)).collect();
+        let b = (0..k * k).map(|i| pm[i] * (1.0 - share(i % k))).collect();
+        let kind = if players == 2 { Kind::Showdown { x: 0, y: 1, class: 0 } } else { Kind::Showdown3 { p: [2, 1, 0], class: 0 } };
+        let mut inv = [0f32; MAXP];
+        inv[..players].fill(8.0 / players as f32);
+        Game {
+            n_players: players,
+            k,
+            pm: vec![pm; players],
+            prior: vec![vec![0.1, 0.2, 0.3, 0.4]; players],
+            classes: vec![Class { a, b, rare }],
+            nodes: vec![Node { kind, inv, aggressor: None, rake: 0.0, dead: 2.0 }],
+            raw_eq: None,
+        }
+    }
+
+    fn state(g: &Game, reach: &[[f32; 4]]) -> State {
+        let r: Vec<f32> = reach.concat();
+        let mut m = vec![0f32; r.len()];
+        for q in 0..g.n_players {
+            matvec(&g.pm[q], &r[q * g.k..(q + 1) * g.k], g.k, &mut m[q * g.k..(q + 1) * g.k]);
+        }
+        State { r, m }
+    }
+
+    /// REFACTOR_PLAN 6-11: a hand that is played less than always wins `rare / sqrt(width)` of the pot more for the part it is not
+    /// played, and the opponents lose what it wins
+    #[test]
+    fn a_seldom_played_hand_wins_more_and_the_pot_stays_the_pot() {
+        let (plain, rare) = (one_showdown(2, 0.0), one_showdown(2, 0.03));
+        let st = state(&plain, &[[0.0, 1.0, 0.5, 0.0], [1.0; 4]]);
+        let value = |g: &Game, st: &State| {
+            let mut out = vec![0f32; g.n_players * g.k];
+            Solver::new(g).terminal(0, st, &mut out);
+            out
+        };
+        let (a, b) = (value(&plain, &st), value(&rare, &st));
+        // x comes with 0.2 + 0.5 x 0.3 = 0.35 of all hands, y with all of them (nothing is surprising about y's)
+        let most = 10.0 * 0.03 / 0.35f32.sqrt();
+        for (h, part) in [1.0, 0.0, 0.5, 1.0].into_iter().enumerate() {
+            assert!((b[h] - a[h] - most * part).abs() < 1e-5, "hand {}: {} more, not {}", h, b[h] - a[h], most * part);
+            // y meets the third hand 0.15 of the time, which wins half of the most more
+            assert!((a[4 + h] - b[4 + h] - 0.15 * 0.5 * most).abs() < 1e-5, "y's hand {}: {} less", h, a[4 + h] - b[4 + h]);
+        }
+
+        let mut rng = Rng::new(9);
+        for players in [2, 3] {
+            let g = one_showdown(players, 0.05);
+            let reach: Vec<[f32; 4]> = (0..players).map(|_| [0; 4].map(|_| rng.unit() as f32)).collect();
+            let st = state(&g, &reach);
+            let (out, held) = (value(&g, &st), |q: usize| (0..4).map(|h| g.prior[q][h] * st.r[q * 4 + h]).sum::<f32>());
+            let all: f32 = (0..players).map(held).product();
+            let won: f32 = (0..players).map(|q| (0..4).map(|h| g.prior[q][h] * st.r[q * 4 + h] * out[q * 4 + h]).sum::<f32>()).sum();
+            assert!((won - 2.0 * all).abs() < 1e-5, "{} players win {} of the {} dead chips", players, won, 2.0 * all);
+        }
+    }
 
     /// regret matching one hand at a time: the definition
     fn by_hand(regret: &[f32], na: usize, k: usize) -> Vec<f32> {

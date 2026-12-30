@@ -178,7 +178,7 @@ pub fn build(spec: &IcmSpec, t: &EquityTables) -> IcmGame {
         k,
         pm: vec![pm; n],
         prior: vec![prior; n],
-        classes: vec![Class { a: m.clone(), b: m }],
+        classes: vec![Class { a: m.clone(), b: m, rare: 0.0 }],
         nodes,
         raw_eq: Some(t.eq.clone()),
     };

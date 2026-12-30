@@ -85,6 +85,14 @@ fn main() {
         eprintln!("EQR table: {}", eqr_path);
         cfg.real.table = Some(std::sync::Arc::new(table));
     }
+    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`)
+    let lines_path: String = arg(&args, "--lines", String::new());
+    if !lines_path.is_empty() {
+        let text = std::fs::read_to_string(&lines_path).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        let lines = tessera_solver::eqr::LineTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        eprintln!("{} measured lines: {}", lines.lines.len(), lines_path);
+        cfg.real.lines = Some(std::sync::Arc::new(lines));
+    }
 
     std::fs::create_dir_all("cache").ok();
     let cache = format!("cache/equity-{}-{}.bin", samples, seed);

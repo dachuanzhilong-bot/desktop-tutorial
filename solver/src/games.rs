@@ -74,7 +74,7 @@ pub fn kuhn() -> Game {
         k,
         pm: vec![pm.clone(), pm],
         prior: vec![prior.clone(), prior],
-        classes: vec![Class { a: ca, b: cb }],
+        classes: vec![Class { a: ca, b: cb, rare: 0.0 }],
         nodes,
         raw_eq: None,
     }
@@ -116,7 +116,7 @@ pub fn clairvoyant(b: f32) -> Game {
         k,
         pm: vec![pm0, pm1],
         prior: vec![p0, p1],
-        classes: vec![Class { a: ca, b: cb }],
+        classes: vec![Class { a: ca, b: cb, rare: 0.0 }],
         nodes,
         raw_eq: None,
     }
@@ -155,7 +155,7 @@ pub fn pushfold(stack: f32, t: &EquityTables) -> Game {
         k,
         pm: vec![pm.clone(), pm],
         prior: vec![prior.clone(), prior],
-        classes: vec![Class { a: m.clone(), b: m }],
+        classes: vec![Class { a: m.clone(), b: m, rare: 0.0 }],
         nodes,
         raw_eq: Some(t.eq.clone()),
     }

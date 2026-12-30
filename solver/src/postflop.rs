@@ -1305,6 +1305,38 @@ impl<'a> Solver<'a> {
         self.br_forbid = forbid;
     }
 
+    /// What every hand of player `p` wins at the root, those outside `p`'s starting range too, against the opponent's average
+    /// strategy: per hand, the value of its best response (chips, as in `root_values`), the opponent's mass it meets and its
+    /// all-in equity against the opponent's range.  The value of a hand in the range is at least that of the average
+    /// strategy; of a hand outside it, it is what the hand would get if it were played now and then.
+    pub fn values_of_every_hand(&mut self, p: usize) -> [Vec<f32>; 3] {
+        let mut ranges = self.prior.clone();
+        ranges[p] = vec![1.0; NC];
+        let opts = SolverOptions { threads: self.threads, avg_on_demand_from: 2, half_from: 2, fold_suits: self.suits.is_some(), ..Default::default() };
+        let mut every = Solver::with_options(self.tree, &ranges, opts);
+        assert_eq!(every.suits.is_some(), self.suits.is_some(), "the opponent's range leaves the same suits alike");
+        // the opponent plays what this solver has learnt; the best response reads nothing of p's own
+        let theirs: Vec<usize> = (0..self.tree.nodes.len()).filter(|&i| matches!(&self.tree.nodes[i].kind, PKind::Decision { player, .. } if *player as usize != p)).collect();
+        let swap = |a: &mut Solver, b: &mut Solver| {
+            for &i in &theirs {
+                std::mem::swap(&mut a.regret[i], &mut b.regret[i]);
+                std::mem::swap(&mut a.ssum[i], &mut b.ssum[i]);
+            }
+        };
+        swap(self, &mut every);
+        let res = every.run(Mode::Br(p), None, true);
+        swap(self, &mut every);
+        let eq = equity_vs(&every.allins, &mut every.extra, p, &self.tree.board, &self.prior[1 - p]);
+        let value = (0..NC).map(|h| if res.m[p][h] > 0.0 { res.v[p][h] / res.m[p][h] } else { 0.0 }).collect();
+        [value, res.m[p].clone(), eq]
+    }
+
+    /// What the hands of both players' ranges win at the root under the average strategies (chips, as in `root_values`)
+    pub fn values_of_the_ranges(&mut self) -> [Vec<f32>; 2] {
+        let res = self.run(Mode::Eval, None, true);
+        [0, 1].map(|p| (0..NC).map(|h| if res.m[p][h] > 0.0 { res.v[p][h] / res.m[p][h] } else { 0.0 }).collect())
+    }
+
     pub fn evaluate(&mut self) -> Vec<Option<NodeEval>> {
         let mut ev: Vec<Option<NodeEval>> = vec![None; self.tree.nodes.len()];
         self.run(Mode::Eval, Some(&mut ev), true);
@@ -2505,6 +2537,44 @@ mod tests {
         let ipn = &s.avg[facing];
         let call: f32 = qq.iter().map(|&(x, y, _)| ipn[NC + combo(x, y)]).sum::<f32>() / 6.0;
         assert!((call - call_theory).abs() < 0.04, "call {} vs theory {}", call, call_theory);
+    }
+
+    /// The clairvoyant game again, asked about hands that are in neither range (REFACTOR_PLAN 6-11): another set wins the pot
+    /// and the bets IP calls, more air wins nothing (IP calls just often enough), and a straight wins the pot and every bet.
+    #[test]
+    fn a_hand_outside_the_range_is_worth_its_best_answer_to_the_opponent() {
+        let b = board("Ah 8d 7c 2s 3d");
+        let nuts = [("Ad", "Ac", 1.0), ("Ad", "As", 1.0), ("Ac", "As", 1.0)];
+        let air = [("6c", "5c", 1.0), ("6d", "5d", 1.0), ("6h", "5h", 1.0), ("6s", "5s", 1.0), ("9c", "4c", 1.0), ("9d", "4h", 1.0)];
+        let qq = [("Qc", "Qd", 1.0), ("Qc", "Qh", 1.0), ("Qc", "Qs", 1.0), ("Qd", "Qh", 1.0), ("Qd", "Qs", 1.0), ("Qh", "Qs", 1.0)];
+        let tree = build_tree(&river_cfg(), &b);
+        let mut s = Solver::new(&tree, &[range_of(&[&nuts[..], &air[..]].concat()), range_of(&qq)]);
+        (0..3000).for_each(|_| s.iterate());
+        let base = s.root_values();
+        let gain = [s.best_response_delta(0, base), s.best_response_delta(1, base)];
+        let ([value, mass, equity], [value_ip, mass_ip, equity_ip]) = (s.values_of_every_hand(0), s.values_of_every_hand(1));
+
+        let (set, junk) = (combo("8h", "8s"), combo("Jc", "Tc"));
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(near(mass[set], 6.0) && near(mass[junk], 6.0) && near(equity[set], 1.0) && near(equity[junk], 0.0));
+        assert!((value[set] - (10.0 + 7.5 * 10.0 / 17.5)).abs() < 0.3, "a set outside the range wins {}", value[set]);
+        assert!(value[junk].abs() < 0.3, "air outside the range wins {}", value[junk]);
+        // a queen in the hand leaves IP three hands instead of six
+        assert!(near(mass[combo("Qc", "2c")], 3.0), "{} hands", mass[combo("Qc", "2c")]);
+
+        s.finalize_avg();
+        let straight = combo("5c", "4s");
+        let bet = |list: &[(&str, &str, f32)]| list.iter().map(|&(x, y, _)| s.avg[0][NC + combo(x, y)]).sum::<f32>();
+        // the five of clubs takes one of OOP's nine hands away
+        assert!(near(mass_ip[straight], 8.0) && near(equity_ip[straight], 1.0));
+        let want = 10.0 + 7.5 * (bet(&nuts) + bet(&air[1..])) / 8.0;
+        assert!((value_ip[straight] - want).abs() < 0.05, "a straight outside the range wins {}, not {}", value_ip[straight], want);
+
+        // over the hands of the range they are the best response's value
+        for (p, value, hands) in [(0, &value, [&nuts[..], &air[..]].concat()), (1, &value_ip, qq.to_vec())] {
+            let mean = hands.iter().map(|&(x, y, _)| value[combo(x, y)]).sum::<f32>() / hands.len() as f32;
+            assert!(near(mean, base[p] + gain[p]), "player {}: {} and {} + {}", p, mean, base[p], gain[p]);
+        }
     }
 
     /// full three-street solve on a tiny abstraction converges (low exploitability)
