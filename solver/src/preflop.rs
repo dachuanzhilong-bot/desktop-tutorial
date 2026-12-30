@@ -571,30 +571,28 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
     let prior: Vec<f32> = (0..k).map(|c| class_count(c) as f32 / 1326.0).collect();
     let pm = build_pm(k, &compat, &prior);
 
-    let alike = Arc::new(cfg.real.lines.as_ref().filter(|l| l.crowded()).map(|l| crate::lines::alike(&l.alike)).unwrap_or_default());
+    // measured lines share a pot by the equity and something for each hand: all pots use the same matrices (`Class::Added`)
+    let added = cfg.real.lines.as_ref().map(|lines| Added {
+        even: (0..k * k).map(|i| pm[i % k * k + i / k] * t.eq[i % k * k + i / k]).collect(),
+        own: lines.own,
+        alike: if lines.crowded() { crate::lines::alike(&lines.alike) } else { vec![0.0; k * k] },
+        cards: (0..k * k).all(|i| t.n[i] == disjoint_pairs(i / k, i % k) as f32),
+    });
     let mut classes = Vec::new();
     for def in &b.classes {
         match *def {
+            ClassDef::AllIn if added.is_some() => classes.push(Class::Added { x: vec![0.0; k], y: vec![0.0; k], crowd: 0.0 }),
             ClassDef::AllIn => {
                 let mut m = vec![0f32; k * k];
                 for i in 0..k * k {
                     m[i] = pm[i] * t.eq[i];
                 }
-                classes.push(Class { a: m.clone(), b: m, crowd: None });
+                classes.push(Class::Table { a: m.clone(), b: m });
             }
             ClassDef::Line { at, q, r } => {
                 let lines = cfg.real.lines.as_ref().expect("a line without a table");
-                let bonus = |role: usize, h: usize| q as f32 / 64.0 * 0.5 * (lines.lines[at[0]].bonus[role][h] + lines.lines[at[1]].bonus[role][h]);
-                let (mut ma, mut mb) = (vec![0f32; k * k], vec![0f32; k * k]);
-                for a in 0..k {
-                    for c in 0..k {
-                        let s = t.eq[a * k + c] + bonus(1, a) - bonus(0, c);
-                        ma[a * k + c] = pm[a * k + c] * s;
-                        mb[c * k + a] = pm[c * k + a] * (1.0 - s);
-                    }
-                }
-                let crowd = (r > 0).then(|| Crowd { own: lines.own, alike: alike.clone(), part: r as f32 / 64.0 });
-                classes.push(Class { a: ma, b: mb, crowd });
+                let bonus = |role: usize| (0..k).map(|h| q as f32 / 64.0 * 0.5 * (lines.lines[at[0]].bonus[role][h] + lines.lines[at[1]].bonus[role][h])).collect();
+                classes.push(Class::Added { x: bonus(1), y: bonus(0), crowd: r as f32 / 64.0 });
             }
             ClassDef::Flop { kq, kind } => {
                 let kk = kq as f32 / 32.0;
@@ -619,7 +617,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                         mb[c * k + a] = pm[c * k + a] * (1.0 - s); // rows = OOP, cols = IP
                     }
                 }
-                classes.push(Class { a: ma, b: mb, crowd: None });
+                classes.push(Class::Table { a: ma, b: mb });
             }
         }
     }
@@ -629,6 +627,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         pm: vec![pm; n],
         prior: vec![prior; n],
         classes,
+        added,
         nodes: b.nodes,
         raw_eq: Some(t.eq.clone()),
     };
@@ -1211,8 +1210,9 @@ mod tests {
             fnv(&mut h, format!("{:?} {} {:?} {:?} {}", n.aggressor, n.rake.to_bits(), pf.meta[i].actions, pf.meta[i].call_real, pf.term_type[i]).as_bytes());
         }
         for c in &g.classes {
-            f32s(&mut h, &c.a);
-            f32s(&mut h, &c.b);
+            let Class::Table { a, b } = c else { panic!("no table") };
+            f32s(&mut h, a);
+            f32s(&mut h, b);
         }
         for q in 0..g.n_players {
             f32s(&mut h, &g.pm[q]);
@@ -1736,7 +1736,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.real.lines = Some(lines.clone());
         let pf = build_preflop(&cfg, &t);
-        let (g, k) = (&pf.game, pf.game.k);
+        let k = pf.game.k;
         let class_after = |pf: &Preflop, key: &str| {
             let n = find_key(pf, key).unwrap_or_else(|| panic!("no node {}", key));
             let Kind::Decision { children, .. } = &pf.game.nodes[n].kind else { panic!("no decision") };
@@ -1746,7 +1746,10 @@ mod tests {
                 _ => panic!("{}: no flop", key),
             }
         };
-        let share = |pf: &Preflop, class: usize, a: usize, c: usize| pf.game.classes[class].a[a * k + c] / pf.game.pm[0][a * k + c];
+        let share = |pf: &Preflop, class: usize, a: usize, c: usize| match &pf.game.classes[class] {
+            Class::Added { x, y, .. } => t.eq[a * k + c] + x[a] - y[c],
+            Class::Table { .. } => panic!("a table"),
+        };
         let near = |x: f32, y: f32| assert!((x - y).abs() < 1e-5, "{} is not {}", x, y);
         let of = |l: usize, a: usize, c: usize| lines.lines[l].bonus[1][a] - lines.lines[l].bonus[0][c];
         // BTN opens, BB calls: the line itself; BB 3-bets and BTN calls: the other
@@ -1755,8 +1758,6 @@ mod tests {
             assert_eq!(kind, 1);
             for (a, c) in [(0, 168), (90, 3), (77, 77)] {
                 near(share(&pf, class, a, c), t.eq[a * k + c] + of(l, a, c));
-                // what one gets the other does not
-                near(g.classes[class].b[c * k + a] / g.pm[0][c * k + a], 1.0 - share(&pf, class, a, c));
             }
         }
         // CO opens, BTN and BB call: BTN is in position against both.  97.5 behind for a pot of 8 instead of 5.5
@@ -1781,6 +1782,35 @@ mod tests {
                 assert!((paid - node.pot() as f64).abs() < 1e-4 * node.pot() as f64, "node {}: {} paid out of a pot of {}", i, paid, node.pot());
             }
         }
+    }
+
+    /// With the blockers of real cards the marginals are added up by the ranks (`cards::unblocked`), without their matrix: the solution and its
+    /// values are the same
+    #[test]
+    fn real_blockers_are_added_up_by_the_ranks() {
+        let k = NUM_CLASSES;
+        let t = EquityTables { n: (0..k * k).map(|i| disjoint_pairs(i / k, i % k) as f32).collect(), ..toy_tables() };
+        let mut cfg = Config { seats: 3, stack: 20.0, ..Config::default() };
+        cfg.real.lines = Some(Arc::new(LineTable { own: 0.01, alike: [0.1; 17], ..(*some_lines()).clone() }));
+        let solved = |by_ranks: bool| {
+            let mut pf = build_preflop(&cfg, &t);
+            let added = pf.game.added.as_mut().unwrap();
+            assert!(added.cards);
+            added.cards = by_ranks;
+            let mut s = Solver::new(&pf.game);
+            (0..10).for_each(|_| s.iterate());
+            s.finalize_avg();
+            s.evaluate().into_iter().flatten().collect::<Vec<_>>()
+        };
+        let (fast, plain) = (solved(true), solved(false));
+        for (i, (f, p)) in fast.iter().zip(&plain).enumerate() {
+            assert!((f.reach - p.reach).abs() < 1e-4, "decision {}: reached {} / {}", i, f.reach, p.reach);
+            for (x, y) in f.ev.iter().zip(&p.ev).chain(f.freq.iter().zip(&p.freq)) {
+                assert!((x - y).abs() < 2e-3 || f.reach < 1e-3, "decision {} (reached {}): {} by the ranks, {} by the matrix", i, f.reach, x, y);
+            }
+        }
+        // hands do not block each other in the toy tables
+        assert!(!build_preflop(&cfg, &toy_tables()).game.added.unwrap().cards);
     }
 
     /// with measured lines, what the app shows as the realisation of a call that ends the betting is what the solution's own value of

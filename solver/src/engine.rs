@@ -12,7 +12,8 @@
 //!   * Showdown(x, y) – two contestants; the other players folded earlier.
 //!     u_x(a,b) = pot * s(a,b) - inv_x,   u_y(b,a) = pot * (1 - s(a,b)) - inv_y
 //!     where s is the pot share (raw equity for all-in, a realisation model otherwise).
-//!     The two "class" matrices hold `P * s` for each side so a showdown is two mat-vecs.
+//!     The two "class" matrices hold `P * s` for each side so a showdown is two mat-vecs, or the share is the raw
+//!     equity and something for each of the two hands (`Class::Added`), and all pots use the same matrices.
 //!   * A node's `rake` leaves the pot before it is paid out (`pot - rake` replaces `pot` above), so the
 //!     payouts add up to `pot - rake` (REFACTOR_PLAN 3-2; 0 everywhere but the preflop showdowns with rake).
 //!   * A node's `dead` chips (antes) are part of `pot` and of nobody's `inv`: they were paid before the hand's first
@@ -22,32 +23,45 @@
 //! well in practice (see docs/07-preflop-model.md).  For two players this is
 //! plain CFR+ with linear averaging.
 
-use std::sync::Arc;
-
 pub const MAXP: usize = 9;
 
-pub struct Class {
-    /// rows = x hands, cols = y hands: P_y[a][b] * s_x(a,b)
-    pub a: Vec<f32>,
-    /// rows = y hands, cols = x hands: P_x[b][a] * s_y(b,a)
-    pub b: Vec<f32>,
-    /// what the hands of one range take from each other; `None` = nothing
-    pub crowd: Option<Crowd>,
+/// How the pots that players come to without folding are shared
+pub enum Class {
+    /// Every pair of hands has its share
+    Table {
+        /// rows = x hands, cols = y hands: P_y[a][b] * s_x(a,b)
+        a: Vec<f32>,
+        /// rows = y hands, cols = x hands: P_x[b][a] * s_y(b,a)
+        b: Vec<f32>,
+    },
+    /// The raw equity and what each of the two hands is worth above it, s_x(a,b) = equity(a,b) + x[a] - y[b], with this much (0 to 1) of what the
+    /// hands of one range take from each other.  All these pots use the matrices of `Game::added`
+    Added { x: Vec<f32>, y: Vec<f32>, crowd: f32 },
 }
 
+impl Class {
+    fn crowded(&self) -> bool {
+        matches!(self, Class::Added { crowd, .. } if *crowd > 0.0)
+    }
+}
+
+/// What the pots of `Class::Added` have in common.  The players block each other in the same way (`Game::pm`)
+///
 /// The hands of one range take value from each other (REFACTOR_PLAN 6-11, docs/07 §2; measured on solved flops).  The more of a range is
 /// one hand, or hands that play the same part on the flops, the better the opponent's answers fit it and the less it wins; a hand
 /// that is hardly in the range is paid as if it were not there.  With `p` the parts of the range that gets here and `z` how many
-/// times more of it than of all hands a hand is, the range as a whole loses `part * (2/3 own Σ p √z + 1/2 p'Kp)` of the pot to the
+/// times more of it than of all hands a hand is, the range as a whole loses `crowd * (2/3 own Σ p √z + 1/2 p'Kp)` of the pot to the
 /// opponents, and what a hand wins is what a little more of it adds to the total of its range (that total is concave, as the value
 /// of a game is in the range one plays: the test `a_hand_is_worth_what_it_adds_to_its_range`).
-pub struct Crowd {
+pub struct Added {
+    /// by the hand `b` of a range, and in it by the opponent's hand `a`: P[a][b] times the equity of `a` against `b`
+    pub even: Vec<f32>,
     /// what a hand loses to itself, at `z` 1
     pub own: f32,
     /// `K` (`k * k`, symmetric): what a hand loses to a range that is all the other hand
-    pub alike: Arc<Vec<f32>>,
-    /// how much of it: 1 with a deep stack
-    pub part: f32,
+    pub alike: Vec<f32>,
+    /// the hands are the 169 classes and block each other as cards do: `cards::unblocked` is `P` times a vector
+    pub cards: bool,
 }
 
 pub enum Kind {
@@ -95,6 +109,8 @@ pub struct Game {
     /// per player: prior over hands (sums to 1)
     pub prior: Vec<Vec<f32>>,
     pub classes: Vec<Class>,
+    /// for `Class::Added`
+    pub added: Option<Added>,
     pub nodes: Vec<Node>,
     /// raw all-in equity table (k*k) for display statistics
     pub raw_eq: Option<Vec<f32>>,
@@ -141,6 +157,22 @@ pub fn matvec(mat: &[f32], x: &[f32], k: usize, out: &mut [f32]) {
     }
 }
 
+/// `out` = the matrix with these columns times `x`, column by column: faster than `matvec`, which has to add up every row
+fn by_columns(columns: &[f32], x: &[f32], out: &mut [f32]) {
+    let k = x.len();
+    out.fill(0.0);
+    let (fours, rest) = x.as_chunks::<4>();
+    for (x, m) in fours.iter().zip(columns.chunks_exact(4 * k)) {
+        let ((a, b), (c, d)) = (m[..2 * k].split_at(k), m[2 * k..].split_at(k));
+        for ((((out, a), b), c), d) in out.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+            *out += x[0] * a + x[1] * b + x[2] * c + x[3] * d;
+        }
+    }
+    for (x, m) in rest.iter().zip(columns[4 * fours.len() * k..].chunks_exact(k)) {
+        out.iter_mut().zip(m).for_each(|(out, a)| *out += x * a);
+    }
+}
+
 /// Regret matching: `sigma` (`na * k`, action-major) = every hand's positive regrets over their sum, even if it is about 0.
 /// Action by action in blocks of hands, so that the compiler can use vectors; a hand's sum adds its actions in order.
 pub fn regret_match(regret: &[f32], na: usize, k: usize, sigma: &mut [f32]) {
@@ -173,8 +205,39 @@ enum Mode {
 struct State {
     r: Vec<f32>,
     m: Vec<f32>,
-    /// `r` with all sizes of a raise taken for one: the range that takes value from a hand (`Crowd`; empty when no class has one)
+    /// `r` with all sizes of a raise taken for one: the range that takes value from a hand (`Added`; empty when no pot has it)
     seen: Vec<f32>,
+    /// what the range of each player means for all the pots of `Class::Added` it can come to, from the first one until the player acts again
+    kept: Vec<Option<Kept>>,
+}
+
+impl State {
+    /// the players come with `r` (`n * k`)
+    fn new(g: &Game, r: Vec<f32>) -> State {
+        let mut m = vec![0f32; r.len()];
+        for q in 0..g.n_players {
+            g.marginal(q, &r[q * g.k..(q + 1) * g.k], &mut m[q * g.k..(q + 1) * g.k]);
+        }
+        let seen = if g.classes.iter().any(Class::crowded) { r.clone() } else { Vec::new() };
+        State { r, m, seen, kept: (0..g.n_players).map(|_| None).collect() }
+    }
+}
+
+struct Kept {
+    /// what an opponent wins of a pot on his equity against it, by his hand (0 where the range has no hand)
+    even: Vec<f32>,
+    /// what every hand wins more, as a share of the pot, because of what else is in the range (`Added`; empty until it is needed)
+    more: Vec<f32>,
+}
+
+impl Game {
+    /// `P_q` times `x`: how likely player `q` holds what `x` counts, by the hand of an opponent
+    fn marginal(&self, q: usize, x: &[f32], out: &mut [f32]) {
+        match &self.added {
+            Some(added) if added.cards => crate::cards::unblocked(x, out),
+            _ => matvec(&self.pm[q], x, self.k, out),
+        }
+    }
 }
 
 /// Per decision node report produced by `Solver::evaluate`.
@@ -221,7 +284,7 @@ fn sizes(g: &Game) -> Vec<Vec<usize>> {
     fn crowded(g: &Game, ni: usize, known: &mut [bool]) -> bool {
         known[ni] = match &g.nodes[ni].kind {
             Kind::Decision { children, .. } => children.iter().filter(|&&c| crowded(g, c, known)).count() > 0, // (all of them are looked at)
-            Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. } => g.classes[*class].crowd.is_some(),
+            Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. } => g.classes[*class].crowded(),
             _ => false,
         };
         known[ni]
@@ -347,14 +410,7 @@ impl<'g> Solver<'g> {
     }
 
     fn fresh_state(&self) -> State {
-        let (n, k) = (self.g.n_players, self.g.k);
-        let r = vec![1f32; n * k];
-        let mut m = vec![0f32; n * k];
-        for q in 0..n {
-            matvec(&self.g.pm[q], &r[q * k..(q + 1) * k], k, &mut m[q * k..(q + 1) * k]);
-        }
-        let seen = if self.g.classes.iter().any(|c| c.crowd.is_some()) { r.clone() } else { Vec::new() };
-        State { r, m, seen }
+        State::new(self.g, vec![1f32; self.g.n_players * self.g.k])
     }
 
     pub fn iterate(&mut self) {
@@ -435,130 +491,151 @@ impl<'g> Solver<'g> {
     /// `walk` computes them there.  For tests of the payoffs (the rake tests in `preflop.rs`).
     #[cfg(test)]
     pub(crate) fn terminal_values(&self, ni: usize) -> Vec<f32> {
-        let st = self.fresh_state();
+        let mut st = self.fresh_state();
         let mut out = vec![0f32; self.g.n_players * self.g.k];
-        self.terminal(ni, &st, &mut out);
+        self.terminal(ni, &mut st, &mut out);
         out
     }
 
-    /// What every hand of player `q` wins more (or less) because of what else is in its range (`Crowd`), as a share of the pot, and
-    /// what an opponent expects to lose by it, by his own hand
-    fn crowding(&self, q: usize, crowd: &Crowd, st: &State) -> [Vec<f32>; 2] {
+    /// What every hand of player `q` wins more (or less), as a share of the pot, because of what else is in its range (`Added`)
+    fn crowding(&self, q: usize, added: &Added, st: &State) -> Vec<f32> {
         let (k, prior) = (self.g.k, &self.g.prior[q]);
         let r = &st.seen[q * k..(q + 1) * k];
         let width = dot(prior, r);
         if width <= 0.0 {
-            return [vec![0.0; k], vec![0.0; k]];
+            return vec![0.0; k];
         }
         let p: Vec<f32> = prior.iter().zip(r).map(|(n, r)| n * r / width).collect();
         // a hand that is most of a tiny range: the measured ranges have 0.4% of all hands and more
-        let own: Vec<f32> = r.iter().map(|r| crowd.own * (r / width).min(250.0).sqrt()).collect();
+        let own: Vec<f32> = r.iter().map(|r| added.own * (r / width).min(250.0).sqrt()).collect();
         let mut alike = vec![0f32; k];
-        matvec(&crowd.alike, &p, k, &mut alike);
+        by_columns(&added.alike, &p, &mut alike);
         let even = dot(&p, &own) / 3.0 + dot(&p, &alike) / 2.0;
-        let more: Vec<f32> = own.iter().zip(&alike).map(|(o, a)| crowd.part * (even - o - a)).collect();
-        let met: Vec<f32> = st.r[q * k..(q + 1) * k].iter().zip(&more).map(|(r, m)| r * m).collect();
-        let mut lost = vec![0f32; k];
-        matvec(&self.g.pm[q], &met, k, &mut lost);
-        [more, lost]
+        own.iter().zip(&alike).map(|(o, a)| even - o - a).collect()
     }
 
-    fn terminal(&self, ni: usize, st: &State, out: &mut [f32]) {
+    /// Have what the ranges of `players` mean for a pot of `Class::Added`
+    fn keep(&self, players: &[usize], crowd: f32, st: &mut State) {
+        let (k, added) = (self.g.k, self.g.added.as_ref().expect("Class::Added without Game::added"));
+        for &q in players {
+            let mut kept = st.kept[q].take().unwrap_or_else(|| {
+                let mut even = vec![0f32; k];
+                by_columns(&added.even, &st.r[q * k..(q + 1) * k], &mut even);
+                Kept { even, more: Vec::new() }
+            });
+            if crowd > 0.0 && kept.more.is_empty() {
+                kept.more = self.crowding(q, added, st);
+            }
+            st.kept[q] = Some(kept);
+        }
+    }
+
+    /// What every hand of player `q` wins above its equity in a pot of `Class::Added`, as a share of it, when the line gives it `line`; and
+    /// what an opponent expects to lose by it, by his own hand
+    fn above(&self, q: usize, line: &[f32], crowd: f32, st: &State) -> [Vec<f32>; 2] {
+        let k = self.g.k;
+        let mut above = line.to_vec();
+        if crowd > 0.0 {
+            above.iter_mut().zip(&st.kept[q].as_ref().unwrap().more).for_each(|(a, m)| *a += crowd * m);
+        }
+        let met: Vec<f32> = st.r[q * k..(q + 1) * k].iter().zip(&above).map(|(r, a)| r * a).collect();
+        let mut lost = vec![0f32; k];
+        self.g.marginal(q, &met, &mut lost);
+        [above, lost]
+    }
+
+    fn terminal(&self, ni: usize, st: &mut State, out: &mut [f32]) {
         let g = self.g;
         let (n, k) = (g.n_players, g.k);
         let node = &g.nodes[ni];
         // the pot the players share; `x - 0.0 == x`, so without rake every value is the same as before, bit for bit
         let pot = node.pot() - node.rake;
-        // out[q][h] = -inv_q * prod_{q' != q} m_q'[h]  (the "everybody else" payoff)
-        let mut prod_except = [0f32; MAXP];
-        for h in 0..k {
-            for q in 0..n {
-                let mut p = 1f32;
-                for q2 in 0..n {
-                    if q2 != q {
-                        p *= st.m[q2 * k + h];
-                    }
-                }
-                prod_except[q] = p;
+        // the product of m_q[h] over all players but `these`
+        let others = |these: &[usize], m: &[f32]| {
+            let mut f = vec![1f32; k];
+            for q in (0..n).filter(|q| !these.contains(q)) {
+                f.iter_mut().zip(&m[q * k..(q + 1) * k]).for_each(|(f, m)| *f *= m);
             }
-            for q in 0..n {
-                out[q * k + h] = -node.inv[q] * prod_except[q];
+            f
+        };
+        // out[q][h] = -inv_q * prod_{q' != q} m_q'[h]  (the "everybody else" payoff)
+        for (q, out) in out.chunks_exact_mut(k).take(n).enumerate() {
+            if node.inv[q] == 0.0 {
+                out.fill(-node.inv[q]);
+            } else {
+                out.iter_mut().zip(others(&[q], &st.m)).for_each(|(o, f)| *o = -node.inv[q] * f);
             }
         }
         match &node.kind {
             Kind::Fold { winner } => {
                 let w = *winner;
-                for h in 0..k {
-                    let mut p = 1f32;
-                    for q2 in 0..n {
-                        if q2 != w {
-                            p *= st.m[q2 * k + h];
-                        }
-                    }
-                    out[w * k + h] = (pot - node.inv[w]) * p;
-                }
+                out[w * k..(w + 1) * k].iter_mut().zip(others(&[w], &st.m)).for_each(|(o, f)| *o = (pot - node.inv[w]) * f);
             }
             Kind::Showdown { x, y, class } => {
                 let (x, y) = (*x, *y);
-                let cl = &g.classes[*class];
-                let mut tmp = vec![0f32; k];
-                // folded-player factor F(h) = prod_{q not in {x,y}} m_q[h]
-                let mut f = vec![1f32; k];
-                for q in 0..n {
-                    if q != x && q != y {
+                let f = others(&[x, y], &st.m);
+                match &g.classes[*class] {
+                    Class::Table { a, b } => {
+                        let mut tmp = vec![0f32; k];
+                        matvec(a, &st.r[y * k..(y + 1) * k], k, &mut tmp);
                         for h in 0..k {
-                            f[h] *= st.m[q * k + h];
+                            out[x * k + h] = f[h] * (pot * tmp[h] - node.inv[x] * st.m[y * k + h]);
+                        }
+                        matvec(b, &st.r[x * k..(x + 1) * k], k, &mut tmp);
+                        for h in 0..k {
+                            out[y * k + h] = f[h] * (pot * tmp[h] - node.inv[y] * st.m[x * k + h]);
                         }
                     }
-                }
-                matvec(&cl.a, &st.r[y * k..(y + 1) * k], k, &mut tmp);
-                for h in 0..k {
-                    out[x * k + h] = f[h] * (pot * tmp[h] - node.inv[x] * st.m[y * k + h]);
-                }
-                matvec(&cl.b, &st.r[x * k..(x + 1) * k], k, &mut tmp);
-                for h in 0..k {
-                    out[y * k + h] = f[h] * (pot * tmp[h] - node.inv[y] * st.m[x * k + h]);
-                }
-                if let Some(crowd) = &cl.crowd {
-                    let ([more_x, lost_x], [more_y, lost_y]) = (self.crowding(x, crowd, st), self.crowding(y, crowd, st));
-                    for h in 0..k {
-                        out[x * k + h] += f[h] * pot * (more_x[h] * st.m[y * k + h] - lost_y[h]);
-                        out[y * k + h] += f[h] * pot * (more_y[h] * st.m[x * k + h] - lost_x[h]);
+                    Class::Added { x: line_x, y: line_y, crowd } => {
+                        self.keep(&[x, y], *crowd, st);
+                        let (won, lost) = (self.above(x, line_x, *crowd, st), self.above(y, line_y, *crowd, st));
+                        for (q, o, [above, _], [_, lost]) in [(x, y, &won, &lost), (y, x, &lost, &won)] {
+                            let (even, m) = (&st.kept[o].as_ref().unwrap().even[..k], &st.m[o * k..(o + 1) * k]);
+                            let out = &mut out[q * k..(q + 1) * k];
+                            for h in 0..k {
+                                out[h] = f[h] * (pot * (even[h] + above[h] * m[h] - lost[h]) - node.inv[q] * m[h]);
+                            }
+                        }
                     }
                 }
             }
             Kind::Showdown3 { p: trio, class } => {
-                let cl = &g.classes[*class];
-                let mut f = vec![1f32; k];
-                for q in 0..n {
-                    if !trio.contains(&q) {
-                        for h in 0..k {
-                            f[h] *= st.m[q * k + h];
-                        }
-                    }
-                }
+                let f = others(trio, &st.m);
                 // s[i][h] accumulates sum_j (Mat_ij r_j)(h) * m_third(h), for trio slot i
                 let mut sacc = [vec![0f32; k], vec![0f32; k], vec![0f32; k]];
-                let mut tmp = vec![0f32; k];
-                for &(oi, ii) in &[(0usize, 1usize), (0, 2), (1, 2)] {
-                    let (oop, ip) = (trio[oi], trio[ii]);
-                    let third = trio[3 - oi - ii];
-                    // IP hand vs OOP range
-                    matvec(&cl.a, &st.r[oop * k..(oop + 1) * k], k, &mut tmp);
-                    for h in 0..k {
-                        sacc[ii][h] += tmp[h] * st.m[third * k + h];
+                let pairs = [(0usize, 1usize), (0, 2), (1, 2)];
+                match &g.classes[*class] {
+                    Class::Table { a, b } => {
+                        let mut tmp = vec![0f32; k];
+                        for (oi, ii) in pairs {
+                            let (oop, ip) = (trio[oi], trio[ii]);
+                            let third = trio[3 - oi - ii];
+                            // IP hand vs OOP range
+                            matvec(a, &st.r[oop * k..(oop + 1) * k], k, &mut tmp);
+                            for h in 0..k {
+                                sacc[ii][h] += tmp[h] * st.m[third * k + h];
+                            }
+                            // OOP hand vs IP range
+                            matvec(b, &st.r[ip * k..(ip + 1) * k], k, &mut tmp);
+                            for h in 0..k {
+                                sacc[oi][h] += tmp[h] * st.m[third * k + h];
+                            }
+                        }
                     }
-                    // OOP hand vs IP range
-                    matvec(&cl.b, &st.r[ip * k..(ip + 1) * k], k, &mut tmp);
-                    for h in 0..k {
-                        sacc[oi][h] += tmp[h] * st.m[third * k + h];
-                    }
-                }
-                if let Some(crowd) = &cl.crowd {
-                    let c = trio.map(|q| self.crowding(q, crowd, st));
-                    for (i, j, third) in [(0, 1, 2), (0, 2, 1), (1, 2, 0), (1, 0, 2), (2, 0, 1), (2, 1, 0)] {
-                        for h in 0..k {
-                            sacc[i][h] += (c[i][0][h] * st.m[trio[j] * k + h] - c[j][1][h]) * st.m[trio[third] * k + h];
+                    Class::Added { x: line_ip, y: line_oop, crowd } => {
+                        self.keep(trio, *crowd, st);
+                        // slot 0 is never in position, slot 2 always
+                        let as_ip = [1, 2].map(|i: usize| self.above(trio[i], line_ip, *crowd, st));
+                        let as_oop = [0, 1].map(|i: usize| self.above(trio[i], line_oop, *crowd, st));
+                        for (oi, ii) in pairs {
+                            let third = &st.m[trio[3 - oi - ii] * k..][..k];
+                            for (i, j, [above, _], [_, lost]) in [(ii, oi, &as_ip[ii - 1], &as_oop[oi]), (oi, ii, &as_oop[oi], &as_ip[ii - 1])] {
+                                let (even, m) = (&st.kept[trio[j]].as_ref().unwrap().even[..k], &st.m[trio[j] * k..][..k]);
+                                let sum = &mut sacc[i][..k];
+                                for h in 0..k {
+                                    sum[h] += (even[h] + above[h] * m[h] - lost[h]) * third[h];
+                                }
+                            }
                         }
                     }
                 }
@@ -585,12 +662,12 @@ impl<'g> Solver<'g> {
             }
             Kind::Icm { x, y, class, vx, vy } => {
                 let (x, y) = (*x, *y);
-                let cl = &g.classes[*class];
+                let Class::Table { a, b } = &g.classes[*class] else { panic!("an ICM all-in needs a table") };
                 let mut tmp_x = vec![0f32; k];
                 let mut tmp_y = vec![0f32; k];
                 // tmp_x[a] = sum_b P_y[a][b] s(a,b) r_y[b]      (x holds a: prob. of "y has a hand and x wins")
-                matvec(&cl.a, &st.r[y * k..(y + 1) * k], k, &mut tmp_x);
-                matvec(&cl.b, &st.r[x * k..(x + 1) * k], k, &mut tmp_y);
+                matvec(a, &st.r[y * k..(y + 1) * k], k, &mut tmp_x);
+                matvec(b, &st.r[x * k..(x + 1) * k], k, &mut tmp_y);
                 // folded players: F(h) = prod of the other folded players' marginals
                 let folded: Vec<usize> = (0..n).filter(|&q| q != x && q != y).collect();
                 // joint (x, y) factors seen by a folded player holding h:
@@ -669,9 +746,11 @@ impl<'g> Solver<'g> {
         let old_r: Vec<f32> = st.r[p * k..(p + 1) * k].to_vec();
         let old_m: Vec<f32> = st.m[p * k..(p + 1) * k].to_vec();
         let old_seen: Option<Vec<f32>> = st.seen.get(p * k..(p + 1) * k).map(|r| r.to_vec());
-        let z: Vec<f32> = (0..k)
-            .map(|h| (0..n).filter(|&q| q != p).map(|q| st.m[q * k + h]).product::<f32>())
-            .collect();
+        let old_kept = st.kept[p].take();
+        let mut z = vec![1f32; k];
+        for q in (0..n).filter(|&q| q != p) {
+            z.iter_mut().zip(&st.m[q * k..(q + 1) * k]).for_each(|(z, m)| *z *= m);
+        }
         let mut acc = vec![0f32; n * k];
         let mut child_p = vec![0f32; na * k];
         let mut child_out = vec![0f32; n * k];
@@ -686,7 +765,8 @@ impl<'g> Solver<'g> {
                     st.seen[p * k + h] = old[h] * one.iter().map(|&b| sigma[b * k + h]).sum::<f32>();
                 }
             }
-            matvec(&g.pm[p], &st.r[p * k..(p + 1) * k], k, &mut st.m[p * k..(p + 1) * k]);
+            g.marginal(p, &st.r[p * k..(p + 1) * k], &mut st.m[p * k..(p + 1) * k]);
+            st.kept[p] = None;
             self.walk(children[a], st, &mut child_out, mode, ev);
             for q in 0..n {
                 if q != p {
@@ -699,6 +779,7 @@ impl<'g> Solver<'g> {
         }
         st.r[p * k..(p + 1) * k].copy_from_slice(&old_r);
         st.m[p * k..(p + 1) * k].copy_from_slice(&old_m);
+        st.kept[p] = old_kept;
         if let Some(old) = &old_seen {
             st.seen[p * k..(p + 1) * k].copy_from_slice(old);
         }
@@ -773,21 +854,21 @@ mod tests {
 
     /// Two or three players, four hands that do not block each other, one showdown for a pot of 10 (2 of it dead): the hand
     /// numbers are the pot shares of `x` (a tenth each, whatever `y` holds).
-    fn one_showdown(players: usize, crowd: Option<Crowd>) -> Game {
+    fn one_showdown(players: usize, crowd: Option<[f32; 2]>) -> Game {
         let k = 4;
         let pm = build_pm(k, &vec![1.0; k * k], &[0.1, 0.2, 0.3, 0.4]);
-        let share = |x: usize| 0.5 + 0.1 * x as f32;
-        let a = (0..k * k).map(|i| pm[i] * share(i / k)).collect();
-        let b = (0..k * k).map(|i| pm[i] * (1.0 - share(i % k))).collect();
         let kind = if players == 2 { Kind::Showdown { x: 0, y: 1, class: 0 } } else { Kind::Showdown3 { p: [2, 1, 0], class: 0 } };
         let mut inv = [0f32; MAXP];
         inv[..players].fill(8.0 / players as f32);
+        let [own, alike] = crowd.unwrap_or_default();
         Game {
             n_players: players,
             k,
+            classes: vec![Class::Added { x: vec![0.0, 0.1, 0.2, 0.3], y: vec![0.0; k], crowd: if crowd.is_some() { 0.5 } else { 0.0 } }],
+            // hands 0 and 1 play the same part, 2 and 3 another; every hand is alike to itself
+            added: Some(Added { even: (0..16).map(|i| 0.5 * pm[i % 4 * 4 + i / 4]).collect(), own, alike: (0..16).map(|i| if (i / 4) / 2 == (i % 4) / 2 { alike } else { 0.0 }).collect(), cards: false }),
             pm: vec![pm; players],
             prior: vec![vec![0.1, 0.2, 0.3, 0.4]; players],
-            classes: vec![Class { a, b, crowd }],
             nodes: vec![Node { kind, inv, aggressor: None, rake: 0.0, dead: 2.0 }],
             raw_eq: None,
         }
@@ -795,20 +876,56 @@ mod tests {
 
     /// what every hand of every player wins at the showdown when the players come to it with `reach`
     fn won(g: &Game, reach: &[[f32; 4]]) -> Vec<[f32; 4]> {
-        let r: Vec<f32> = reach.concat();
-        let mut m = vec![0f32; r.len()];
-        for q in 0..g.n_players {
-            matvec(&g.pm[q], &r[q * g.k..(q + 1) * g.k], g.k, &mut m[q * g.k..(q + 1) * g.k]);
-        }
-        let mut out = vec![0f32; r.len()];
-        Solver::new(g).terminal(0, &State { seen: r.clone(), r, m }, &mut out);
+        let mut out = vec![0f32; g.n_players * g.k];
+        Solver::new(g).terminal(0, &mut State::new(g, reach.concat()), &mut out);
         out.as_chunks::<4>().0.to_vec()
     }
 
-    /// hands 0 and 1 play the same part, 2 and 3 another; every hand is alike to itself
-    fn crowd(own: f32, alike: f32) -> Option<Crowd> {
-        let k = (0..16).map(|i| if (i / 4) / 2 == (i % 4) / 2 { alike } else { 0.0 }).collect();
-        Some(Crowd { own, alike: Arc::new(k), part: 0.5 })
+    /// what a hand loses to itself, and to a range that is all hands like it
+    fn crowd(own: f32, alike: f32) -> Option<[f32; 2]> {
+        Some([own, alike])
+    }
+
+    /// Shares that are the equity and something for each hand are the shares of a table that says the same for every pair of hands: for two and
+    /// three players, with others who folded, and hands that block each other
+    #[test]
+    fn added_shares_pay_as_their_table() {
+        let (mut rng, k) = (Rng::new(21), 6);
+        let mut some = |n: usize, from: f32, to: f32| -> Vec<f32> { (0..n).map(|_| from + (to - from) * rng.unit() as f32).collect() };
+        for trio in [false, true] {
+            let prior: Vec<f32> = vec![1.0 / k as f32; k];
+            let pm = build_pm(k, &some(k * k, 0.5, 1.0), &prior);
+            let e = some(k * k, 0.2, 0.8);
+            let equity = |a: usize, b: usize| if a < b { e[a * k + b] } else if a > b { 1.0 - e[b * k + a] } else { 0.5 };
+            let (x, y) = (some(k, -0.1, 0.2), some(k, -0.1, 0.2));
+            let share = |a: usize, b: usize| equity(a, b) + x[a] - y[b];
+            let table = Class::Table { a: (0..k * k).map(|i| pm[i] * share(i / k, i % k)).collect(), b: (0..k * k).map(|i| pm[i] * (1.0 - share(i % k, i / k))).collect() };
+            let added = Added { even: (0..k * k).map(|i| pm[i % k * k + i / k] * equity(i % k, i / k)).collect(), own: 0.0, alike: vec![0.0; k * k], cards: false };
+            let kind = || if trio { Kind::Showdown3 { p: [3, 0, 2], class: 0 } } else { Kind::Showdown { x: 3, y: 1, class: 0 } };
+            let mut inv = [0f32; MAXP];
+            inv[..5].copy_from_slice(&[3.0, 3.0, 3.0, 3.0, 0.5]);
+            let game = |class: Class, added: Option<Added>| Game {
+                n_players: 5,
+                k,
+                pm: vec![pm.clone(); 5],
+                prior: vec![prior.clone(); 5],
+                classes: vec![class],
+                added,
+                nodes: vec![Node { kind: kind(), inv, aggressor: None, rake: 0.3, dead: 0.0 }],
+                raw_eq: None,
+            };
+            let games = [game(table, None), game(Class::Added { x: x.clone(), y: y.clone(), crowd: 0.0 }, Some(added))];
+            let reach = some(5 * k, 0.0, 1.0);
+            let [by_table, by_sum] = games.each_ref().map(|g| {
+                let mut out = vec![0f32; 5 * k];
+                Solver::new(g).terminal(0, &mut State::new(g, reach.clone()), &mut out);
+                out
+            });
+            assert!(by_table.iter().any(|v| v.abs() > 0.05), "{:?}", by_table);
+            for (i, (t, s)) in by_table.iter().zip(&by_sum).enumerate() {
+                assert!((t - s).abs() < 2e-6, "player {}, hand {}: {} by the table, {} by the sum", i / k, i % k, t, s);
+            }
+        }
     }
 
     /// REFACTOR_PLAN 6-11: hands of one range take value from each other.  A hand that is not played wins more than the same hand played
@@ -871,7 +988,7 @@ mod tests {
     }
 
     /// Player 0 folds or raises to one of two sizes, player 1 calls: `one_showdown` twice behind a decision
-    fn two_sizes(crowd: Option<Crowd>) -> Game {
+    fn two_sizes(crowd: Option<[f32; 2]>) -> Game {
         let mut g = one_showdown(2, crowd);
         let inv = g.nodes[0].inv;
         let flop = || (Kind::Showdown { x: 0, y: 1, class: 0 }, Some(0));

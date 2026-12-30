@@ -70,6 +70,29 @@ pub fn class_count(cls: usize) -> usize {
     }
 }
 
+/// `out[a]` = how much of `x` (a weight for each class, the same for all its combos) an opponent can hold when one holds a hand of class `a`,
+/// as a share of his 1,225 combos: all of it, less what has the first card, less what has the second, and the hand itself, which was
+/// taken off twice.  The same as the matrix of `disjoint_pairs` times `x`, in a fraction of the time
+pub fn unblocked(x: &[f32], out: &mut [f32]) {
+    let (x, out) = (&x.as_chunks::<13>().0[..13], &mut out.as_chunks_mut::<13>().0[..13]);
+    // by rank (0 = ace, as on the chart): the combos with one given card of it.  Three of a pair, one of a suited hand, three of an offsuit one
+    let mut with = [0f32; 13];
+    for i in 0..13 {
+        let mut row = x[i];
+        row.iter_mut().take(i).for_each(|w| *w *= 3.0);
+        row[i] *= 1.5; // once by its row, once by its column
+        with[i] += row.iter().sum::<f32>();
+        with.iter_mut().zip(row).for_each(|(w, r)| *w += r);
+    }
+    // every combo has two cards, and every rank four
+    let all = 2.0 * with.iter().sum::<f32>();
+    for i in 0..13 {
+        for j in 0..13 {
+            out[i][j] = (all - with[i] - with[j] + x[i][j]) / 1225.0;
+        }
+    }
+}
+
 /// All concrete two-card combos of a class.
 pub fn class_combos(cls: usize) -> Vec<(u8, u8)> {
     let (hi, lo, suited, pair) = class_info(cls);
@@ -143,5 +166,22 @@ mod tests {
         assert_eq!(class_name(1), "AKs");
         assert_eq!(class_name(13), "AKo");
         assert_eq!(class_name(168), "22");
+    }
+
+    #[test]
+    fn unblocked_is_the_matrix_of_the_pairs_that_fit() {
+        let mut rng = crate::rng::Rng::new(3);
+        let k = NUM_CLASSES;
+        let pairs: Vec<f64> = (0..k * k).map(|i| disjoint_pairs(i / k, i % k) as f64 / class_count(i / k) as f64 / 1225.0).collect();
+        for range in 0..4 {
+            // all hands, a wide range, a narrow one, one class
+            let x: Vec<f32> = (0..k).map(|c| [1.0, rng.unit() as f32, if rng.below(20) == 0 { rng.unit() as f32 } else { 0.0 }, (c == 14) as u8 as f32][range]).collect();
+            let mut out = vec![f32::NAN; k];
+            unblocked(&x, &mut out);
+            for a in 0..k {
+                let want: f64 = (0..k).map(|b| pairs[a * k + b] * x[b] as f64).sum();
+                assert!((out[a] as f64 - want).abs() < 2e-6 * want.max(0.05), "range {}, {}: {} is not {}", range, class_name(a), out[a], want);
+            }
+        }
     }
 }

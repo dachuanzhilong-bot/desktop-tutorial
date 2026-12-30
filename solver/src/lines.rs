@@ -119,7 +119,7 @@ pub fn mean_parts() -> &'static [[f64; 17]] {
     })
 }
 
-/// `K` of `engine::Crowd` (`169 * 169`): how often two classes play the same part on a flop, every part times its weight, over all flops
+/// `K` of `engine::Added` (`169 * 169`): how often two classes play the same part on a flop, every part times its weight, over all flops
 pub fn alike(weights: &[f32; 17]) -> Vec<f32> {
     let k = NUM_CLASSES;
     let mut sum = vec![0f32; k * k];
@@ -268,7 +268,7 @@ pub fn read_lines(text: &str, &Table { seats, stack, ante }: &Table) -> Result<V
 /// What the flop is worth to every hand class on one pre-flop line (REFACTOR_PLAN 6-11), measured on flops solved with the
 /// line's ranges: the share of the pot that class `a` in position gets from class `c` out of position is
 /// `e + ip[a] - oop[c]`, `e` its raw equity.  It may be more than the pot (a set wins bets that come later) or less than 0.
-/// What the hands of a range take from each other (`engine::Crowd`) is left out of it and comes from the range that is being solved.
+/// What the hands of a range take from each other (`engine::Added`) is left out of it and comes from the range that is being solved.
 #[derive(Clone, Debug)]
 pub struct LineValues {
     pub id: String,
@@ -289,7 +289,7 @@ pub struct LineValues {
 #[derive(Clone, Debug, Default)]
 pub struct LineTable {
     pub lines: Vec<LineValues>,
-    /// what a hand of a range loses to itself (`engine::Crowd::own`) and to the hands that play the same part on a flop (by part), with a
+    /// what a hand of a range loses to itself (`engine::Added::own`) and to the hands that play the same part on a flop (by part), with a
     /// deep stack behind
     pub own: f32,
     pub alike: [f32; 17],

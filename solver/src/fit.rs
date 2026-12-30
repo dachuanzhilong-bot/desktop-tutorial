@@ -2,7 +2,7 @@
 //!
 //! On a flop a hand wins a share of the pot that differs from its equity.  By how much is explained by the parts it plays there
 //! (`lines::PARTS`) and by its equity on that flop, in the same way for all hands of a player, less what the hands of a range take from each
-//! other (`engine::Crowd`, in the same way for all lines).  What is then left of a class, over all its flops, counts as far as it is more than
+//! other (`engine::Added`, in the same way for all lines).  What is then left of a class, over all its flops, counts as far as it is more than
 //! noise.  Every hand is compared with the mean of its range on the same flop: the two means add up to the pot, and how the pot is split
 //! between the two players goes with the flop too (their equities and parts), so a few flops tell it for all.
 use crate::cards::*;

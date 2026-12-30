@@ -114,7 +114,7 @@ pub fn class_range(sol: &PfSolution, key: &str) -> Vec<f32> {
 
 /// The range that a line's flops are measured with (REFACTOR_PLAN 6-11; None if the solution has no such line): the hands that take its last
 /// action, and if that is a raise those that raise to another size there too: hardly anybody may use one of them, and they are one range to the
-/// solver (`engine::Crowd`)
+/// solver (`engine::Added`)
 pub fn range_to_measure(sol: &PfSolution, key: &str) -> Option<Vec<f32>> {
     const RAISE: u8 = 2;
     let (node, ai) = sol.line_end(key)?;

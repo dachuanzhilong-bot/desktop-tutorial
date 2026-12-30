@@ -4,7 +4,7 @@
 //!
 //!   measure_lines --pre out/pre/cash6max-100bb --flops 12 --seed 1 --out values.tsv
 //!                 [--lines data/lines-6max.tsv] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
-//!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4]
+//!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4] [--boards As7d2c,Kd8s3c]
 //!   measure_lines --from-tsp1 DIR --only ID[,ID] --out values.tsv      (the same table from flops that `gen_postflop` solved)
 //!
 //! `fit_lines` makes the table for `gen_preflop --lines` from it; `scripts/pre-loop.sh` runs the three in turn.
@@ -112,8 +112,14 @@ fn main() {
         }
         lines.push(Line { id, ranges, pot: at.pot, stack: at.stack });
     }
-    let flops: Vec<(String, Vec<u8>)> =
-        sample_flops(arg(&args, "--flops", 12), arg(&args, "--seed", 1)).iter().map(|f| (f.iter().rev().map(|&c| card_name(c)).collect(), f.iter().rev().copied().collect())).collect();
+    let boards: String = arg(&args, "--boards", String::new());
+    let flops: Vec<(String, Vec<u8>)> = if boards.is_empty() {
+        sample_flops(arg(&args, "--flops", 12), arg(&args, "--seed", 1)).iter().map(|f| (f.iter().rev().map(|&c| card_name(c)).collect(), f.iter().rev().copied().collect())).collect()
+    } else {
+        // given ones, to compare with other solutions of them
+        let card = |name: &str| (0..52u8).find(|&c| card_name(c) == name).unwrap_or_else(|| panic!("--boards: no card {}", name));
+        boards.split(',').map(|b| (b.to_string(), (0..3).map(|i| card(&b[2 * i..2 * i + 2])).collect())).collect()
+    };
     let bets_arg: String = arg(&args, "--bets", "0.5/0.75/0.75".into());
     let bets: [Vec<f32>; 3] = match size_set(&bets_arg) {
         Some((b, _)) => b,
