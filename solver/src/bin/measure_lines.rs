@@ -2,8 +2,8 @@
 //! every turn and river card with a small set of bet sizes and writes, per line, flop, player and hand class, the share of
 //! the pot the class gets and its equity.
 //!
-//!   measure_lines --pre out/pre/cash6max-100bb --lines data/lines-6max.tsv --flops 12 --seed 1 --out values.tsv
-//!                 [--seats 6 --stack 100 --ante 0] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
+//!   measure_lines --pre out/pre/cash6max-100bb --flops 12 --seed 1 --out values.tsv
+//!                 [--lines data/lines-6max.tsv] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
 //!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4]
 //!   measure_lines --from-tsp1 DIR --only ID[,ID] --out values.tsv      (the same table from flops that `gen_postflop` solved)
 //!
@@ -83,11 +83,12 @@ fn main() {
     let pre: String = arg(&args, "--pre", "out/pre/cash6max-100bb".into());
     let sol = solution_io::load(&pre).unwrap_or_else(|e| panic!("{}: {}", pre, e));
     let only: String = arg(&args, "--only", String::new());
-    let list: String = arg(&args, "--lines", "data/lines-6max.tsv".into());
+    let table = solution_io::table(&pre).unwrap_or_else(|e| panic!("{}: {}", pre, e));
+    let list: String = arg(&args, "--lines", table.list());
     let text = std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {}", list, e));
     let min_played: f32 = arg(&args, "--min-played", 0.0);
     let mut lines = Vec::new();
-    for (id, at) in read_lines(&text, arg(&args, "--seats", 6), arg(&args, "--stack", 100.0), arg(&args, "--ante", 0.0)).unwrap_or_else(|e| panic!("{}: {}", list, e)) {
+    for (id, at) in read_lines(&text, &table).unwrap_or_else(|e| panic!("{}: {}", list, e)) {
         let deep = at.stack / at.pot > 10.0;
         if !only.is_empty() && !only.split(',').any(|x| x == id) || match arg(&args, "--pots", String::new()).as_str() { "deep" => !deep, "shallow" => deep, _ => false } {
             continue;

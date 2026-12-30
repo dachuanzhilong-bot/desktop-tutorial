@@ -7,7 +7,7 @@
 //! between the two players goes with the flop too (their equities and parts), so a few flops tell it for all.
 use crate::cards::*;
 use crate::equity::EquityTables;
-use crate::lines::{alike, mean_parts, AtTheFlop, LineTable, LineValues, PARTS};
+use crate::lines::{alike, mean_parts, AtTheFlop, LineTable, LineValues, Table, PARTS};
 use crate::solution_io::PfSolution;
 
 const K: usize = NUM_CLASSES;
@@ -442,6 +442,14 @@ fn on_any_flop(m: &Measured, s: &[Side; 2], p: usize, split: &[f64; F], plays: &
         .collect()
 }
 
+/// The number of every round of measuring (`Measured::round`), by the table it was made at: they are counted up, and the last ones of all tables
+/// have the same number
+pub fn count_rounds(tables: &[Table]) -> Vec<u32> {
+    let of = |t: &Table, rounds: &[Table]| rounds.iter().filter(|x| *x == t).count();
+    let most = tables.iter().map(|t| of(t, tables)).max().unwrap_or(0);
+    tables.iter().enumerate().map(|(i, t)| (most - of(t, &tables[i..])) as u32).collect()
+}
+
 /// The table of all lines in `measured` (several rounds of the same line together: a round counts `keep` times as much as the one after it), and
 /// what was found out about each.  The values are for the ranges of the last round.
 pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, Vec<Found>) {
@@ -756,5 +764,12 @@ mod tests {
         assert!(read(&text, &sol, &[], 3).is_err(), "a line nobody named");
         assert!(read(&text.replace("\tequity\tall_w", "\tequity\tall"), &sol, &lines, 3).is_err(), "a missing column");
         assert!(read(&text.replace("\t0.62\t", "\tx\t"), &sol, &lines, 3).is_err(), "no number");
+    }
+
+    #[test]
+    fn the_last_round_of_every_table_is_as_new() {
+        let at = |stack| Table { seats: 6, stack, ante: 0.0 };
+        assert_eq!(count_rounds(&[at(100.0), at(100.0), at(40.0), at(100.0), at(40.0), at(20.0)]), [0, 1, 1, 2, 2, 2]);
+        assert_eq!(count_rounds(&[]), []);
     }
 }

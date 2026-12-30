@@ -185,6 +185,15 @@ pub fn load(dir: &str) -> std::io::Result<PfSolution> {
     Ok(PfSolution { nodes, data })
 }
 
+/// The table that the solution in `dir` is for
+pub fn table(dir: &str) -> std::io::Result<crate::lines::Table> {
+    let J::Obj(m) = parse_json(&std::fs::read_to_string(format!("{}/manifest.json", dir))?) else { panic!("{}: not a manifest", dir) };
+    let of = |key: &str| m.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let number = |key: &str| if let Some(J::Num(x)) = of(key) { *x as f32 } else { 0.0 };
+    let seats = if let Some(J::Arr(players)) = of("players") { players.len() } else { 0 };
+    Ok(crate::lines::Table { seats, stack: number("stack"), ante: number("ante") })
+}
+
 impl PfSolution {
     /// follow "F"/"C"/"R" from the root
     pub fn find(&self, path: &str) -> Option<u32> {

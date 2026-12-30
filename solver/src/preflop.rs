@@ -1474,6 +1474,7 @@ mod tests {
             let dir = dir.to_str().unwrap().to_string();
             export(&pf, &ev, &dir, "test", "{}", 0.0).unwrap();
             let m = std::fs::read_to_string(format!("{}/manifest.json", dir)).unwrap();
+            assert_eq!(crate::solution_io::table(&dir).unwrap(), crate::lines::Table { seats: cfg.seats, stack: cfg.stack, ante: cfg.ante });
             std::fs::remove_dir_all(&dir).ok();
             m
         };

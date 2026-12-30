@@ -231,13 +231,37 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
     })
 }
 
-/// A list of lines (`data/lines-6max.tsv`): `id  line` (tabs between), `#` for comments
-pub fn read_lines(text: &str, seats: usize, stack: f32, ante: f32) -> Result<Vec<(String, AtTheFlop)>, String> {
+/// The table a solution is for
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub seats: usize,
+    pub stack: f32,
+    /// of all players together
+    pub ante: f32,
+}
+
+impl Table {
+    /// The list of the lines that are measured there (`read_lines`)
+    pub fn list(&self) -> String {
+        format!("data/lines-{}max{}.tsv", self.seats, if self.ante > 0.0 { "-ante" } else { "" })
+    }
+
+    /// A line of the list, told apart from the same one at another table
+    pub fn name(&self, id: &str) -> String {
+        format!("{}@{}{}", id, self.stack, if self.ante > 0.0 { format!("a{}", self.ante) } else { String::new() })
+    }
+}
+
+/// A list of lines (`data/lines-6max.tsv`): `id  line` (tabs between), `#` for comments.  One list serves every depth: a line that needs more chips
+/// than the stack has is left out
+pub fn read_lines(text: &str, &Table { seats, stack, ante }: &Table) -> Result<Vec<(String, AtTheFlop)>, String> {
     let rows = text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#'));
     rows.map(|l| {
         let (id, line) = l.split_once('\t').ok_or(format!("bad line: {}", l))?;
-        Ok((id.to_string(), at_the_flop(line.trim(), seats, stack, ante).ok_or(format!("{}: {} does not end with two players and a flop", id, line))?))
+        at_the_flop(line.trim(), seats, f32::INFINITY, ante).ok_or(format!("{}: {} does not end with two players and a flop", id, line))?;
+        Ok(at_the_flop(line.trim(), seats, stack, ante).map(|at| (id.to_string(), at)))
     })
+    .filter_map(|l| l.transpose())
     .collect()
 }
 
@@ -554,5 +578,25 @@ mod tests {
         assert_eq!(like(1, 2, 3, 25.5, 1, 1.5), "4bp-btn-bb", "BTN 4-bets SB");
         assert_eq!(like(0, 1, 0, 1.0, 2, 49.5), "limp-sb-bb", "nobody raised");
         assert!(LineTable::default().nearest(0, 2, 1, 2.5, 1, 17.7).is_none());
+    }
+
+    /// Every list in `data/` reads at its table, and the same line of two tables has two names
+    #[test]
+    fn a_table_has_its_list_and_names_its_lines() {
+        let table = |seats, stack, ante| Table { seats, stack, ante };
+        assert_eq!(table(6, 40.0, 0.0).name("srp-btn-bb"), "srp-btn-bb@40");
+        assert_eq!(table(9, 40.0, 1.0).name("srp-btn-bb"), "srp-btn-bb@40a1");
+        assert_eq!(table(9, 40.0, 1.0).list(), "data/lines-9max-ante.tsv");
+        for (seats, bet_3, bet_4) in [(6, "3bp-btn-bb", "4bp-btn-bb"), (2, "3bp", "4bp")] {
+            for stack in [20.0, 100.0] {
+                let t = table(seats, stack, 0.0);
+                let lines = read_lines(&std::fs::read_to_string(t.list()).unwrap(), &t).unwrap();
+                assert!(lines.iter().all(|(_, at)| at.pot > 1.5 && at.stack > 0.0), "{:?}", t);
+                let ids: std::collections::BTreeSet<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+                assert_eq!(ids.len(), lines.len(), "{:?}: every line has an id of its own", t);
+                assert!(ids.contains(bet_3) && ids.contains(bet_4) == (stack > 25.5), "{:?}: a 3-bet to 11 leaves chips to play with, a 4-bet to 25.5 needs 100bb", t);
+            }
+        }
+        assert!(read_lines("4bp\tR2.5-R9-R20.5", &table(2, 20.0, 0.0)).is_err(), "somebody still has to act");
     }
 }
