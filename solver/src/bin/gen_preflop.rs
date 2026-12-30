@@ -47,6 +47,13 @@ fn main() {
     // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
     // (docs/07 §3).  The data shipped before 3-4 used 4,000.
     let polish: u32 = arg(&args, "--polish", 32000);
+    // REFACTOR_PLAN 6-11: `--discount 1.5,3` forgets what was learned long ago (`Solver::discount`)
+    let discount: String = arg(&args, "--discount", String::new());
+    let discount = (!discount.is_empty()).then(|| {
+        let of = |x: Option<&str>| x.and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("--discount ALPHA,GAMMA, not {}", discount));
+        let mut parts = discount.split(',');
+        [of(parts.next()), of(parts.next())]
+    });
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
@@ -118,13 +125,15 @@ fn main() {
     let mut solver = tessera_solver::engine::Solver::new(&pf.game);
     solver.explore = explore;
     solver.lambda = lambda;
+    solver.discount = discount;
     // REFACTOR_PLAN 3-6: `--checkpoint FILE` saves the training state every `--checkpoint-every` iterations (and at the
     // switch to the polish) and resumes from FILE when it is there, so a long solve (9 seats: about 6 hours) survives a
     // restart. The solve is deterministic: a resumed run ends bit for bit where an uninterrupted one does (test in
     // engine.rs). The state is only taken for the same tree and settings (`note`).
     let checkpoint: String = arg(&args, "--checkpoint", String::new());
     let checkpoint_every: u32 = arg(&args, "--checkpoint-every", 500).max(1);
-    let note = format!("{} iters {} polish {} samples {} seed {} explore {} lambda {} {:?}", id, iters, polish, samples, seed, explore, lambda, cfg);
+    let faded = discount.map(|d| format!(" discount {:?}", d)).unwrap_or_default();
+    let note = format!("{} iters {} polish {} samples {} seed {} explore {} lambda {}{} {:?}", id, iters, polish, samples, seed, explore, lambda, faded, cfg);
     let (mut phase, mut done) = (0u32, 0u32);
     if !checkpoint.is_empty() && std::path::Path::new(&checkpoint).exists() {
         (phase, done) = solver.load_state(&checkpoint, &note).unwrap_or_else(|e| panic!("{}", e));
@@ -184,6 +193,8 @@ fn main() {
     let values = solver.root_values();
     let ev = solver.evaluate();
     println!("{}", report(&pf, &ev));
+    let (gaps, loss) = unsettled(&pf.game.prior, &ev);
+    println!("an action played in 30% and more of the cases is worth at most {:.3} / {:.3} / {:.3} bb less than the best one (nodes reached in 2% / 0.1% / 0.01% of the hands); all of it costs {:.5} bb per hand", gaps[0], gaps[1], gaps[2], loss);
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let path = args[i + 1].clone();
         let hands: Vec<String> = args[i + 2].split(',').map(|s| s.to_string()).collect();

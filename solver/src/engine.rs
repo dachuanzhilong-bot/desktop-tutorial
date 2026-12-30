@@ -71,7 +71,7 @@ pub struct Node {
     pub kind: Kind,
     /// chips each player has invested when the node is reached
     pub inv: [f32; MAXP],
-    /// the player whose bet / raise is being answered (display only)
+    /// the player whose bet / raise is being answered (for the display, and to tell the sizes of one raise)
     pub aggressor: Option<usize>,
     /// chips the house takes from the pot at this terminal (`rake::amount`); 0 at decision nodes and without rake
     pub rake: f32,
@@ -173,6 +173,8 @@ enum Mode {
 struct State {
     r: Vec<f32>,
     m: Vec<f32>,
+    /// `r` with all sizes of a raise taken for one: the range that takes value from a hand (`Crowd`; empty when no class has one)
+    seen: Vec<f32>,
 }
 
 /// Per decision node report produced by `Solver::evaluate`.
@@ -204,7 +206,36 @@ pub struct Solver<'g> {
     /// squeeze response is punishing".  Switch it off for the final averaging phase.
     pub explore: f32,
     pub lambda: f32,
+    /// `[alpha, gamma]`: before iteration `t` adds to them the regrets are multiplied by `t^alpha / (t^alpha + 1)`, and its strategy counts
+    /// `t^gamma` in the average.  What was learned long ago, or with the tremble on, is forgotten.  `None`: plain CFR+ (nothing, and `t`)
+    pub discount: Option<[f32; 2]>,
     qlast: Vec<Vec<f32>>,
+    /// the children of every decision that are sizes of one raise (none or at least two)
+    sizes: Vec<Vec<usize>>,
+}
+
+/// The children of every decision that raise to different sizes and can lead to a flop where the hands of a range take value from each other.
+/// The hands that raise to any of them count as one range there: a size that is hardly ever used has an odd range, and a hand that is not in it
+/// would be worth more for that alone (REFACTOR_PLAN 6-11)
+fn sizes(g: &Game) -> Vec<Vec<usize>> {
+    fn crowded(g: &Game, ni: usize, known: &mut [bool]) -> bool {
+        known[ni] = match &g.nodes[ni].kind {
+            Kind::Decision { children, .. } => children.iter().filter(|&&c| crowded(g, c, known)).count() > 0, // (all of them are looked at)
+            Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. } => g.classes[*class].crowd.is_some(),
+            _ => false,
+        };
+        known[ni]
+    }
+    let mut known = vec![false; g.nodes.len()];
+    crowded(g, 0, &mut known);
+    let raises = |n: &Node| match &n.kind {
+        Kind::Decision { player, children } => {
+            let to: Vec<usize> = (0..children.len()).filter(|&a| known[children[a]] && g.nodes[children[a]].aggressor == Some(*player)).collect();
+            if to.len() > 1 { to } else { Vec::new() }
+        }
+        _ => Vec::new(),
+    };
+    g.nodes.iter().map(raises).collect()
 }
 
 impl<'g> Solver<'g> {
@@ -223,7 +254,7 @@ impl<'g> Solver<'g> {
                 qlast.push(Vec::new());
             }
         }
-        Solver { g, regret, ssum, avg: Vec::new(), iters: 0, explore: 0.0, lambda: 4.0, qlast }
+        Solver { g, regret, ssum, avg: Vec::new(), iters: 0, explore: 0.0, lambda: 4.0, discount: None, qlast, sizes: sizes(g) }
     }
 
     /// Forget the strategy sums (keeps regrets) so the next phase averages from scratch.
@@ -322,7 +353,8 @@ impl<'g> Solver<'g> {
         for q in 0..n {
             matvec(&self.g.pm[q], &r[q * k..(q + 1) * k], k, &mut m[q * k..(q + 1) * k]);
         }
-        State { r, m }
+        let seen = if self.g.classes.iter().any(|c| c.crowd.is_some()) { r.clone() } else { Vec::new() };
+        State { r, m, seen }
     }
 
     pub fn iterate(&mut self) {
@@ -413,7 +445,7 @@ impl<'g> Solver<'g> {
     /// what an opponent expects to lose by it, by his own hand
     fn crowding(&self, q: usize, crowd: &Crowd, st: &State) -> [Vec<f32>; 2] {
         let (k, prior) = (self.g.k, &self.g.prior[q]);
-        let r = &st.r[q * k..(q + 1) * k];
+        let r = &st.seen[q * k..(q + 1) * k];
         let width = dot(prior, r);
         if width <= 0.0 {
             return [vec![0.0; k], vec![0.0; k]];
@@ -425,7 +457,7 @@ impl<'g> Solver<'g> {
         matvec(&crowd.alike, &p, k, &mut alike);
         let even = dot(&p, &own) / 3.0 + dot(&p, &alike) / 2.0;
         let more: Vec<f32> = own.iter().zip(&alike).map(|(o, a)| crowd.part * (even - o - a)).collect();
-        let met: Vec<f32> = r.iter().zip(&more).map(|(r, m)| r * m).collect();
+        let met: Vec<f32> = st.r[q * k..(q + 1) * k].iter().zip(&more).map(|(r, m)| r * m).collect();
         let mut lost = vec![0f32; k];
         matvec(&self.g.pm[q], &met, k, &mut lost);
         [more, lost]
@@ -636,6 +668,7 @@ impl<'g> Solver<'g> {
         }
         let old_r: Vec<f32> = st.r[p * k..(p + 1) * k].to_vec();
         let old_m: Vec<f32> = st.m[p * k..(p + 1) * k].to_vec();
+        let old_seen: Option<Vec<f32>> = st.seen.get(p * k..(p + 1) * k).map(|r| r.to_vec());
         let z: Vec<f32> = (0..k)
             .map(|h| (0..n).filter(|&q| q != p).map(|q| st.m[q * k + h]).product::<f32>())
             .collect();
@@ -645,6 +678,13 @@ impl<'g> Solver<'g> {
         for a in 0..na {
             for h in 0..k {
                 st.r[p * k + h] = old_r[h] * sigma[a * k + h];
+            }
+            if let Some(old) = &old_seen {
+                let sizes = &self.sizes[ni];
+                let one = if sizes.contains(&a) { sizes.as_slice() } else { &[a] };
+                for h in 0..k {
+                    st.seen[p * k + h] = old[h] * one.iter().map(|&b| sigma[b * k + h]).sum::<f32>();
+                }
             }
             matvec(&g.pm[p], &st.r[p * k..(p + 1) * k], k, &mut st.m[p * k..(p + 1) * k]);
             self.walk(children[a], st, &mut child_out, mode, ev);
@@ -659,6 +699,9 @@ impl<'g> Solver<'g> {
         }
         st.r[p * k..(p + 1) * k].copy_from_slice(&old_r);
         st.m[p * k..(p + 1) * k].copy_from_slice(&old_m);
+        if let Some(old) = &old_seen {
+            st.seen[p * k..(p + 1) * k].copy_from_slice(old);
+        }
 
         out[..n * k].copy_from_slice(&acc);
         let mut own = vec![0f32; k];
@@ -672,14 +715,18 @@ impl<'g> Solver<'g> {
 
         match mode {
             Mode::Train(t) => {
+                let (keep, counts) = match self.discount {
+                    None => (1.0, t),
+                    Some([alpha, gamma]) => (t.powf(alpha) / (t.powf(alpha) + 1.0), t.powf(gamma)),
+                };
                 for a in 0..na {
                     for h in 0..k {
                         let i = a * k + h;
                         if z[h] > 1e-9 {
                             self.qlast[ni][i] = child_p[i] / z[h];
                         }
-                        self.regret[ni][i] = (self.regret[ni][i] + child_p[i] - own[h]).max(0.0);
-                        self.ssum[ni][i] += t * old_r[h] * sigma[i];
+                        self.regret[ni][i] = (self.regret[ni][i] * keep + child_p[i] - own[h]).max(0.0);
+                        self.ssum[ni][i] += counts * old_r[h] * sigma[i];
                     }
                 }
             }
@@ -754,7 +801,7 @@ mod tests {
             matvec(&g.pm[q], &r[q * g.k..(q + 1) * g.k], g.k, &mut m[q * g.k..(q + 1) * g.k]);
         }
         let mut out = vec![0f32; r.len()];
-        Solver::new(g).terminal(0, &State { r, m }, &mut out);
+        Solver::new(g).terminal(0, &State { seen: r.clone(), r, m }, &mut out);
         out.as_chunks::<4>().0.to_vec()
     }
 
@@ -821,6 +868,50 @@ mod tests {
                 assert!((sum - dead).abs() < 1e-5, "{} players win {} of the {} dead chips", players, sum, dead);
             }
         }
+    }
+
+    /// Player 0 folds or raises to one of two sizes, player 1 calls: `one_showdown` twice behind a decision
+    fn two_sizes(crowd: Option<Crowd>) -> Game {
+        let mut g = one_showdown(2, crowd);
+        let inv = g.nodes[0].inv;
+        let flop = || (Kind::Showdown { x: 0, y: 1, class: 0 }, Some(0));
+        let nodes = [(Kind::Decision { player: 0, children: vec![1, 2, 3] }, None), (Kind::Fold { winner: 1 }, None), flop(), flop()];
+        g.nodes = nodes.into_iter().map(|(kind, aggressor)| Node { kind, inv, aggressor, rake: 0.0, dead: 2.0 }).collect();
+        g
+    }
+
+    /// REFACTOR_PLAN 6-11: a raise that nearly nobody makes to that size is not worth more because its range is odd: the hands that raise to
+    /// any size count as one range
+    #[test]
+    fn all_sizes_of_a_raise_are_one_range() {
+        let g = two_sizes(crowd(0.05, 0.3));
+        let mut s = Solver::new(&g);
+        // hands 0 and 1 raise to the first size, hand 2 to the second one, hand 3 folds
+        s.avg = vec![vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], vec![], vec![], vec![]];
+        let e = s.evaluate()[0].clone().unwrap();
+        let whole = won(&one_showdown(2, crowd(0.05, 0.3)), &[[1.0, 1.0, 1.0, 0.0], [1.0; 4]]);
+        for h in 0..4 {
+            assert!((e.ev[4 + h] - whole[0][h]).abs() < 1e-5 && (e.ev[8 + h] - whole[0][h]).abs() < 1e-5, "hand {}: {} and {}, not {}", h, e.ev[4 + h], e.ev[8 + h], whole[0][h]);
+        }
+    }
+
+    /// What the training did long ago fades with `discount`: a hand that begins with a large regret for the worse action turns to the better one
+    /// much sooner, and the strategy played on average with it
+    #[test]
+    fn old_regrets_fade_with_a_discount() {
+        let g = two_sizes(None);
+        let after = |discount: Option<[f32; 2]>| {
+            let mut s = Solver::new(&g);
+            s.discount = discount;
+            s.regret[0][0..4].fill(100.0); // for the fold, which is 5 to 9 chips worse
+            for _ in 0..60 {
+                s.iterate();
+            }
+            s.finalize_avg();
+            s.avg[0][0..4].iter().fold(0f32, |m, &f| m.max(f))
+        };
+        let (plain, faded) = (after(None), after(Some([1.5, 3.0])));
+        assert!(faded < 0.01 && plain > 10.0 * faded, "folds {} without, {} with", plain, faded);
     }
 
     /// regret matching one hand at a time: the definition

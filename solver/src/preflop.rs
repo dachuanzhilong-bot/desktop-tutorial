@@ -688,6 +688,30 @@ pub fn act_name(k: u8) -> &'static str {
     }
 }
 
+/// How far a solution is from an equilibrium of its own model: the most (bb) that an action played in 30% and more of the cases is worth less
+/// than the best one, over the nodes reached in 2%, 0.1% and 0.01% of the hands (web's solution.test.ts wants less than 0.05 and 0.15), and what
+/// all such choices together cost per hand
+pub fn unsettled(prior: &[Vec<f32>], ev: &[Option<NodeEval>]) -> ([f32; 3], f64) {
+    let (mut gaps, mut loss) = ([0f32; 3], 0f64);
+    for e in ev.iter().flatten() {
+        let k = e.weight.len();
+        let range: Vec<f32> = prior[e.player].iter().zip(&e.weight).map(|(p, w)| p * w).collect();
+        let width: f32 = range.iter().sum();
+        for h in (0..k).filter(|_| width > 0.0) {
+            let best = e.ev.iter().skip(h).step_by(k).fold(f32::MIN, |m, &v| m.max(v));
+            for (f, v) in e.freq.iter().skip(h).step_by(k).zip(e.ev.iter().skip(h).step_by(k)) {
+                loss += (e.reach * range[h] / width * f * (best - v)) as f64;
+                if *f >= 0.3 && e.weight[h] >= 0.05 {
+                    for (gap, _) in gaps.iter_mut().zip([0.02, 0.001, 0.0001]).filter(|(_, from)| e.reach >= *from) {
+                        *gap = gap.max(best - v);
+                    }
+                }
+            }
+        }
+    }
+    (gaps, loss)
+}
+
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
     // position keys (`find_key`) at the configured sizes (`f32` prints 3.0 as "3", like the position keys); a line the tree
     // does not have is left out.  Every table has the first-in lines; the lines after them are those of the last six seats
@@ -1234,6 +1258,26 @@ mod tests {
         assert_eq!(actor(&nine, "F-F-F-F-F-F-R2.5-F"), 8);
         // the 3-bet in position (HJ over a UTG open): 7.5, and 6
         assert_eq!(acts(&nine, "R2.5-F-F-F"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
+    }
+
+    /// The rule of solution.test.ts: an action played in 30% and more of the cases by a hand that is in the range is nearly the best one
+    #[test]
+    fn what_a_solution_still_loses_is_counted() {
+        let prior = vec![vec![0.25, 0.75]];
+        // hand 0 loses 0.2bb in half of the cases, hand 1 loses 1bb in one of ten: seldom enough not to be a mistake of the solution
+        let node = |reach: f32, weight: [f32; 2]| NodeEval {
+            reach,
+            weight: weight.to_vec(),
+            freq: vec![0.5, 0.1, 0.5, 0.9],
+            ev: vec![1.0, 0.0, 1.2, 1.0],
+            ..NodeEval::default()
+        };
+        let (gaps, loss) = unsettled(&prior, &[None, Some(node(0.01, [1.0, 1.0]))]);
+        assert_eq!(gaps.map(|g| (g * 1000.0).round()), [0.0, 200.0, 200.0]);
+        assert!((loss - 0.01 * (0.25 * 0.5 * 0.2 + 0.75 * 0.1 * 1.0)).abs() < 1e-8, "{}", loss);
+        // a hand that hardly ever gets there
+        let (gaps, _) = unsettled(&prior, &[Some(node(0.5, [0.04, 1.0]))]);
+        assert_eq!(gaps, [0.0; 3]);
     }
 
     /// REFACTOR_PLAN 3-6: a solve saved half way (`Solver::save_state`) and resumed in a new solver ends bit for bit where
