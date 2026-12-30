@@ -288,7 +288,7 @@ function Study({ store }: { store: SolutionStore }) {
         <ActionLegend actions={actions} />
         <span className="text-xs text-muted">{t("study.longPress")}</span>
       </div>
-      <ChartExport model={chart} fileName={chartFile} />
+      <ChartExport model={chart} ready={!!sol} fileName={chartFile} />
 
       </div>
       <div className="space-y-4 lg:sticky lg:top-[calc(1rem+var(--safe-t))]">

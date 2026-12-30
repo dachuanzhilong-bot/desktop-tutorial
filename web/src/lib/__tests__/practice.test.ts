@@ -105,11 +105,12 @@ describe("practice engine", () => {
     expect(Math.min(...reach(all))).toBeGreaterThanOrEqual(3e-4);
     expect(all.length).toBeGreaterThan(80);
     // a raise after a 4-bet: hardly any of them is that common
-    const rare = m.nodes.filter((n) => spotType(m, n.id) === "vs5bet" && n.actions.length > 1).map((n) => n.reach);
+    const rare = m.nodes.filter((n) => spotType(m, n.id) === "vs5bet" && n.actions.length > 1).map((n) => n.reach).sort((a, b) => b - a);
     expect(rare.filter((r) => r >= 3e-4).length).toBeLessThan(12);
     const asked = candidateNodes(m, { ...DEFAULT_FILTER, spots: ["vs5bet"] });
-    expect(asked.length).toBe(12);
-    expect(reach(asked).sort((a, b) => b - a)).toEqual(rare.sort((a, b) => b - a).slice(0, 12));
+    expect(asked.length).toBeGreaterThanOrEqual(12);
+    // (one that is just as common as the twelfth comes along)
+    expect(reach(asked).sort((a, b) => b - a)).toEqual(rare.filter((r) => r >= rare[11]));
   });
 
   it("at 40bb every question for the big blind facing an open has five options (what e2e/sizes.spec.ts relies on)", () => {

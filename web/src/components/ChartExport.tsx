@@ -12,9 +12,10 @@ const BTN = "inline-flex min-h-tap shrink-0 items-center gap-1.5 rounded-full bo
 /**
  * "Save as image" and "Print" for the preflop chart of Study (docs/17 G20). Both make the same PNG
  * (lib/study/chartImage.ts): saving shares it on a touch screen that can share files, else downloads it; printing puts
- * it on its own in a print-only element (globals.css `.print-chart`) and opens the print dialog.
+ * it on its own in a print-only element (globals.css `.print-chart`) and opens the print dialog. Until the chart is
+ * there (`ready`) neither can be tapped.
  */
-export function ChartExport({ model, fileName }: { model: () => ChartModel | null; fileName: string }) {
+export function ChartExport({ model, ready, fileName }: { model: () => ChartModel | null; ready: boolean; fileName: string }) {
   const { t } = useSettings();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -84,11 +85,11 @@ export function ChartExport({ model, fileName }: { model: () => ChartModel | nul
 
   return (
     <span className="inline-flex flex-wrap items-center gap-2">
-      <button type="button" data-testid="chart-image" disabled={busy} onClick={() => void save()} className={BTN}>
+      <button type="button" data-testid="chart-image" disabled={busy || !ready} onClick={() => void save()} className={BTN}>
         <span aria-hidden>⤓</span>
         {t("chart.image")}
       </button>
-      <button type="button" data-testid="chart-print" disabled={busy} onClick={() => void print()} className={BTN}>
+      <button type="button" data-testid="chart-print" disabled={busy || !ready} onClick={() => void print()} className={BTN}>
         <span aria-hidden>⎙</span>
         {t("chart.print")}
       </button>
