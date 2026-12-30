@@ -33,8 +33,15 @@ export function candidateNodes(m: Manifest, f: PracticeFilter): number[] {
   return out;
 }
 
+/** the decisions behind an open and a 3-bet, by manifest */
+const behind = new WeakMap<Manifest, Set<number>>();
+/** they come up often and nearly every hand folds: this much of them when no kind of situation is chosen */
+const BEHIND_WEIGHT = 0.25;
+
 export function pickNode(m: Manifest, nodes: number[], f: PracticeFilter, rnd: () => number): number {
-  const w = nodes.map((id) => Math.pow(m.nodes[id].reach, 1 - f.flatten));
+  let rare = behind.get(m);
+  if (!rare) behind.set(m, (rare = new Set(m.nodes.filter((n) => spotType(m, n.id) === "vs3betCold").map((n) => n.id))));
+  const w = nodes.map((id) => Math.pow(m.nodes[id].reach, 1 - f.flatten) * (!f.spots.length && rare.has(id) ? BEHIND_WEIGHT : 1));
   return nodes[weightedPick(w, rnd)];
 }
 

@@ -58,7 +58,9 @@ describe("public state replay", () => {
     expect(spotType(m, 0)).toBe("rfi");
     expect(spotType(m, walk(m, "FFFRF"))).toBe("vsOpen");
     expect(spotType(m, walk(m, "FFFFC"))).toBe("limp");
-    expect(spotType(m, walk(m, "RR"))).toBe("vs3bet");
+    // UTG opens, HJ 3-bets: CO has put nothing in; when all fold, UTG is the one that got 3-bet
+    expect(spotType(m, walk(m, "RR"))).toBe("vs3betCold");
+    expect(spotType(m, walk(m, "RRFFFF"))).toBe("vs3bet");
     const kinds = new Set(m.nodes.map((n) => spotType(m, n.id)));
     for (const k of ["rfi", "vsOpen", "vs3bet", "vs4bet", "limp", "squeeze"]) expect(kinds.has(k as SpotType), `spot type ${k}`).toBe(true);
   });
