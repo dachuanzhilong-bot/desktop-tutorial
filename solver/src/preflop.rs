@@ -162,6 +162,14 @@ pub struct Config {
     /// could be left with fold against the opener's jam over it, and the never-trained cold 4-bets (their reach falls
     /// to 0) made HJ and CO stop 3-betting at 100bb.  true = the tree before 3-4
     pub cold_play: bool,
+    /// REFACTOR_PLAN 6-11: a 4-bet out of position is this many times the 3-bet, one in position `four_bet_mult` times
+    pub four_bet_oop_mult: f32,
+    /// REFACTOR_PLAN 6-11: a player with less in the pot than the bet before a 3-bet (the blinds, the seats behind) may 4-bet over it,
+    /// not call it (`docs/07` §1).  Without it they only fold, and a 3-bet in position meets nobody but the opener.  So that nobody is
+    /// left with fold as the only answer to an all-in, which spoiled the solutions with cold play before 3-4: over a 4-bet the ones who
+    /// are in (they have opened, called or raised) may go all-in, and an all-in may be called by everybody while only the raiser is in,
+    /// and by the ones who are in as the third player too.
+    pub cold_four_bet: bool,
     pub real: Realization,
     /// rake in % of the pot of a hand that sees the flop (REFACTOR_PLAN 3-2, `rake.rs`); 0 = no rake
     pub rake_pct: f32,
@@ -216,6 +224,8 @@ impl Default for Config {
             shove_3bet_max: 45.0,
             three_bet_small: 0.8,
             cold_play: false,
+            four_bet_oop_mult: 2.3,
+            cold_four_bet: false,
             real: Realization::default(),
             rake_pct: 0.0,
             rake_cap: crate::rake::NO_CAP,
@@ -313,7 +323,8 @@ impl<'a> Builder<'a> {
                 let base = if ip { c.three_bet_ip_mult * st.cur } else { c.three_bet_ip_mult * st.cur + c.three_bet_oop_add };
                 base + st.callers as f32 * st.cur
             }
-            2 => c.four_bet_mult * st.cur,
+            2 if post_rank(p, self.n) > post_rank(st.last_raiser.unwrap(), self.n) => c.four_bet_mult * st.cur,
+            2 => c.four_bet_oop_mult * st.cur,
             _ => c.stack,
         };
         // the first raise is the configured size (2.3bb stays 2.3bb, REFACTOR_PLAN 5-13); the computed ones go to the half bb
@@ -359,7 +370,6 @@ impl<'a> Builder<'a> {
         live.sort_by_key(|&p| post_rank(p, n));
         let allin = st.cur >= self.cfg.stack - 1e-3;
         if allin {
-            assert_eq!(live.len(), 2);
             let id = *self.class_ids.entry(-1).or_insert_with(|| {
                 self.classes.push(ClassDef::AllIn);
                 self.classes.len() - 1
@@ -447,9 +457,14 @@ impl<'a> Builder<'a> {
         }
         // players already matched to the current bet (the raiser included)
         let matched = (0..n).filter(|&q| !st.folded[q] && (st.inv[q] - st.cur).abs() < 1e-4).count();
-        // from the 3-bet on, a player with less in than the bet before this raise only folds (no cold call or raise)
+        // from the 3-bet on, a player with less in than the bet before this raise does not call it, and raises it only with
+        // `cold_four_bet`: a 3-bet always, a 4-bet when he has put in more than a blind
         let cold = st.level >= 2 && !self.cfg.cold_play && st.inv[p] < st.prev - 1e-4;
-        let can_call = if cold {
+        let entered = st.inv[p] > 1.0 + 1e-4;
+        let cold_raise = self.cfg.cold_four_bet && (st.level == 2 || entered);
+        let can_call = if self.cfg.cold_four_bet && st.level >= 2 && st.cur >= self.cfg.stack - 1e-3 {
+            matched <= if entered { 2 } else { 1 } // an all-in
+        } else if cold {
             false
         } else if st.level == 0 {
             p == sb_seat(n) || p == bb_seat(n)
@@ -481,7 +496,7 @@ impl<'a> Builder<'a> {
             }
             acts.push((ActKind::Call, st.cur, n));
         }
-        let normal = if cold { None } else { self.raise_to(st, p) };
+        let normal = if cold && !cold_raise { None } else { self.raise_to(st, p) };
         // short stacks: a jam is a real option next to the normal raise (open-shove, re-shove over an open)
         let jam_too = st.cur < self.cfg.stack - 1e-3
             && ((st.level == 0 && self.cfg.stack <= self.cfg.open_jam_max) || (st.level == 1 && st.callers == 0 && self.cfg.stack <= self.cfg.shove_3bet_max))
@@ -1067,6 +1082,81 @@ mod tests {
         let old = build_preflop(&Config { stack: 40.0, three_bet_small: 0.0, cold_play: true, ..Config::default() }, &t);
         assert!(acts(&old, "R2.5-F-F-R7.5-F").contains(&(1, 7.5)));
         assert!(acts(&old, "R2.5-F-F-R7.5-F").iter().any(|a| a.0 >= 2));
+    }
+
+    /// REFACTOR_PLAN 6-11: a 4-bet out of position may have a size of its own (2.8 times the 3-bet), one in position keeps 2.3
+    #[test]
+    fn a_4_bet_out_of_position_has_its_own_size() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let raise = |p: &Preflop, key: &str| p.meta[find_key(p, key).unwrap_or_else(|| panic!("no node {}", key))].actions.last().copied();
+        let pf = build_preflop(&Config { four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        // CO against the button's 3-bets, the small blind against the big blind's: out of position
+        assert_eq!(raise(&pf, "F-F-R2.5-R7.5-F-F"), Some((2, 21.0)));
+        assert_eq!(raise(&pf, "F-F-R2.5-R6-F-F"), Some((2, 17.0)));
+        assert_eq!(raise(&pf, "F-F-F-F-R3-R9"), Some((2, 25.0)));
+        // the button against the blinds' 3-bets: in position
+        assert_eq!(raise(&pf, "F-F-F-R2.5-F-R11"), Some((2, 25.5)));
+        assert_eq!(raise(&pf, "F-F-F-R2.5-R9-F"), Some((2, 20.5)));
+        // the 5-bet is all-in as before, and at 40bb a 4-bet to 17 (more than 40% of the stack) is too
+        assert_eq!(raise(&pf, "F-F-R2.5-R7.5-F-F-R21"), Some((3, 100.0)));
+        let short = build_preflop(&Config { stack: 40.0, four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        assert_eq!(raise(&short, "F-F-R2.5-R6-F-F"), Some((3, 40.0)));
+        // without it both are 2.3 times the 3-bet
+        let plain = build_preflop(&Config::default(), &t);
+        assert_eq!(raise(&plain, "F-F-R2.5-R7.5-F-F"), Some((2, 17.5)));
+        assert_eq!(raise(&plain, "F-F-F-F-R3-R9"), Some((2, 20.5)));
+    }
+
+    /// REFACTOR_PLAN 6-11: with `cold_four_bet` the players who are not in the pot yet may 4-bet over a 3-bet (not call it), and
+    /// nobody is left with fold as the only answer to an all-in
+    #[test]
+    fn players_behind_may_4_bet() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let acts = |p: &Preflop, key: &str| p.meta[find_key(p, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        let (fold, jam) = ((0u8, 0.0f32), (3u8, 100.0f32));
+        // UTG opens, HJ 3-bets: the button (in position) 4-bets to 17.5, the big blind (out of position) to 21, nobody calls
+        assert_eq!(acts(&pf, "R2.5-R7.5-F"), vec![fold, (2, 17.5)]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F"), vec![fold, (2, 21.0)]);
+        // over the big blind's 4-bet the opener, whose 2.5 is less than the 3-bet, folds or goes all-in, the 3-bettor may call too
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21"), vec![fold, jam]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-F"), vec![fold, (1, 21.0), jam]);
+        // a player who has only a blind in folds to a 4-bet
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-R21"), vec![fold]);
+        // the opener's all-in: the 3-bettor may call it, and the big blind still may when he has (three players all-in)
+        let call = (1u8, 100.0f32);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-A100"), vec![fold, call]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-A100-C"), vec![fold, call]);
+        let end = |key: &str, a: usize| match &pf.game.nodes[find_key(&pf, key).unwrap()].kind {
+            Kind::Decision { children, .. } => children[a],
+            _ => panic!("no decision at {}", key),
+        };
+        let three = end("R2.5-R7.5-F-F-F-R21-A100-C", 1);
+        assert!(matches!(pf.game.nodes[three].kind, Kind::Showdown3 { p: [5, 0, 1], .. }), "the big blind, UTG and HJ");
+        assert_eq!(pf.term_type[three], 2, "all-in");
+        // at 20bb a 3-bet is all-in: a player behind may call it when nobody has, not as the third
+        let short = build_preflop(&Config { stack: 20.0, cold_four_bet: true, ..Config::default() }, &t);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-F"), vec![fold, (1, 20.0)]);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-F-C"), vec![fold, (1, 20.0)]);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-C"), vec![fold]);
+        // without it they only fold (`no_cold_play_of_a_3_bet`)
+        let plain = build_preflop(&Config::default(), &t);
+        assert_eq!(acts(&plain, "R2.5-R7.5-F"), vec![fold]);
+    }
+
+    /// REFACTOR_PLAN 6-11: the lines whose flops are measured are lines of the tree the solutions are made with
+    #[test]
+    fn every_measured_line_is_in_the_tree() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        for (seats, lines) in [(6, include_str!("../data/lines-6max.tsv")), (2, include_str!("../data/lines-2max.tsv"))] {
+            let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..Config::for_seats(seats) }, &t);
+            for line in lines.lines().filter(|l| !l.starts_with('#')) {
+                let (id, path) = line.split_once('\t').unwrap();
+                let (before, last) = path.rsplit_once('-').unwrap();
+                let node = find_key(&pf, before).unwrap_or_else(|| panic!("{}: no {} with {} seats", id, before, seats));
+                assert!(pf.meta[node].actions.iter().any(|&(k, to)| crate::solution_io::key_token_matches(k, to, last)), "{}: no {} after {}", id, last, before);
+            }
+        }
     }
 
     /// Equity tables in which every pair of classes can meet with its full combo count (so the blocker matrix is the

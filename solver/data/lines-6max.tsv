@@ -26,10 +26,10 @@ iso-sb-bb	F-F-F-F-C-R4-C
 3bp-sb-bb7	F-F-F-F-R3-R7-C
 4bp-btn-bb	F-F-F-R2.5-F-R11-R25.5-C
 4bp-btn-sb	F-F-F-R2.5-R11-F-R25.5-C
-4bp-co-btn	F-F-R2.5-R7.5-F-F-R17.5-C
-4bp-sb-bb	F-F-F-F-R3-R9-R20.5-C
-4bp-utg-btn	R2.5-F-F-R7.5-F-F-R17.5-C
-4bp-co-btn6	F-F-R2.5-R6-F-F-R14-C
+4bp-co-btn	F-F-R2.5-R7.5-F-F-R21-C
+4bp-sb-bb	F-F-F-F-R3-R9-R25-C
+4bp-utg-btn	R2.5-F-F-R7.5-F-F-R21-C
+4bp-co-btn6	F-F-R2.5-R6-F-F-R17-C
 3bp-utg-sb	R2.5-F-F-F-R11-F-C
 3bp-utg-sb9	R2.5-F-F-F-R9-F-C
 3bp-co-sb9	F-F-R2.5-F-R9-F-C
@@ -38,4 +38,4 @@ iso-sb-bb	F-F-F-F-C-R4-C
 3bp-limp-sb-bb	F-F-F-F-C-R4-R15.5-C
 3bp-limp-sb-bb12	F-F-F-F-C-R4-R12.5-C
 4bp-btn-sb9	F-F-F-R2.5-R9-F-R20.5-C
-4bp-utg-btn6	R2.5-F-F-R6-F-F-R14-C
+4bp-utg-btn6	R2.5-F-F-R6-F-F-R17-C

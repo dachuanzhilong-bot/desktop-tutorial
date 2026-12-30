@@ -12,6 +12,8 @@
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
 //!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
+//!   cargo run --release --bin gen_preflop -- --lines TABLE --cold-four-bet --four-bet-oop 2.8 --discount 1.5,3   (REFACTOR_PLAN 6-11: a
+//!                                          flop is worth what was measured, players behind may 4-bet, a 4-bet out of position is bigger)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -75,6 +77,9 @@ fn main() {
     // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
     cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
     cfg.cold_play = args.iter().any(|x| x == "--cold-play");
+    // REFACTOR_PLAN 6-11: the size of a 4-bet out of position (times the 3-bet; default 2.3 as in position), and 4-bets by players behind
+    cfg.four_bet_oop_mult = arg(&args, "--four-bet-oop", cfg.four_bet_oop_mult);
+    cfg.cold_four_bet = args.iter().any(|x| x == "--cold-four-bet");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = cfg.solution_id();
