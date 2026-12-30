@@ -76,6 +76,13 @@ const MORE_SIZES: [[(f64, f64); 6]; 2] = [
 ];
 const DEEP: f32 = 10.0;
 
+/// Three players are solved on 8 turn and 6 river cards.  Whoever knows which cards can come plays weak hands too well: strong hands get less than on
+/// all cards and weak ones more, and so do strong and weak ranges.  Added to the share, by the share; and to all hands of a range that much of what it
+/// gets above a third of the pot (from 40 flops of 5 lines, 20 to 100bb deep, solved with 24 x 16 cards as well, times 1.3 for all 49 x 48: with two
+/// players that is what is left of the difference)
+const FEW_CARDS: [(f64, f64); 7] = [(0.0, -0.0505), (0.15, -0.0851), (0.35, -0.1017), (0.7, -0.0069), (1.1, 0.0111), (1.6, 0.0889), (2.4, 0.1441)];
+const FEW_CARDS_LEAD: f64 = 0.112;
+
 fn between(points: &[(f64, f64)], x: f64) -> f64 {
     let i = points.iter().position(|p| x < p.0).unwrap_or(points.len());
     match i {
@@ -108,7 +115,9 @@ pub fn finished(text: &str, head: &str) -> Option<(String, Vec<(String, String)>
 
 /// The measurements in `text` (the output of `measure_lines`), made on the ranges of `sol`; `lines` says what the ids stand for.
 pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: u32) -> Result<Vec<Measured>, String> {
-    let plan_tree = text.lines().take_while(|l| l.starts_with('#')).any(|l| l.contains("tree plan"));
+    let told = |what: &str| text.lines().take_while(|l| l.starts_with('#')).any(|l| l.contains(what));
+    let plan_tree = told("tree plan");
+    let few_cards = told("three players 8x6x");
     let mut rows = text.lines().filter(|l| !l.starts_with('#')).map(|l| l.split('\t').collect::<Vec<_>>());
     let head = rows.next().ok_or("no line")?;
     let at = |name: &str| head.iter().position(|h| *h == name);
@@ -171,8 +180,13 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
         if !plan_tree && m.ranges.len() == 2 && m.at.stack / m.at.pot > DEEP {
             (share, best) = (share + between(&MORE_SIZES[p], share), best + between(&MORE_SIZES[p], best));
         }
+        let mut lead = 0.0;
+        if few_cards && m.ranges.len() == 3 {
+            lead = FEW_CARDS_LEAD * (share - 1.0 / 3.0);
+            (share, best) = (share + between(&FEW_CARDS, share), best + between(&FEW_CARDS, best));
+        }
         let s = &mut shift[l][p][f];
-        (s[0], s[1]) = (s[0] + w, s[1] + w * (best - share));
+        (s[0], s[1]) = (s[0] + w, s[1] + w * (best - share - lead));
         let mut plays = [0.0; 17];
         for (x, &i) in plays.iter_mut().zip(&marks) {
             *x = number(i)?;
@@ -277,7 +291,7 @@ struct Side {
 }
 
 fn part(at: &AtTheFlop) -> f64 {
-    crowd(at.stack / at.pot, at.seats.len()) as f64
+    crowd(at.stack / at.pot) as f64
 }
 
 /// The hands of every player of a measured line; what their ranges get above their equities adds up to 0 on every flop (three players: nearly, the
@@ -859,6 +873,34 @@ mod tests {
         assert!(read(&text, &sol, &[], 3).is_err(), "a line nobody named");
         assert!(read(&text.replace("\tequity\tall_w", "\tequity\tall"), &sol, &lines, 3).is_err(), "a missing column");
         assert!(read(&text.replace("\t0.62\t", "\tx\t"), &sol, &lines, 3).is_err(), "no number");
+    }
+
+    /// three players are solved on so few turn and river cards that weak hands and weak ranges know too well what can come
+    #[test]
+    fn a_small_sample_of_cards_is_corrected() {
+        let a = |kind: u8, to: f32, child: i32| crate::solution_io::PfAction { kind, to, child };
+        let n = |actor: u8, actions: Vec<crate::solution_io::PfAction>| crate::solution_io::PfNode { actor, reach: 1.0, chunk: 0, actions };
+        // the button raises, both blinds call: everybody goes on with every hand
+        let nodes = vec![n(0, vec![a(0, 0.0, -1), a(2, 2.5, 1)]), n(1, vec![a(0, 0.0, -1), a(1, 2.5, 2)]), n(2, vec![a(0, 0.0, -1), a(1, 2.5, -1)])];
+        let data = || crate::solution_io::PfData { na: 2, weight: vec![1.0; K], freq: (0..2 * K).map(|i| (i / K) as f32).collect(), ev: vec![0.0; 2 * K] };
+        let sol = PfSolution { nodes, data: vec![(0..3).map(|i| (i, data())).collect()] };
+        let lines = vec![("trio".to_string(), at_the_flop("R2.5-C-C", 3, 100.0, 0.0).unwrap())];
+        // every player has a weak hand (class 0), a middling one (1) and a strong one (2); the three get 16%, 30% and 54% of the pot
+        let shares = [[0.0, 0.1, 0.38], [0.05, 0.25, 0.6], [0.1, 0.32, 1.2]];
+        let row = |p: usize, c: usize| format!("trio\tAs7d2c\t{}\t{}\tx\t3\t1\t{}\t0.3\t1\t{}\t0.3{}", ["OOP", "MID", "IP"][p], c, shares[p][c], shares[p][c], "\t0".repeat(16));
+        let rows: Vec<String> = (0..3).flat_map(|p| (0..3).map(move |c| (p, c))).map(|(p, c)| row(p, c)).collect();
+        let head = |tree: &str| format!("# tree {}\nline\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}", tree, PARTS[..16].join("\t"));
+        // (what each hand of each player gets more than was measured)
+        let more = |tree: &str| -> Vec<Vec<f64>> {
+            let m = read(&format!("{}\n{}\n", head(tree), rows.join("\n")), &sol, &lines, 0).unwrap().remove(0);
+            m.hands.iter().zip(&shares).map(|(hands, s)| hands.iter().map(|h| h.more + 0.3 - s[h.class]).collect()).collect()
+        };
+        let got = more("0.5/0.75/0.75, three players 8x6x45");
+        assert!(got[2][2] > 0.02, "a strong hand gets more than was measured: {:?}", got);
+        assert!(got.iter().zip(&shares).all(|(x, s)| (0..3).all(|c| s[c] > 0.5 || x[c] < -0.02)), "weak hands get less: {:?}", got);
+        assert!(got[2][0] - got[0][1] > 0.03, "the same share is worth more in the strong range (54%) than in the weak one (16%): {:?}", got);
+        // a larger sample is taken as it is
+        assert!(more("0.5/0.75/0.75, three players 24x16x45").iter().flatten().all(|x| x.abs() < 1e-9));
     }
 
     #[test]

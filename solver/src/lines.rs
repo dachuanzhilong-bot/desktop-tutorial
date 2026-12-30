@@ -277,9 +277,10 @@ pub struct LineValues {
 }
 
 /// How much of what the hands of a range take from each other there is in a pot (0 to 1).  With less than three pots behind there is less to win from
-/// an opponent whose answers do not fit the hand (4-bet pots, at 1.5 to 2.3, showed 0.6 of the others')
-pub fn crowd(spr: f32, players: usize) -> f32 {
-    (spr / 3.0).min(1.0) * if players == 3 { 2.0 / 3.0 } else { 1.0 }
+/// an opponent whose answers do not fit the hand (4-bet pots, at 1.5 to 2.3, showed 0.6 of the others').  The same with three players: some hands of a
+/// range made rare on the same 24 flops, those that were left gained 1.2 to 1.4 times as much of the pot as with two
+pub fn crowd(spr: f32) -> f32 {
+    (spr / 3.0).min(1.0)
 }
 
 /// The lines that were measured; a line that was not takes the values of the one most like it (`nearest`).
@@ -300,8 +301,8 @@ impl LineTable {
     }
 
     /// `crowd` in 64ths, if there is anything to take
-    pub fn crowded_at(&self, spr: f32, players: usize) -> i32 {
-        if self.crowded() { (64.0 * crowd(spr, players)).round() as i32 } else { 0 }
+    pub fn crowded_at(&self, spr: f32) -> i32 {
+        if self.crowded() { (64.0 * crowd(spr)).round() as i32 } else { 0 }
     }
 
     /// The measured line most like this one, with as many players: the same aggressor and number of raises first, then the seats and the depth.

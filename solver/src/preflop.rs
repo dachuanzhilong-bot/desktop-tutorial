@@ -421,7 +421,7 @@ impl<'a> Builder<'a> {
                 None => panic!("no measured line"),
             };
             let q = (64.0 * self.cfg.real.k(spr) / self.cfg.real.k(spr0)).round() as i32;
-            let r = lines.crowded_at(spr, live.len());
+            let r = lines.crowded_at(spr);
             let id = *self.line_ids.entry((at, q, r, trio)).or_insert_with(|| {
                 self.classes.push(ClassDef::Line { at, q, r, trio });
                 self.classes.len() - 1
@@ -1973,6 +1973,24 @@ mod tests {
                 near(&format!("what node {} is worth", i), &a.ev, &b.ev);
             }
         }
+    }
+
+    /// the hands of a range take as much from each other when two others see the flop as when one does
+    #[test]
+    fn a_range_is_as_crowded_in_a_pot_of_three() {
+        let mut lines = (*some_lines()).clone();
+        lines.own = 0.02;
+        let mut cfg = Config { seats: 3, ..Config::default() };
+        cfg.real.lines = Some(Arc::new(lines));
+        let pf = build_preflop(&cfg, &toy_tables());
+        // BB calls the open of BTN, and SB has folded or called
+        let crowd = |key: &str| {
+            let Kind::Decision { children, .. } = &pf.game.nodes[find_key(&pf, key).unwrap()].kind else { panic!("{} is no decision", key) };
+            let (Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. }) = pf.game.nodes[children[1]].kind else { panic!("the call after {} sees no flop", key) };
+            let Class::Added { crowd, .. } = pf.game.classes[class] else { panic!("not a measured line") };
+            crowd
+        };
+        assert_eq!((crowd("R2.5-F"), crowd("R2.5-C")), (1.0, 1.0));
     }
 
     /// a solution's manifest says where the value of a flop comes from: the numbers of the hand-made model, or the table of measured lines
