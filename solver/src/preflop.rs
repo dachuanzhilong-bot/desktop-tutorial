@@ -8,8 +8,9 @@
 //!     (EQR) function of position, hand shape and stack-to-pot ratio.
 use crate::cards::*;
 use crate::engine::*;
-use crate::eqr::{Aggr, EqrTable, LineTable};
+use crate::eqr::{Aggr, EqrTable};
 use crate::equity::EquityTables;
+use crate::lines::LineTable;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -246,7 +247,7 @@ enum ClassDef {
     /// realisation has no table (the aggressor does not matter then, one class per SPR bucket as before)
     Flop { kq: i32, kind: u8 },
     /// REFACTOR_PLAN 6-11: the values of measured lines (`Realization::lines`), averaged if there are two (a three-way pot),
-    /// `q` / 64 times; `r` / 64 of the table's `rare`
+    /// `q` / 64 times; `r` / 64 of what the hands of a range take from each other (`LineTable::crowded_at`)
     Line { at: [usize; 2], q: i32, r: i32 },
 }
 
@@ -388,7 +389,7 @@ impl<'a> Builder<'a> {
                 ([i, j], s)
             };
             let q = (64.0 * self.cfg.real.k(spr) / self.cfg.real.k(spr0)).round() as i32;
-            let r = if lines.rare > 0.0 { (64.0 * lines.rare_at(spr) / lines.rare).round() as i32 } else { 0 };
+            let r = lines.crowded_at(spr);
             let id = *self.line_ids.entry((at, q, r)).or_insert_with(|| {
                 self.classes.push(ClassDef::Line { at, q, r });
                 self.classes.len() - 1
@@ -555,6 +556,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
     let prior: Vec<f32> = (0..k).map(|c| class_count(c) as f32 / 1326.0).collect();
     let pm = build_pm(k, &compat, &prior);
 
+    let alike = Arc::new(cfg.real.lines.as_ref().filter(|l| l.crowded()).map(|l| crate::lines::alike(&l.alike)).unwrap_or_default());
     let mut classes = Vec::new();
     for def in &b.classes {
         match *def {
@@ -563,7 +565,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                 for i in 0..k * k {
                     m[i] = pm[i] * t.eq[i];
                 }
-                classes.push(Class { a: m.clone(), b: m, rare: 0.0 });
+                classes.push(Class { a: m.clone(), b: m, crowd: None });
             }
             ClassDef::Line { at, q, r } => {
                 let lines = cfg.real.lines.as_ref().expect("a line without a table");
@@ -576,7 +578,8 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                         mb[c * k + a] = pm[c * k + a] * (1.0 - s);
                     }
                 }
-                classes.push(Class { a: ma, b: mb, rare: lines.rare * r as f32 / 64.0 });
+                let crowd = (r > 0).then(|| Crowd { own: lines.own, alike: alike.clone(), part: r as f32 / 64.0 });
+                classes.push(Class { a: ma, b: mb, crowd });
             }
             ClassDef::Flop { kq, kind } => {
                 let kk = kq as f32 / 32.0;
@@ -601,7 +604,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                         mb[c * k + a] = pm[c * k + a] * (1.0 - s); // rows = OOP, cols = IP
                     }
                 }
-                classes.push(Class { a: ma, b: mb, rare: 0.0 });
+                classes.push(Class { a: ma, b: mb, crowd: None });
             }
         }
     }
@@ -1570,7 +1573,7 @@ mod tests {
     /// a table of measured lines (REFACTOR_PLAN 6-11): the caller out of position gets less, the raiser in position more, and the
     /// strong classes (low numbers) more of both
     fn some_lines() -> Arc<LineTable> {
-        let line = |id: &str, oop, ip, level, bet, kind, spr, less: f32| crate::eqr::LineValues {
+        let line = |id: &str, oop, ip, level, bet, kind, spr, less: f32| crate::lines::LineValues {
             id: id.into(),
             oop,
             ip,
@@ -1586,7 +1589,7 @@ mod tests {
             line("3bp-btn-bb", 0, 2, 2, 11.0, 0, 89.0 / 22.5, 0.0),
             line("limp-sb-bb", 1, 0, 0, 1.0, 2, 99.0 / 2.0, 0.01),
         ];
-        Arc::new(LineTable { lines, rare: 0.0, note: String::new() })
+        Arc::new(LineTable { lines, own: 0.0, alike: [0.0; 17], note: String::new() })
     }
 
     /// REFACTOR_PLAN 6-11: a pot that sees a flop is shared as its line says (the equity, moved by what the two classes are worth), a

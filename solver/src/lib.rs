@@ -16,6 +16,7 @@
 //! * `symbols` – its symbols in as few bits as their shares allow
 //! * `rake`    – the rake of a pot: x% of it, at most y bb, none without a flop (REFACTOR_PLAN 3-2)
 //! * `scenarios` – the postflop scenarios: their preflop lines (position keys), pot and stack
+//! * `lines`   – what a flop is worth to every hand class, one pre-flop line at a time (REFACTOR_PLAN 6-11)
 //! * `icm`     – ICM push/fold for up to nine players
 //! * `games`   – tiny reference games (Kuhn, clairvoyant half street, push/fold)
 // The numerical kernels walk several parallel arrays (hands x actions) with one index;
@@ -34,6 +35,7 @@ pub mod ffi;
 pub mod games;
 pub mod half;
 pub mod icm;
+pub mod lines;
 pub mod measure;
 pub mod packed;
 pub mod postflop;

@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 use tessera_solver::allcards::{checked_exploitability, run_until, Looks};
 use tessera_solver::cards::{class_name, class_of};
+use tessera_solver::lines::{alike, mean_parts, parts, PARTS};
 use tessera_solver::postflop::*;
 use tessera_solver::scenarios::{class_range, expand};
 use tessera_solver::solution_io;
@@ -25,96 +26,29 @@ fn cards(s: &str) -> Vec<u8> {
     b.chunks(2).map(|c| (b"23456789TJQKA".iter().position(|&x| x == c[0]).unwrap() as u8) * 4 + b"cdhs".iter().position(|&x| x == c[1]).unwrap() as u8).collect()
 }
 
-/// What a hand is on the flop, as yes / no marks: what it plays for differs from its equity in the same way on every flop
-const MARKS: [&str; 16] = ["nuts", "set", "two_pair", "overpair", "top_good", "top_weak", "second", "weak_pair", "ace_high", "two_over", "flush_draw", "nut_draw", "back_flush", "open_ended", "gutshot", "back_straight"];
-
-fn marks(hand: (u8, u8), board: &[u8]) -> [bool; 16] {
-    let (r, s) = (|c: u8| (c >> 2) as usize, |c: u8| (c & 3) as usize);
-    let mut m = [false; 16];
-    let (hi, lo) = (r(hand.0).max(r(hand.1)), r(hand.0).min(r(hand.1)));
-    let mut b: Vec<usize> = board.iter().map(|&c| r(c)).collect();
-    b.sort_unstable_by(|x, y| y.cmp(x));
-    let mut count = [0usize; 13];
-    for &x in b.iter().chain(&[hi, lo]) {
-        count[x] += 1;
-    }
-    let suits = |k: usize| board.iter().filter(|&&c| s(c) == k).count();
-    let own = |k: usize| (s(hand.0) == k) as usize + (s(hand.1) == k) as usize;
-    let flush = (0..4).any(|k| own(k) > 0 && suits(k) + own(k) >= 5);
-    // the ranks held (bit 0 = the ace played low), with and without the hole cards
-    let bits = |v: &[usize]| v.iter().fold(0u32, |x, &r| x | 1 << (r + 1) | (r == 12) as u32);
-    let (all, alone) = (bits(&[b[0], b[1], b[2], hi, lo]), bits(&b));
-    let straight = |x: u32| (0..10).any(|i| x >> i & 31 == 31);
-    let three = count[hi].max(count[lo]) >= 3;
-    let paired_board = b[0] == b[1] || b[1] == b[2];
-    let full = three && (hi != lo && count[hi] >= 2 && count[lo] >= 2 || hi == lo && paired_board && count[hi] == 3 || count[hi].max(count[lo]) == 4);
-    if flush || full || straight(all) {
-        m[0] = true;
-        return m;
-    }
-    if three {
-        m[1] = true;
-    } else if hi != lo && count[hi] == 2 && count[lo] == 2 {
-        m[2] = true;
-    } else if hi == lo {
-        m[if hi > b[0] { 3 } else if hi > b[1] { 6 } else { 7 }] = true;
-    } else if count[hi] == 2 || count[lo] == 2 {
-        let (pair, kicker) = if count[hi] == 2 { (hi, lo) } else { (lo, hi) };
-        let good = kicker >= 10 || (pair == 12 && kicker >= 9);
-        m[if pair == b[0] { if good { 4 } else { 5 } } else if pair == b[1] { 6 } else { 7 }] = true;
-    } else {
-        m[8] = hi == 12;
-        m[9] = lo > b[0];
-    }
-    if let Some(k) = (0..4).find(|&k| own(k) > 0 && suits(k) + own(k) == 4) {
-        m[10] = true;
-        // the best card of the suit that is not on the board
-        let best = (0..13).rev().find(|&x| !board.contains(&((x * 4 + k) as u8))).unwrap();
-        m[11] = [hand.0, hand.1].iter().any(|&c| s(c) == k && r(c) == best);
-    } else if (0..4).any(|k| own(k) == 2 && suits(k) == 1) {
-        m[12] = true;
-    }
-    // the ranks that make a straight with the hole cards (and not on the board alone)
-    let outs = (0..13).filter(|&x| straight(all | bits(&[x])) && !straight(alone | bits(&[x]))).count();
-    if outs >= 2 {
-        m[13] = true;
-    } else if outs == 1 {
-        m[14] = true;
-    } else if !(hi == lo) && (0..10).any(|i| (all >> i & 31).count_ones() == 3 && (all & !alone) >> i & 31 != 0 && ((all & !alone) >> i & 31).count_ones() >= 2) {
-        m[15] = true;
-    }
-    m
-}
-
-/// `--population FILE`: per class, the mean of the marks over all 22,100 flops
+/// `--population FILE`: per class, how often it plays each part, over all 22,100 flops
 fn population(path: &str) {
-    let mut acc = vec![[0f64; 17]; 169];
-    for a in 0..52u8 {
-        for b in a + 1..52 {
-            for c in b + 1..52 {
-                let board = [a, b, c];
-                for h in 0..NC {
-                    let (x, y) = ct().cards[h];
-                    if board.contains(&x) || board.contains(&y) {
-                        continue;
-                    }
-                    let k = &mut acc[class_of(x, y)];
-                    k[16] += 1.0;
-                    marks((x, y), &board).iter().zip(k.iter_mut()).for_each(|(&m, t)| *t += m as u8 as f64);
-                }
-            }
-        }
-    }
-    let mut text = format!("class\tname\t{}\n", MARKS.join("\t"));
-    for (c, k) in acc.iter().enumerate() {
-        text.push_str(&format!("{}\t{}\t{}\n", c, class_name(c), (0..16).map(|i| format!("{:.6}", k[i] / k[16])).collect::<Vec<_>>().join("\t")));
+    let mut text = format!("class\tname\t{}\n", PARTS.join("\t"));
+    for (c, k) in mean_parts().iter().enumerate() {
+        text.push_str(&format!("{}\t{}\t{}\n", c, class_name(c), k.map(|x| format!("{:.6}", x)).join("\t")));
     }
     std::fs::write(path, text).unwrap();
 }
 
+/// `--alike FILE`: per part, how often two classes play it on the same flop (17 times 169 x 169 numbers, `f32`, little-endian)
+fn alike_by_part(path: &str) {
+    let mut bytes = Vec::new();
+    for part in 0..17 {
+        let mut weights = [0f32; 17];
+        weights[part] = 1.0;
+        alike(&weights).iter().for_each(|x| bytes.extend_from_slice(&x.to_le_bytes()));
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
 /// `--from-tsp1 DIR --only a,b`: the same table from solved flop files (`gen_postflop`), for the hands of their ranges
 fn from_files(dir: &str, only: &str, out: &str) {
-    let mut text = format!("line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}\n", MARKS.join("\t"));
+    let mut text = format!("line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}\n", PARTS.join("\t"));
     for id in only.split(',') {
         for n in 0.. {
             let Ok(bytes) = std::fs::read(format!("{}/{}/{}.bin", dir, id, n)) else { break };
@@ -124,7 +58,7 @@ fn from_files(dir: &str, only: &str, out: &str) {
             for p in 0..2 {
                 let other = tessera_solver::eqr::compat_mass(&v.hands[1 - p].w);
                 let hands = &v.hands[p];
-                let mut acc = vec![[0f64; 20]; 169];
+                let mut acc = vec![[0f64; 21]; 169];
                 for h in 0..NC {
                     if hands.w[h] <= 0.0 {
                         continue;
@@ -136,11 +70,11 @@ fn from_files(dir: &str, only: &str, out: &str) {
                     x[1] += w;
                     x[2] += w * hands.s[h] as f64;
                     x[3] += w * hands.e[h] as f64;
-                    marks((a, b), &v.board).iter().enumerate().for_each(|(i, &k)| x[4 + i] += w * k as u8 as f64);
+                    parts((a, b), &v.board).iter().enumerate().for_each(|(i, &k)| x[4 + i] += w * k as u8 as f64);
                 }
                 for (c, x) in acc.iter().enumerate().filter(|(_, x)| x[1] > 0.0) {
                     let (s, e) = (x[2] / x[1], x[3] / x[1]);
-                    let m = (0..16).map(|i| format!("{:.4}", x[4 + i] / x[1])).collect::<Vec<_>>().join("\t");
+                    let m = (0..17).map(|i| format!("{:.4}", x[4 + i] / x[1])).collect::<Vec<_>>().join("\t");
                     text.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.5}\t{:.5}\t{:.4}\t{:.5}\t{:.5}\t{}\n", id, name, if p == 0 { "OOP" } else { "IP" }, c, class_name(c), x[0], x[1], s, e, x[1], s, e, m));
                 }
             }
@@ -167,6 +101,10 @@ fn main() {
     let pop: String = arg(&args, "--population", String::new());
     if !pop.is_empty() {
         return population(&pop);
+    }
+    let same: String = arg(&args, "--alike", String::new());
+    if !same.is_empty() {
+        return alike_by_part(&same);
     }
     let files: String = arg(&args, "--from-tsp1", String::new());
     if !files.is_empty() {
@@ -214,7 +152,7 @@ fn main() {
     let solve_threads: usize = arg(&args, "--solve-threads", 4);
     let out: String = arg(&args, "--out", String::new());
     let mut file = std::fs::File::create(&out).unwrap_or_else(|e| panic!("{}: {}", out, e));
-    writeln!(file, "line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}", MARKS.join("\t")).unwrap();
+    writeln!(file, "line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}", PARTS.join("\t")).unwrap();
     let file = Mutex::new(file);
     let tasks: Vec<(usize, usize)> = (0..lines.len()).flat_map(|l| (0..flops.len()).map(move |f| (l, f))).collect();
     let next = AtomicUsize::new(0);
@@ -243,7 +181,7 @@ fn main() {
                 for p in 0..2 {
                     let [best, mass, eq] = solver.values_of_every_hand(p);
                     // per class: combos in the range, and the sums of W, W s, W e in the range and over every combo
-                    let mut acc = vec![[0f64; 23]; 169];
+                    let mut acc = vec![[0f64; 24]; 169];
                     for h in 0..NC {
                         if blocked(mask_of(board), h) {
                             continue;
@@ -258,13 +196,13 @@ fn main() {
                         x[4] += m;
                         x[5] += m * best[h] as f64 / pot as f64;
                         x[6] += m * eq[h] as f64;
-                        marks((a, b), board).iter().enumerate().for_each(|(i, &k)| x[7 + i] += m * k as u8 as f64);
+                        parts((a, b), board).iter().enumerate().for_each(|(i, &k)| x[7 + i] += m * k as u8 as f64);
                     }
                     for (c, x) in acc.iter().enumerate() {
                         let of = |s: f64, w: f64| if w > 0.0 { s / w } else { 0.0 };
                         text.push_str(&format!(
                             "{}\t{}\t{}\t{}\t{}\t{:.4}\t{:.4}\t{:.5}\t{:.5}\t{:.4}\t{:.5}\t{:.5}\t{}\n",
-                            l.id, name, if p == 0 { "OOP" } else { "IP" }, c, class_name(c), x[0], x[1], of(x[2], x[1]), of(x[3], x[1]), x[4], of(x[5], x[4]), of(x[6], x[4]), (0..16).map(|i| format!("{:.4}", of(x[7 + i], x[4]))).collect::<Vec<_>>().join("\t")
+                            l.id, name, if p == 0 { "OOP" } else { "IP" }, c, class_name(c), x[0], x[1], of(x[2], x[1]), of(x[3], x[1]), x[4], of(x[5], x[4]), of(x[6], x[4]), (0..17).map(|i| format!("{:.4}", of(x[7 + i], x[4]))).collect::<Vec<_>>().join("\t")
                         ));
                     }
                 }
@@ -275,54 +213,4 @@ fn main() {
             });
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// the marks of a hand, by name
-    fn of(hand: &str, board: &str) -> Vec<&'static str> {
-        let h = cards(hand);
-        marks((h[0].min(h[1]), h[0].max(h[1])), &cards(board)).iter().zip(MARKS).filter(|(&m, _)| m).map(|(_, n)| n).collect()
-    }
-
-    /// what a hand is on the flop, as a player would say it: at most one of the made hands, and what it can still become
-    #[test]
-    fn a_hand_is_marked_as_what_it_is_on_the_flop() {
-        for (hand, board, want) in [
-            // made hands: straight, flush, full house, set, trips
-            ("9h8d", "Th7c6s", &["nuts"][..]),
-            ("5h4c", "Ad3s2c", &["nuts"]),
-            ("Kh2h", "9h7h4h", &["nuts"]),
-            ("7h7d", "7cKsKd", &["nuts"]),
-            ("7h7d", "7cKs2d", &["set"]),
-            ("Kh5h", "KsKd2c", &["set"]),
-            ("Kh7h", "Ks7d2c", &["two_pair"]),
-            // one pair: over the board, the top one with a good or a weak kicker, the second, a weaker one
-            ("AsAh", "Kd7s2c", &["overpair"]),
-            ("KhQd", "Ks7d2c", &["top_good"]),
-            ("Kh9d", "Ks7d2c", &["top_weak"]),
-            ("AhJd", "As7d2c", &["top_good"]),
-            ("Ah9d", "As7d2c", &["top_weak"]),
-            ("7h6d", "Ks7d2c", &["second"]),
-            ("TsTd", "Kh7d2c", &["second"]),
-            ("5s5d", "Kh7d2c", &["weak_pair"]),
-            ("Ah2d", "Ks7d2c", &["weak_pair"]),
-            // a pair on the board alone is not the hand's
-            ("AhQd", "7s7d2c", &["ace_high", "two_over"]),
-            ("KhQd", "7s5d2c", &["two_over"]),
-            ("9h4d", "KsQd7c", &[]),
-            // draws: to a flush (with its best card or not), to a straight with two ranks or one, and those that need two cards
-            ("AhKh", "9h5h2c", &["ace_high", "two_over", "flush_draw", "nut_draw"]),
-            ("8h7h", "KhQh2c", &["flush_draw"]),
-            ("QhJh", "AhKh2c", &["flush_draw", "nut_draw", "gutshot"]),
-            ("9d8d", "Th7c2s", &["open_ended"]),
-            ("9d8d", "Qh6d5s", &["back_flush", "gutshot"]),
-            ("9d8d", "Kh7c2s", &["back_straight"]),
-            ("JhTd", "Ks7c2s", &["back_straight"]),
-        ] {
-            assert_eq!(of(hand, board), want, "{} on {}", hand, board);
-        }
-    }
 }

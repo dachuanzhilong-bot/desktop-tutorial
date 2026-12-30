@@ -22,6 +22,8 @@
 //! well in practice (see docs/07-preflop-model.md).  For two players this is
 //! plain CFR+ with linear averaging.
 
+use std::sync::Arc;
+
 pub const MAXP: usize = 9;
 
 pub struct Class {
@@ -29,8 +31,23 @@ pub struct Class {
     pub a: Vec<f32>,
     /// rows = y hands, cols = x hands: P_x[b][a] * s_y(b,a)
     pub b: Vec<f32>,
-    /// What a hand wins more the less often it is played (a share of the pot, 0 = nothing): see `Solver::surprise`
-    pub rare: f32,
+    /// what the hands of one range take from each other; `None` = nothing
+    pub crowd: Option<Crowd>,
+}
+
+/// The hands of one range take value from each other (REFACTOR_PLAN 6-11, docs/07 §2; measured on solved flops).  The more of a range is
+/// one hand, or hands that play the same part on the flops, the better the opponent's answers fit it and the less it wins; a hand
+/// that is hardly in the range is paid as if it were not there.  With `p` the parts of the range that gets here and `z` how many
+/// times more of it than of all hands a hand is, the range as a whole loses `part * (2/3 own Σ p √z + 1/2 p'Kp)` of the pot to the
+/// opponents, and what a hand wins is what a little more of it adds to the total of its range (that total is concave, as the value
+/// of a game is in the range one plays: the test `a_hand_is_worth_what_it_adds_to_its_range`).
+pub struct Crowd {
+    /// what a hand loses to itself, at `z` 1
+    pub own: f32,
+    /// `K` (`k * k`, symmetric): what a hand loses to a range that is all the other hand
+    pub alike: Arc<Vec<f32>>,
+    /// how much of it: 1 with a deep stack
+    pub part: f32,
 }
 
 pub enum Kind {
@@ -392,16 +409,23 @@ impl<'g> Solver<'g> {
         out
     }
 
-    /// What player `q`'s hands win more of the pot when they are seldom played: `rare / sqrt(width) * (1 - r)`, `r` how often
-    /// the hand gets here and `width` the share of all hands that do.  The opponents answer the range they know: a hand
-    /// that is hardly in it is paid as if it were not there, and the more so the narrower the range (docs/07 §2, measured on solved
-    /// flops).  Second value: what an opponent holding `h` expects to lose to it.
-    fn surprise(&self, q: usize, rare: f32, st: &State) -> [Vec<f32>; 2] {
-        let k = self.g.k;
+    /// What every hand of player `q` wins more (or less) because of what else is in its range (`Crowd`), as a share of the pot, and
+    /// what an opponent expects to lose by it, by his own hand
+    fn crowding(&self, q: usize, crowd: &Crowd, st: &State) -> [Vec<f32>; 2] {
+        let (k, prior) = (self.g.k, &self.g.prior[q]);
         let r = &st.r[q * k..(q + 1) * k];
-        let most = rare / dot(&self.g.prior[q], r).max(0.004).sqrt();
-        let more: Vec<f32> = r.iter().map(|x| most * (1.0 - x)).collect();
-        let met: Vec<f32> = r.iter().zip(&more).map(|(x, u)| x * u).collect();
+        let width = dot(prior, r);
+        if width <= 0.0 {
+            return [vec![0.0; k], vec![0.0; k]];
+        }
+        let p: Vec<f32> = prior.iter().zip(r).map(|(n, r)| n * r / width).collect();
+        // a hand that is most of a tiny range: the measured ranges have 0.4% of all hands and more
+        let own: Vec<f32> = r.iter().map(|r| crowd.own * (r / width).min(250.0).sqrt()).collect();
+        let mut alike = vec![0f32; k];
+        matvec(&crowd.alike, &p, k, &mut alike);
+        let even = dot(&p, &own) / 3.0 + dot(&p, &alike) / 2.0;
+        let more: Vec<f32> = own.iter().zip(&alike).map(|(o, a)| crowd.part * (even - o - a)).collect();
+        let met: Vec<f32> = r.iter().zip(&more).map(|(r, m)| r * m).collect();
         let mut lost = vec![0f32; k];
         matvec(&self.g.pm[q], &met, k, &mut lost);
         [more, lost]
@@ -463,8 +487,8 @@ impl<'g> Solver<'g> {
                 for h in 0..k {
                     out[y * k + h] = f[h] * (pot * tmp[h] - node.inv[y] * st.m[x * k + h]);
                 }
-                if cl.rare > 0.0 {
-                    let ([more_x, lost_x], [more_y, lost_y]) = (self.surprise(x, cl.rare, st), self.surprise(y, cl.rare, st));
+                if let Some(crowd) = &cl.crowd {
+                    let ([more_x, lost_x], [more_y, lost_y]) = (self.crowding(x, crowd, st), self.crowding(y, crowd, st));
                     for h in 0..k {
                         out[x * k + h] += f[h] * pot * (more_x[h] * st.m[y * k + h] - lost_y[h]);
                         out[y * k + h] += f[h] * pot * (more_y[h] * st.m[x * k + h] - lost_x[h]);
@@ -498,11 +522,11 @@ impl<'g> Solver<'g> {
                         sacc[oi][h] += tmp[h] * st.m[third * k + h];
                     }
                 }
-                if cl.rare > 0.0 {
-                    let sur = trio.map(|q| self.surprise(q, cl.rare, st));
+                if let Some(crowd) = &cl.crowd {
+                    let c = trio.map(|q| self.crowding(q, crowd, st));
                     for (i, j, third) in [(0, 1, 2), (0, 2, 1), (1, 2, 0), (1, 0, 2), (2, 0, 1), (2, 1, 0)] {
                         for h in 0..k {
-                            sacc[i][h] += (sur[i][0][h] * st.m[trio[j] * k + h] - sur[j][1][h]) * st.m[trio[third] * k + h];
+                            sacc[i][h] += (c[i][0][h] * st.m[trio[j] * k + h] - c[j][1][h]) * st.m[trio[third] * k + h];
                         }
                     }
                 }
@@ -702,7 +726,7 @@ mod tests {
 
     /// Two or three players, four hands that do not block each other, one showdown for a pot of 10 (2 of it dead): the hand
     /// numbers are the pot shares of `x` (a tenth each, whatever `y` holds).
-    fn one_showdown(players: usize, rare: f32) -> Game {
+    fn one_showdown(players: usize, crowd: Option<Crowd>) -> Game {
         let k = 4;
         let pm = build_pm(k, &vec![1.0; k * k], &[0.1, 0.2, 0.3, 0.4]);
         let share = |x: usize| 0.5 + 0.1 * x as f32;
@@ -716,50 +740,86 @@ mod tests {
             k,
             pm: vec![pm; players],
             prior: vec![vec![0.1, 0.2, 0.3, 0.4]; players],
-            classes: vec![Class { a, b, rare }],
+            classes: vec![Class { a, b, crowd }],
             nodes: vec![Node { kind, inv, aggressor: None, rake: 0.0, dead: 2.0 }],
             raw_eq: None,
         }
     }
 
-    fn state(g: &Game, reach: &[[f32; 4]]) -> State {
+    /// what every hand of every player wins at the showdown when the players come to it with `reach`
+    fn won(g: &Game, reach: &[[f32; 4]]) -> Vec<[f32; 4]> {
         let r: Vec<f32> = reach.concat();
         let mut m = vec![0f32; r.len()];
         for q in 0..g.n_players {
             matvec(&g.pm[q], &r[q * g.k..(q + 1) * g.k], g.k, &mut m[q * g.k..(q + 1) * g.k]);
         }
-        State { r, m }
+        let mut out = vec![0f32; r.len()];
+        Solver::new(g).terminal(0, &State { r, m }, &mut out);
+        out.as_chunks::<4>().0.to_vec()
     }
 
-    /// REFACTOR_PLAN 6-11: a hand that is played less than always wins `rare / sqrt(width)` of the pot more for the part it is not
-    /// played, and the opponents lose what it wins
-    #[test]
-    fn a_seldom_played_hand_wins_more_and_the_pot_stays_the_pot() {
-        let (plain, rare) = (one_showdown(2, 0.0), one_showdown(2, 0.03));
-        let st = state(&plain, &[[0.0, 1.0, 0.5, 0.0], [1.0; 4]]);
-        let value = |g: &Game, st: &State| {
-            let mut out = vec![0f32; g.n_players * g.k];
-            Solver::new(g).terminal(0, st, &mut out);
-            out
-        };
-        let (a, b) = (value(&plain, &st), value(&rare, &st));
-        // x comes with 0.2 + 0.5 x 0.3 = 0.35 of all hands, y with all of them (nothing is surprising about y's)
-        let most = 10.0 * 0.03 / 0.35f32.sqrt();
-        for (h, part) in [1.0, 0.0, 0.5, 1.0].into_iter().enumerate() {
-            assert!((b[h] - a[h] - most * part).abs() < 1e-5, "hand {}: {} more, not {}", h, b[h] - a[h], most * part);
-            // y meets the third hand 0.15 of the time, which wins half of the most more
-            assert!((a[4 + h] - b[4 + h] - 0.15 * 0.5 * most).abs() < 1e-5, "y's hand {}: {} less", h, a[4 + h] - b[4 + h]);
-        }
+    /// hands 0 and 1 play the same part, 2 and 3 another; every hand is alike to itself
+    fn crowd(own: f32, alike: f32) -> Option<Crowd> {
+        let k = (0..16).map(|i| if (i / 4) / 2 == (i % 4) / 2 { alike } else { 0.0 }).collect();
+        Some(Crowd { own, alike: Arc::new(k), part: 0.5 })
+    }
 
+    /// REFACTOR_PLAN 6-11: hands of one range take value from each other.  A hand that is not played wins more than the same hand played
+    /// always, a hand like the ones that are played wins less than one that is not, and only the mix counts, not how often it comes
+    #[test]
+    fn hands_of_a_range_take_value_from_each_other() {
+        let all = [1.0; 4];
+        let plain = won(&one_showdown(2, None), &[[1.0, 0.0, 0.0, 0.0], all]);
+        // only hand 0 is played: a tenth of all hands, ten times as much of the range
+        let own = won(&one_showdown(2, crowd(0.03, 0.0)), &[[1.0, 0.0, 0.0, 0.0], all]);
+        // half (`part`) of 0.03 x sqrt(10) x (1/3 for any hand, 1/3 - 1 for the hand itself), and y has all hands: 0.03 x 0.5 x 2/3 from each of x's
+        let (s, y) = (0.5 * 0.03 * 10f32.sqrt(), 0.5 * 0.03 * 2.0 / 3.0);
+        for (h, want) in [(0, s * (1.0 / 3.0 - 1.0)), (1, s / 3.0), (2, s / 3.0), (3, s / 3.0)] {
+            assert!((own[0][h] - plain[0][h] - 10.0 * (want + y)).abs() < 1e-5, "hand {}: {} more", h, own[0][h] - plain[0][h]);
+        }
+        let alike = won(&one_showdown(2, crowd(0.0, 0.2)), &[[1.0, 0.0, 0.0, 0.0], all]);
+        let more = |h: usize| alike[0][h] - plain[0][h];
+        assert!((more(0) - more(1)).abs() < 1e-6 && (more(2) - more(3)).abs() < 1e-6, "hands that play the same part are worth the same");
+        assert!((more(2) - more(0) - 10.0 * 0.5 * 0.2).abs() < 1e-5, "{} against {}", more(2), more(0));
+        // a third as often, the same mix
+        let g = one_showdown(2, crowd(0.03, 0.2));
+        let (often, seldom) = (won(&g, &[[0.9, 0.3, 0.0, 0.6], all]), won(&g, &[[0.3, 0.1, 0.0, 0.2], all]));
+        for h in 0..4 {
+            assert!((often[0][h] - seldom[0][h]).abs() < 1e-5 && (often[1][h] - 3.0 * seldom[1][h]).abs() < 1e-5, "hand {}", h);
+        }
+        // a range nobody comes with
+        assert!(won(&g, &[[0.0; 4], all]).concat().iter().all(|v| v.is_finite()));
+    }
+
+    /// What a hand wins is what a little more of it adds to the total of its range (the value of a game in the range one plays), that total
+    /// is concave (mixed ranges win at least the mean of their parts), and what one player wins more the others lose.
+    #[test]
+    fn a_hand_is_worth_what_it_adds_to_its_range() {
         let mut rng = Rng::new(9);
         for players in [2, 3] {
-            let g = one_showdown(players, 0.05);
-            let reach: Vec<[f32; 4]> = (0..players).map(|_| [0; 4].map(|_| rng.unit() as f32)).collect();
-            let st = state(&g, &reach);
-            let (out, held) = (value(&g, &st), |q: usize| (0..4).map(|h| g.prior[q][h] * st.r[q * 4 + h]).sum::<f32>());
-            let all: f32 = (0..players).map(held).product();
-            let won: f32 = (0..players).map(|q| (0..4).map(|h| g.prior[q][h] * st.r[q * 4 + h] * out[q * 4 + h]).sum::<f32>()).sum();
-            assert!((won - 2.0 * all).abs() < 1e-5, "{} players win {} of the {} dead chips", players, won, 2.0 * all);
+            let g = one_showdown(players, crowd(0.05, 0.3));
+            let mut range = || [0; 4].map(|_| 0.1 + 0.8 * rng.unit() as f32);
+            for _ in 0..20 {
+                let others: Vec<[f32; 4]> = (1..players).map(|_| range()).collect();
+                let with = |x: [f32; 4]| won(&g, &[&[x][..], &others].concat());
+                let total = |x: [f32; 4]| with(x)[0].iter().zip(x).zip(&g.prior[0]).map(|((v, r), p)| (v * r * p) as f64).sum::<f64>();
+                let (x, z) = (range(), range());
+                let values = with(x);
+                for h in 0..4 {
+                    let (mut up, mut down) = (x, x);
+                    (up[h], down[h]) = (x[h] + 0.05, x[h] - 0.05);
+                    let adds = (total(up) - total(down)) / (0.1 * g.prior[0][h] as f64);
+                    assert!((adds - values[0][h] as f64).abs() < 0.01 * others.len() as f64, "{} players, hand {}: wins {}, adds {}", players, h, values[0][h], adds);
+                }
+                let middle = [0, 1, 2, 3].map(|h| 0.5 * (x[h] + z[h]));
+                assert!(total(middle) >= 0.5 * (total(x) + total(z)) - 1e-6, "{} players: not concave", players);
+
+                let reach = [&[x][..], &others].concat();
+                let held = |q: usize| (0..4).map(|h| g.prior[q][h] * reach[q][h]).sum::<f32>();
+                let sum: f32 = (0..players).map(|q| (0..4).map(|h| g.prior[q][h] * reach[q][h] * values[q][h]).sum::<f32>()).sum();
+                let dead = 2.0 * (0..players).map(held).product::<f32>();
+                assert!((sum - dead).abs() < 1e-5, "{} players win {} of the {} dead chips", players, sum, dead);
+            }
         }
     }
 
