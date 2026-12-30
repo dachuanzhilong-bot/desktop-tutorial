@@ -5,6 +5,7 @@
 //!   measure_lines --pre out/pre/cash6max-100bb --flops 12 --seed 1 --out values.tsv
 //!                 [--lines data/lines-6max.tsv] [--pots deep|shallow] [--only LINE[,LINE]] [--min-played 0.0008]
 //!                 [--bets 0.5/0.75/0.75] [--target 5] [--check-every 15] [--threads 1] [--solve-threads 4] [--boards As7d2c,Kd8s3c]
+//! (three times `--flops` for the biggest pots, with less than twice the pot behind: they take seconds, and 1% of them is half a big blind)
 //!   measure_lines --from-tsp1 DIR --only ID[,ID] --out values.tsv      (the same table from flops that `gen_postflop` solved)
 //!
 //! `fit_lines` makes the table for `gen_preflop --lines` from it; `scripts/pre-loop.sh` runs the three in turn.
@@ -113,13 +114,17 @@ fn main() {
         lines.push(Line { id, ranges, pot: at.pot, stack: at.stack });
     }
     let boards: String = arg(&args, "--boards", String::new());
-    let flops: Vec<(String, Vec<u8>)> = if boards.is_empty() {
-        sample_flops(arg(&args, "--flops", 12), arg(&args, "--seed", 1)).iter().map(|f| (f.iter().rev().map(|&c| card_name(c)).collect(), f.iter().rev().copied().collect())).collect()
-    } else {
-        // given ones, to compare with other solutions of them
-        let card = |name: &str| (0..52u8).find(|&c| card_name(c) == name).unwrap_or_else(|| panic!("--boards: no card {}", name));
-        boards.split(',').map(|b| (b.to_string(), (0..3).map(|i| card(&b[2 * i..2 * i + 2])).collect())).collect()
+    let sample = |n: usize| -> Vec<(String, Vec<u8>)> {
+        if boards.is_empty() {
+            sample_flops(n, arg(&args, "--seed", 1)).iter().map(|f| (f.iter().rev().map(|&c| card_name(c)).collect(), f.iter().rev().copied().collect())).collect()
+        } else {
+            // given ones, to compare with other solutions of them
+            let card = |name: &str| (0..52u8).find(|&c| card_name(c) == name).unwrap_or_else(|| panic!("--boards: no card {}", name));
+            boards.split(',').map(|b| (b.to_string(), (0..3).map(|i| card(&b[2 * i..2 * i + 2])).collect())).collect()
+        }
     };
+    let n: usize = arg(&args, "--flops", 12);
+    let flops = [sample(n), sample(3 * n)];
     let bets_arg: String = arg(&args, "--bets", "0.5/0.75/0.75".into());
     let bets: [Vec<f32>; 3] = match size_set(&bets_arg) {
         Some((b, _)) => b,
@@ -137,15 +142,14 @@ fn main() {
     let mut file = std::fs::File::create(&out).unwrap_or_else(|e| panic!("{}: {}", out, e));
     writeln!(file, "# tree {}\nline\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}", bets_arg, PARTS.join("\t")).unwrap();
     let file = Mutex::new(file);
-    let tasks: Vec<(usize, usize)> = (0..lines.len()).flat_map(|l| (0..flops.len()).map(move |f| (l, f))).collect();
+    let tasks: Vec<(&Line, &(String, Vec<u8>))> = lines.iter().flat_map(|l| flops[(l.stack < 2.0 * l.pot) as usize].iter().map(move |f| (l, f))).collect();
     let next = AtomicUsize::new(0);
     let t0 = Instant::now();
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(li, fi)) = tasks.get(i) else { break };
-                let (l, (name, board)) = (&lines[li], &flops[fi]);
+                let Some(&(l, (name, board))) = tasks.get(i) else { break };
                 let t = Instant::now();
                 let cfg = Config { pot: l.pot, stack: l.stack, bets: bets.clone(), turn_cards: 49, river_cards: 48, flop_runouts: 1176, seed: 11, ..Config::default() };
                 let tree = build_tree(&cfg, board);

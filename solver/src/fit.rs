@@ -64,9 +64,13 @@ pub struct Found {
     pub classes: [f64; 2],
 }
 
-/// A tree with one or two bet sizes gives the hands of a deep pot less than the one the app's flops are solved with (`--sizes plan`): added to
-/// the share, by the share (measured on eleven deep line-flops solved with both; none was found in the pots of 3-bets)
-const MORE_SIZES: [(f64, f64); 6] = [(0.0, -0.0104), (0.5, -0.0048), (1.0, 0.0008), (1.5, 0.052), (2.0, 0.1032), (3.0, 0.1384)];
+/// A tree with one bet size gives strong hands less of a deep pot than the one the app's flops are solved with (`--sizes plan`), and the range in
+/// position 0.3% too much.  Added to the share, by the share, `[out of position, in position]` (from 28 deep line-flops solved with both trees and
+/// the same ranges; in 28 of 3-bet pots there was nothing to correct)
+const MORE_SIZES: [[(f64, f64); 6]; 2] = [
+    [(0.0, -0.0068), (0.5, -0.0006), (1.0, 0.0094), (1.5, 0.0515), (2.0, 0.1116), (3.0, 0.2296)],
+    [(0.0, -0.0163), (0.5, -0.0135), (1.0, 0.0095), (1.5, 0.0394), (2.0, 0.0894), (3.0, 0.1588)],
+];
 const DEEP: f32 = 10.0;
 
 fn between(points: &[(f64, f64)], x: f64) -> f64 {
@@ -139,7 +143,7 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
             continue;
         }
         if !plan_tree && m.at.stack / m.at.pot > DEEP {
-            (share, best) = (share + between(&MORE_SIZES, share), best + between(&MORE_SIZES, best));
+            (share, best) = (share + between(&MORE_SIZES[p], share), best + between(&MORE_SIZES[p], best));
         }
         let s = &mut shift[l][p][f];
         (s[0], s[1]) = (s[0] + w, s[1] + w * (best - share));
@@ -755,8 +759,10 @@ mod tests {
         for (got, want) in more.iter().zip([0.12 - 0.35 / 15.0, 0.03 - 0.35 / 15.0, -0.1 - 0.35 / 15.0]) {
             assert!((got - want).abs() < 1e-9, "{:?}", more);
         }
-        // the pot is deep: the small tree gives such shares a little too much, the plan's own tree is not corrected
-        assert!(m.hands[1][0].more < -0.004 && exact.hands[1][0].more == 0.0);
+        // the pot is deep: with shares of about a half the small tree gives the player in position too much of it, and hardly anything to the
+        // other one.  The plan's own tree is not corrected
+        let off: Vec<f64> = (0..2).map(|p| m.hands[p][0].more - exact.hands[p][0].more).collect();
+        assert!(off[1] < -0.01 && off[0].abs() < 0.003 && exact.hands[1][0].more == 0.0, "{:?}", off);
         // class 2 is never played: it loses 0.2 bb by it, one twenty-fifth of the pot of 5 bb
         let counts: Vec<f64> = exact.hands[0].iter().map(|h| h.counts).collect();
         assert!((counts[0] - 1.0).abs() < 1e-6 && (counts[1] - 1.0).abs() < 1e-6 && (counts[2] - (-1f64).exp()).abs() < 1e-3, "{:?}", counts);
