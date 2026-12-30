@@ -1,3 +1,4 @@
+import { eval7 } from "../poker/eval7";
 import { cardCode } from "./combos";
 
 /** Hand-vs-board descriptors used by the Study filters (made hand + draws). */
@@ -50,7 +51,9 @@ export function classify(board: number[], c1: number, c2: number): HandInfo {
   const holePairRanks: number[] = [];
   for (let r = 0; r < 13; r++) if (cnt[r] === 2 && (r === r1 || r === r2)) holePairRanks.push(r);
   const boardHasPair = bCnt.some((x) => x === 2);
-  if (flushSuit >= 0 && straightHigh(suitMask[flushSuit]) >= 0) made = "straightflush";
+  // on the river, a hand that only plays the board has what everybody has
+  if (board.length === 5 && eval7(cards) === eval7(board)) made = "nopair";
+  else if (flushSuit >= 0 && straightHigh(suitMask[flushSuit]) >= 0) made = "straightflush";
   else if (quads) made = "quads";
   else if (trips >= 1 && (pairs >= 1 || trips >= 2)) made = "fullhouse";
   else if (flushSuit >= 0) made = "flush";
@@ -76,23 +79,14 @@ export function classify(board: number[], c1: number, c2: number): HandInfo {
   if (board.length < 5) {
     for (let s = 0; s < 4; s++) if (suitCnt[s] === 4 && ((c1 & 3) === s || (c2 & 3) === s)) flushDraw = true;
     if (made === "nopair" || made === "lowpair" || made === "secondpair" || made === "toppair" || made === "overpair" || made === "twopair" || made === "set") {
-      const outs = new Set<number>();
+      const alone = boardRanks.reduce((m, r) => m | (1 << r), 0);
+      let outs = 0;
       for (let r = 0; r < 13; r++) {
-        if (cnt[r] === 4) continue;
-        const m2 = mask | (1 << r);
-        const had = straightHigh(mask);
-        const has = straightHigh(m2);
-        // must be a new straight that needs a hole card
-        if (has >= 0 && has !== had) {
-          const needHole = [...Array(5).keys()].some((i) => {
-            const rr = (has - i + 13) % 13;
-            return rr === r1 || rr === r2;
-          });
-          if (needHole) outs.add(r);
-        }
+        // a rank that makes a straight, and a higher one than it makes with the board alone (which would be everybody's)
+        if (cnt[r] < 4 && straightHigh(mask | (1 << r)) > straightHigh(alone | (1 << r))) outs++;
       }
-      if (outs.size >= 2) oesd = true;
-      else if (outs.size === 1) gutshot = true;
+      oesd = outs >= 2;
+      gutshot = outs === 1;
     }
   }
   return { made, flushDraw, oesd, gutshot };

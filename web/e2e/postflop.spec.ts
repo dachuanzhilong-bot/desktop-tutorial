@@ -331,6 +331,17 @@ test.describe("postflop practice", () => {
     await expect(page.getByTestId("today-count")).toHaveText("1");
   });
 
+  test("the time limit checks where a check is free, and says so", async ({ page }) => {
+    await sameDeals(page);
+    await page.goto("/practice/#mode=postSpot&scenario=srp-btn-bb&flop=0");
+    await page.getByTestId("timer-5").click();
+    await page.getByTestId("start-practice").click();
+    const result = page.getByTestId("result");
+    await expect(result).toBeVisible({ timeout: 25_000 });
+    await expect(result).toContainText("あなたの選択: チェック"); // (no bet to fold to)
+    await expect(result).toContainText("時間切れ（自動でチェック）");
+  });
+
   test("spot practice on the turn and the river: what was done on the streets before stays on the screen", async ({ page }) => {
     await sameDeals(page);
     await page.emulateMedia({ reducedMotion: "reduce" }); // (nothing of the line is played then: it was not to be seen at all)

@@ -50,6 +50,26 @@ describe("hand classification", () => {
     // no draws on the river
     expect(info("Ks 7s 2c 3d 9h", "As", "4s").flushDraw).toBe(false);
   });
+  it("a card that makes everybody's straight is not a draw", () => {
+    // on a turn with four in a row, a 4 or a 9 makes the same straight for every hand
+    expect(info("5h 6d 7s 8c", "8d", "2c")).toMatchObject({ made: "toppair", oesd: false, gutshot: false });
+    expect(info("5h 6d 7s 8c", "Ah", "6c")).toMatchObject({ made: "lowpair", oesd: false, gutshot: false });
+    expect(info("5h 6d 7s 8c", "Td", "2c")).toMatchObject({ made: "nopair", oesd: false, gutshot: true }); // a 9 makes a higher one
+    expect(info("Ah 2d 3s 5c", "Kd", "3c")).toMatchObject({ made: "lowpair", oesd: false, gutshot: false }); // a 4
+    expect(info("5h 6d 7s Kc", "8d", "2c")).toMatchObject({ made: "nopair", oesd: true });
+  });
+  it("on the river, a hand that only plays the board has nothing of its own", () => {
+    expect(info("Ah Kd Qs Jc Th", "2c", "2d").made).toBe("nopair"); // the straight is everybody's
+    expect(info("9h 8d 7s 6c 5h", "4d", "2c").made).toBe("nopair"); // so is this one: the lower does not play
+    expect(info("9h 8d 7s 6c 5h", "Td", "2c").made).toBe("straight");
+    expect(info("Kh Th 8h 5h 3h", "Ad", "Ac").made).toBe("nopair"); // five hearts, and none in the hand
+    expect(info("Kh Th 8h 5h 3h", "2h", "Ac").made).toBe("nopair"); // or one below them
+    expect(info("Kh Th 8h 5h 3h", "4h", "Ac").made).toBe("flush");
+    expect(info("8c 8d 8s 3h 3s", "Ah", "Kd").made).toBe("nopair");
+    expect(info("8c 8d 8s 3h 3s", "Ah", "Ad").made).toBe("fullhouse");
+    expect(info("Kc Kd 7s 7h As", "2h", "2d").made).toBe("nopair"); // the two pair on the board leave no room for the third
+    expect(info("Kc Kd 7s 7h 3s", "Qh", "Qd").made).toBe("twopair");
+  });
   it("filters", () => {
     expect(matchesCategory(info("Ks 7d 2c", "7h", "7s"), "strong")).toBe(true);
     expect(matchesCategory(info("Ks 7d 2c", "Kh", "Qd"), "toppair")).toBe(true);
