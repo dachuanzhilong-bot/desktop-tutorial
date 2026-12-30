@@ -42,6 +42,8 @@ pub struct Measured {
     pub flops: usize,
     /// class weights, 0 to 1
     pub ranges: [Vec<f64>; 2],
+    /// if the line ends with a call: how often every class folds instead
+    pub folds: Vec<f64>,
     pub hands: [Vec<Hand>; 2],
     /// the rounds of measuring and solving are counted up: a later one is nearer to the ranges that are looked for
     pub round: u32,
@@ -107,7 +109,9 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
                     let (node, ai) = sol.line_end(key).ok_or(format!("{}: the solution has no line {}", id, key))?;
                     Ok(sol.range_at(node, ai).ok_or(format!("{}: no range at {}", id, key))?.iter().map(|&x| x as f64).collect())
                 };
-                out.push(Measured { id: id.to_string(), at: end.clone(), flops: 0, ranges: [range(&end.keys[0])?, range(&end.keys[1])?], hands: Default::default(), round });
+                let last = &end.keys[end.caller()];
+                let folds = if end.call > 0.0 { range(&format!("{}F", &last[..last.len() - 1]))? } else { Vec::new() };
+                out.push(Measured { id: id.to_string(), at: end.clone(), flops: 0, ranges: [range(&end.keys[0])?, range(&end.keys[1])?], folds, hands: Default::default(), round });
                 near.push([0, 1].map(|p| sol.near(&end.keys[p], 0.04 * end.pot).unwrap()));
                 names.push(Vec::new());
                 shift.push(Default::default());
@@ -399,6 +403,31 @@ fn taken(range: &[f64], own: f64, k: &[f64], part: f64) -> Vec<f64> {
     own.iter().zip(&same).map(|(o, s)| part * (even - o - s)).collect()
 }
 
+/// By how much the player in position gets more on the flops of a line than on all flops, as far as their features tell
+fn kinder(m: &Measured, s: &[Side; 2], split: &[f64; F], plays: &[[f64; 17]], meet: &Meeting) -> Vec<f64> {
+    let part_of = |p: usize, k: usize| mean(&plays.iter().map(|x| x[k]).collect::<Vec<_>>(), &meet.mass[p]);
+    let all: [f64; F] = std::array::from_fn(|k| if k < 16 { part_of(1, k) - part_of(0, k) } else { mean(&meet.equity[1], &meet.mass[1]) });
+    (0..m.flops).map(|f| split_features(s, f).iter().zip(&all).zip(split).map(|((x, a), g)| (x - a) * g).sum()).collect()
+}
+
+/// The share of the pot that every hand of a player gets on its flop, brought to the average of all flops as far as the parts tell that are played on
+/// it: a few flops are not like all of them
+fn on_any_flop(m: &Measured, s: &[Side; 2], p: usize, split: &[f64; F], plays: &[[f64; 17]], eq: &EquityTables) -> Vec<f64> {
+    let meet = meeting(eq, &m.ranges);
+    let kinder = kinder(m, s, split, plays, &meet);
+    let s = &s[p];
+    let b = Squares::new(s.x.iter().zip(s.w.iter().copied())).fit(s.x.iter().zip(&s.y).zip(&s.w).map(|((x, y), w)| (x, *y, *w)));
+    let usual: Vec<f64> = (0..K).map(|c| dot(&plays[c][..16], &b[..16]) + meet.equity[p][c] * b[16]).collect();
+    let middle = mean(&usual, &meet.mass[p]);
+    let hands = m.hands[p].iter().zip(&s.x).zip(&s.y);
+    hands
+        .map(|((h, x), y)| {
+            let range = s.mean_y[h.flop] - if p == 1 { kinder[h.flop] } else { -kinder[h.flop] };
+            meet.equity[p][h.class] + range + usual[h.class] - middle + y - dot(x, &b)
+        })
+        .collect()
+}
+
 /// The table of all lines in `measured` (several rounds of the same line together: a round counts `keep` times as much as the one after it), and
 /// what was found out about each.  The values are for the ranges of the last round.
 pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, Vec<Found>) {
@@ -419,7 +448,7 @@ pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, V
         let newest = &measured[*of.last().unwrap()];
         let at = &newest.at;
         let now = meeting(eq, &newest.ranges);
-        let fitted: [(Vec<f64>, f64, f64); 2] = std::array::from_fn(|p| worth(&of.iter().map(|&i| (&sides[i][p], weight(i))).collect::<Vec<_>>(), &crowd, &now.equity[p], &plays));
+        let fitted: [(Vec<f64>, f64, f64); 2] = std::array::from_fn(|p| worth(&of.iter().map(|&i| (&sides[i][p], weight(i))).collect::<Vec<_>>(), &crowd, &now.equity[p], plays));
         // what the player in position gets beyond his equity: told by every round on its own ranges
         let mean_gap = |meet: &Meeting, ranges: &[Vec<f64>; 2]| -> [f64; 2] {
             std::array::from_fn(|p| {
@@ -433,9 +462,7 @@ pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, V
                 let (m, s) = (&measured[i], &sides[i]);
                 let meet = meeting(eq, &m.ranges);
                 // the flops of this round, each brought to the mean of all flops
-                let part_of = |p: usize, k: usize| mean(&plays.iter().map(|x| x[k]).collect::<Vec<_>>(), &meet.mass[p]);
-                let all: [f64; F] = std::array::from_fn(|k| if k < 16 { part_of(1, k) - part_of(0, k) } else { mean(&meet.equity[1], &meet.mass[1]) });
-                let level = (0..m.flops).map(|f| s[1].mean_y[f] - split_features(s, f).iter().zip(&all).zip(&split).map(|((x, a), g)| (x - a) * g).sum::<f64>()).sum::<f64>() / m.flops as f64;
+                let level = s[1].mean_y.iter().zip(kinder(m, s, &split, plays, &meet)).map(|(y, k)| y - k).sum::<f64>() / m.flops as f64;
                 let gap = mean_gap(&meet, &m.ranges);
                 (m.round, level - (gap[1] - gap[0]), weight(i))
             })
@@ -457,6 +484,63 @@ pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, V
         table.lines.push(LineValues { id: id.to_string(), oop: at.oop, ip: at.ip, level: at.level, bet: at.bet, kind: at.kind, spr: at.stack / at.pot, bonus });
     }
     (table, found)
+}
+
+/// What the calls that end a line are worth on its flops, against folding
+pub struct Calls {
+    pub id: String,
+    pub flops: usize,
+    /// what a call costs, and the pot it makes
+    pub price: f64,
+    pub pot: f64,
+    /// combos that call, and those that fold
+    pub combos: [f64; 2],
+    /// bb per call: what folding the hands that lose would save.  Which hands lose is told by the other flops, not by the one they are counted on:
+    /// noise is no gain
+    pub loses: f64,
+    /// bb per fold: what calling with the hands that win would bring, told in the same way
+    pub misses: f64,
+    /// hands that call and fold (each at least 5%): what a call gets more than a fold, in bb.  Nothing, if the solution was right about the flop
+    pub mixed: f64,
+}
+
+/// Whether the calls of a solution pay, by flops measured on its own ranges (`REFACTOR_PLAN` 6-11); all of `measured` belongs to one solution
+pub fn calls(measured: &[Measured], eq: &EquityTables) -> Vec<Calls> {
+    let sides: Vec<[Side; 2]> = measured.iter().map(|m| [side(m, 0), side(m, 1)]).collect();
+    let split = split_by_flop(&sides);
+    let plays = mean_parts();
+    let mut ids: Vec<&str> = Vec::new();
+    measured.iter().filter(|m| m.at.call > 0.0 && m.flops > 0).for_each(|m| if !ids.contains(&m.id.as_str()) { ids.push(&m.id) });
+    ids.iter()
+        .map(|id| {
+            let of: Vec<usize> = (0..measured.len()).filter(|&i| measured[i].id == *id).collect();
+            let first = &measured[of[0]];
+            let (p, price, pot) = (first.at.caller(), first.at.call as f64, first.at.pot as f64);
+            // per class: (how often it meets the raiser on a flop, what a call then gets more than a fold)
+            let mut told: Vec<Vec<(f64, f64)>> = vec![Vec::new(); K];
+            for &i in &of {
+                let shares = on_any_flop(&measured[i], &sides[i], p, &split, plays, eq);
+                measured[i].hands[p].iter().zip(shares).for_each(|(h, share)| told[h.class].push((h.meets, share * pot - price)));
+            }
+            let (calls, folds) = (&first.ranges[p], &first.folds);
+            let (mut loses, mut misses, mut mixed) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+            for c in 0..K {
+                let (n, sum) = told[c].iter().fold((0.0, 0.0), |(n, s), (w, v)| (n + w, s + w * v));
+                let both = calls[c].min(folds[c]) >= 0.05 * (calls[c] + folds[c]);
+                for &(w, wins) in &told[c] {
+                    let others = sum - w * wins;
+                    loses = [loses[0] + calls[c] * w, loses[1] - if others < 0.0 { calls[c] * w * wins } else { 0.0 }];
+                    misses = [misses[0] + folds[c] * w, misses[1] + if others > 0.0 { folds[c] * w * wins } else { 0.0 }];
+                }
+                if both && calls[c] > 0.0 {
+                    mixed = [mixed[0] + (calls[c] + folds[c]) * n, mixed[1] + (calls[c] + folds[c]) * sum];
+                }
+            }
+            let of_one = |x: [f64; 2]| if x[0] > 0.0 { x[1] / x[0] } else { 0.0 };
+            let combos = [calls, folds].map(|r| (0..K).map(|c| r[c] * class_count(c) as f64).sum());
+            Calls { id: id.to_string(), flops: of.iter().map(|&i| measured[i].flops).sum(), price, pot, combos, loses: of_one(loses), misses: of_one(misses), mixed: of_one(mixed) }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -490,6 +574,8 @@ mod tests {
     fn measure(truth: &Truth, eq: &EquityTables, id: &str, line: &str, ranges: [Vec<f64>; 2], round: u32, seed: u64) -> Measured {
         let at = at_the_flop(line, 6, 100.0, 0.0).unwrap();
         let mut rng = Rng::new(seed);
+        let usual = mean_parts();
+        let lucky = |plays: &[f64; 17]| 0.2 * (plays[1] + plays[4] - plays[16]);
         let boards = crate::lines::sample_flops(12, seed);
         let mut hands: [Vec<Hand>; 2] = Default::default();
         for (f, board) in boards.iter().enumerate() {
@@ -503,12 +589,13 @@ mod tests {
                     live.iter().for_each(|&(a, b)| crate::lines::parts((a, b), board).iter().zip(&mut plays).for_each(|(&m, x)| *x += m as u8 as f64 / live.len() as f64));
                     let against: Vec<f64> = (0..K).map(|b| ranges[1 - p][b] * eq.n[c * K + b] as f64).collect();
                     let meets: f64 = against.iter().sum::<f64>() * live.len() as f64 / class_count(c) as f64;
-                    let equity = against.iter().enumerate().map(|(b, w)| w * eq.eq[c * K + b] as f64).sum::<f64>() / against.iter().sum::<f64>() + 0.2 * (plays[1] + plays[4] - plays[16]);
+                    let equity = against.iter().enumerate().map(|(b, w)| w * eq.eq[c * K + b] as f64).sum::<f64>() / against.iter().sum::<f64>() + lucky(&plays) - lucky(&usual[c]);
                     hands[p].push(Hand { flop: f, class: c, combos: ranges[p][c] * live.len() as f64, meets, counts: ranges[p][c].max(0.05), equity, more: 0.0, plays });
                 }
             }
         }
-        let mut m = Measured { id: id.into(), at, flops: 12, ranges, hands, round };
+        let folds = (0..K).map(|c| (0.5 - ranges[1][c]).max(0.0)).collect();
+        let mut m = Measured { id: id.into(), at, flops: 12, ranges, folds, hands, round };
         // `side` tells what the hands of the range take from each other: the shares follow from it, and add up to the pot on every flop
         let sides = [side(&m, 0), side(&m, 1)];
         let level: Vec<f64> = (0..12).map(|_| truth.ip + 0.1 * (rng.unit() - 0.5)).collect();
@@ -589,6 +676,36 @@ mod tests {
         }
     }
 
+    /// The flops tell which calls lose and what that costs, by hands they were not chosen by; what the solution gives up by folding is told in the same way
+    #[test]
+    fn the_flops_tell_which_calls_lose() {
+        let eq = tables();
+        let mut rng = Rng::new(9);
+        // the button calls a 3-bet: 8.5 bb for a pot of 22.5 bb.  Every other hand is worth 0.12 of the pot less than its equity, the others as much more
+        let class = [vec![0.0; K], (0..K).map(|c| if c % 2 == 0 { -0.12 } else { 0.12 }).collect::<Vec<f64>>()];
+        let truth = Truth { parts: [[0.0; F]; 2], class, crowd: [0.0; C], ip: 0.02 };
+        let ranges = [range(16.0, &mut rng), range(10.0, &mut rng)];
+        let rounds: Vec<Measured> = (0..8).map(|i| measure(&truth, &eq, "3bp-btn-bb", "F-F-F-R2.5-F-R11-C", ranges.clone(), 0, 40 + i)).collect();
+        let m = &rounds[0];
+        let meet = meeting(&eq, &m.ranges);
+        let off = mean(&truth.class[1], &meet.mass[1]); // (`measure` brings the mean of the range to `ip`)
+        let wins: Vec<f64> = (0..K).map(|c| 22.5 * (meet.equity[1][c] + truth.class[1][c] - off + truth.ip) - 8.5).collect();
+        let calling = &meet.mass[1];
+        let folding: Vec<f64> = (0..K).map(|c| if m.ranges[1][c] > 0.0 { calling[c] / m.ranges[1][c] * m.folds[c] } else { 0.0 }).collect();
+        let loses = mean(&wins.iter().map(|w| (-w).max(0.0)).collect::<Vec<_>>(), calling);
+        let mixed: Vec<f64> = (0..K).map(|c| if m.ranges[1][c].min(m.folds[c]) >= 0.05 * (m.folds[c] + m.ranges[1][c]) { calling[c] + folding[c] } else { 0.0 }).collect();
+        let found = calls(&rounds, &eq);
+        assert_eq!((found.len(), found[0].id.as_str(), found[0].price, found[0].pot, found[0].flops), (1, "3bp-btn-bb", 8.5, 22.5, 96));
+        assert!(loses > 0.4, "the test needs calls that lose: {}", loses);
+        assert!((found[0].loses - loses).abs() < 0.1 * loses, "{} bb per call instead of {}", found[0].loses, loses);
+        assert!((found[0].mixed - mean(&wins, &mixed)).abs() < 0.1, "{} instead of {}", found[0].mixed, mean(&wins, &mixed));
+        assert!(found[0].misses > 0.0);
+        // nobody calls at the end of these: a pot without a raise, and a call with somebody behind
+        for line in ["F-F-F-F-C-X", "F-F-F-R2.5-C-F"] {
+            assert!(calls(&[measure(&truth, &eq, "other", line, ranges.clone(), 0, 7)], &eq).is_empty(), "{}", line);
+        }
+    }
+
     /// the text of `measure_lines` is read by the names of its columns; the values of the range's hands are brought to what the solution gives them
     #[test]
     fn measured_flops_are_read() {
@@ -609,6 +726,7 @@ mod tests {
         let (m, exact) = (&small[0], &plan[0]);
         assert_eq!((small.len(), m.id.as_str(), m.flops, m.round, m.hands[0].len(), m.hands[1].len()), (1, "srp", 1, 3, 3, 1));
         assert_eq!((m.ranges[0][0], m.ranges[0][1], m.ranges[0][2]), (1.0, 0.5, 0.0));
+        assert_eq!(m.folds[..3], [0.0, 0.5, 1.0], "what the big blind does instead of the call");
         // the best answers are worth (10 x 0.02 + 5 x 0.03) / 15 more than the solution gives: off all of them
         let more: Vec<f64> = exact.hands[0].iter().map(|h| h.more).collect();
         for (got, want) in more.iter().zip([0.12 - 0.35 / 15.0, 0.03 - 0.35 / 15.0, -0.1 - 0.35 / 15.0]) {

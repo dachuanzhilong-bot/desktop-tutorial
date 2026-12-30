@@ -4,6 +4,7 @@
 //!             [--lines data/lines-6max.tsv] [--seats 6 --stack 100 --ante 0] [--keep 0.7]
 //!
 //! A round is a pre-flop solution (raw, `gen_preflop --out`) and the outputs of `measure_lines` on its ranges; the last one counts most.
+//! Of every round it says whether the calls of its solution pay: its flops are new to the table that the solution was made with.
 use tessera_solver::{equity, fit, lines, solution_io};
 
 fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
@@ -17,12 +18,18 @@ fn main() {
     let eq = equity::load("cache/equity-60000-20260101.bin").expect("run gen_preflop once: it writes the equity table");
     let keep: f64 = arg(&args, "--keep", 0.7);
     let mut measured = Vec::new();
+    println!("{:<14} {:>6} {:>6} {:>6} {:>9} {:>9} {:>11} {:>11} {:>11}", "calls", "flops", "price", "pot", "call", "fold", "calls lose", "folds miss", "mixed hands");
     let rounds: Vec<&String> = args.iter().enumerate().filter(|(i, _)| *i > 0 && args[i - 1] == "--round").map(|(_, a)| a).collect();
     for (n, round) in rounds.iter().enumerate() {
         let (pre, files) = round.split_once('=').expect("--round SOLUTION=FILE[,FILE]");
         let sol = solution_io::load(pre).unwrap_or_else(|e| panic!("{}: {}", pre, e));
+        let from = measured.len();
         for path in files.split(',') {
             measured.extend(fit::read(&file(path), &sol, &list, n as u32).unwrap_or_else(|e| panic!("{}: {}", path, e)));
+        }
+        println!("{} (round {}; combos, then bb per hand)", pre, n);
+        for c in fit::calls(&measured[from..], &eq) {
+            println!("{:<14} {:>6} {:>6.1} {:>6.1} {:>9.1} {:>9.1} {:>11.2} {:>11.2} {:>+11.2}", c.id, c.flops, c.price, c.pot, c.combos[0], c.combos[1], c.loses, c.misses, c.mixed);
         }
     }
     let (mut table, found) = fit::fit(&measured, &eq, keep);

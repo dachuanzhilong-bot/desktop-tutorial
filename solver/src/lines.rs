@@ -104,16 +104,19 @@ fn class_parts(flop: &[u8; 3]) -> Vec<([f32; 17], f32)> {
         .collect()
 }
 
-/// By class: how often it plays each part, over all flops
-pub fn mean_parts() -> Vec<[f64; 17]> {
-    let mut sum = vec![([0f64; 17], 0f64); NUM_CLASSES];
-    for (flop, times) in flops_up_to_suits() {
-        for ((n, all), (sum, of)) in class_parts(&flop).iter().zip(&mut sum) {
-            *of += (times as f32 * all) as f64;
-            sum.iter_mut().zip(n).for_each(|(s, &n)| *s += (times as f32 * n) as f64);
+/// By class: how often it plays each part, over all flops (counted once)
+pub fn mean_parts() -> &'static [[f64; 17]] {
+    static MEAN: std::sync::OnceLock<Vec<[f64; 17]>> = std::sync::OnceLock::new();
+    MEAN.get_or_init(|| {
+        let mut sum = vec![([0f64; 17], 0f64); NUM_CLASSES];
+        for (flop, times) in flops_up_to_suits() {
+            for ((n, all), (sum, of)) in class_parts(&flop).iter().zip(&mut sum) {
+                *of += (times as f32 * all) as f64;
+                sum.iter_mut().zip(n).for_each(|(s, &n)| *s += (times as f32 * n) as f64);
+            }
         }
-    }
-    sum.into_iter().map(|(s, of)| s.map(|s| s / of)).collect()
+        sum.into_iter().map(|(s, of)| s.map(|s| s / of)).collect()
+    })
 }
 
 /// `K` of `engine::Crowd` (`169 * 169`): how often two classes play the same part on a flop, every part times its weight, over all flops
@@ -170,6 +173,15 @@ pub struct AtTheFlop {
     pub level: u8,
     pub bet: f32,
     pub kind: u8,
+    /// what the call costs that the line ends with; 0 if it does not end with one
+    pub call: f32,
+}
+
+impl AtTheFlop {
+    /// who called the last raise: 0 = out of position, 1 = in position
+    pub fn caller(&self) -> usize {
+        1 - self.kind.min(1) as usize
+    }
 }
 
 /// The flop a whole line leads to (a position key with everybody's actions, "F-F-F-R2.5-F-C"); None if somebody still has to act, or if it is
@@ -182,8 +194,10 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
     let mut folded = vec![false; seats];
     let mut to_act: std::collections::VecDeque<usize> = (0..seats).collect();
     let mut so_far = String::new();
+    let mut call = 0.0;
     for token in line.split('-') {
         let p = to_act.pop_front()?;
+        call = if token == "C" { bet - paid[p] } else { 0.0 };
         so_far.push_str(if so_far.is_empty() { "" } else { "-" });
         so_far.push_str(token);
         keys[p] = Some(so_far.clone());
@@ -213,6 +227,7 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
         level,
         bet,
         kind: if raiser == Some(i) { 1 } else if raiser == Some(o) { 0 } else { 2 },
+        call,
     })
 }
 
@@ -447,6 +462,9 @@ mod tests {
         assert_eq!((limp.pot, limp.stack, limp.oop, limp.ip, limp.level, limp.bet, limp.kind), (2.0, 99.0, 1, 0, 0, 1.0, 2));
         let two = at("R2.5-C", 2).unwrap();
         assert_eq!((two.keys, two.oop, two.ip, two.kind), (["R2.5-C".to_string(), "R2.5".to_string()], 0, 1, 1), "heads-up the small blind has the button");
+        // the big blind has 1 of 2.5 in, CO 2.5 of 7.5; nobody calls at the end of a limped pot, nor with somebody behind
+        assert_eq!([&open, &three_bet, &limp, &at("F-F-F-R2.5-C-F", 6).unwrap()].map(|x| x.call), [1.5, 5.0, 0.0, 0.0]);
+        assert_eq!((open.caller(), three_bet.caller(), at("F-F-F-R2.5-F-R11-C", 6).unwrap().caller()), (0, 0, 1));
         assert_eq!(at_the_flop("F-F-F-R2-F-C", 6, 30.0, 1.0).map(|x| (x.pot, x.stack)), Some((5.5, 28.0)), "with antes");
         for (line, why) in [("F-F-F-R2.5-F", "the big blind has not acted"), ("F-F-F-R2.5-C-C", "three players"), ("F-F-F-R2.5-F-F", "nobody called"), ("F-F-F-F-A100-C", "nothing behind"), ("F-F-F-R2.5-F-C-X", "too long"), ("F-F-F-Rx-F-C", "no number")] {
             assert_eq!(at(line, 6), None, "{}: {}", line, why);
