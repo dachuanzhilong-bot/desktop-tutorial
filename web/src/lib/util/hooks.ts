@@ -63,6 +63,9 @@ export function useHash(): string {
   );
 }
 
+/** the address as the open screen knows it: the one it was opened with or told of last, or its own */
+let known = "";
+
 /**
  * Changes the address of the open screen, without a new entry in the history. The entry keeps the state Next gave it: Next
  * takes a write without one (`replaceState(null, …)`) for a navigation. It then dropped the one the user had just started
@@ -75,11 +78,16 @@ function replaceHash(hash: string) {
   } catch {
     /* ignore */
   }
+  known = location.hash;
 }
 
-/** puts the position a screen shows ("#…", or "" for none) into the address */
+/**
+ * Puts the position a screen shows ("#…", or "" for none) into the address, but not over one that has just come in: the
+ * browser changes the address first, and the screen hears of it (`hashchange`) a moment later.
+ */
 export function writeAddress(hash: string) {
-  if (location.hash !== hash) replaceHash(hash);
+  if (location.hash !== known) known = location.hash; // (left alone once: should nobody tell the screen, its next position goes there)
+  else if (hash !== known) replaceHash(hash);
 }
 
 /**
@@ -91,10 +99,11 @@ export function useAddress(open: (hash: string) => void) {
   useEffect(() => {
     const followed = (e: HashChangeEvent) => {
       const { hash } = new URL(e.newURL);
-      replaceHash(hash); // the screen may have written its own position over it in between; an empty "#" goes
+      replaceHash(hash); // Next may have written the one before over it in between; an empty "#" goes
       latest.current(hash);
     };
-    latest.current(location.hash);
+    known = location.hash;
+    latest.current(known);
     window.addEventListener("hashchange", followed);
     return () => window.removeEventListener("hashchange", followed);
   }, [latest]);

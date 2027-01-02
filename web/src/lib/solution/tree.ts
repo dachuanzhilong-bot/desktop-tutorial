@@ -123,7 +123,9 @@ export function spotType(m: Manifest, id: number): SpotType {
     const hist = history(m, id);
     const firstRaise = hist.findIndex((h) => h.action.kind === ActionKind.Raise || h.action.kind === ActionKind.AllIn);
     const flatBefore = hist.slice(firstRaise + 1).some((h) => h.action.kind === ActionKind.Call && h.before.level === 1);
-    return flatBefore ? "vsSqueeze" : "vs3bet";
+    if (flatBefore) return "vsSqueeze";
+    // behind an open and a 3-bet, with nothing in but perhaps a blind: not the player who got 3-bet
+    return hist.some((h) => h.actor === node.actor) ? "vs3bet" : "vs3betCold";
   }
   if (s.level === 3) return "vs4bet";
   return "vs5bet";

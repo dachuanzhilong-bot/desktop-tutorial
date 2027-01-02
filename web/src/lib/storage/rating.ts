@@ -26,6 +26,7 @@ export const DIFFICULTY: Record<SpotType, number> = {
   vsOpen: 1000,
   squeeze: 1100,
   vs3bet: 1050,
+  vs3betCold: 950,
   vsSqueeze: 1100,
   vs4bet: 1100,
   vs5bet: 1050,

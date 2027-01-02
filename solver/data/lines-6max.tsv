@@ -1,0 +1,51 @@
+# The lines whose flops are measured for the pre-flop solutions (REFACTOR_PLAN 6-11): id, everybody's actions (position keys, docs/03).
+# They are nearly all pots with two players that are played more than once in a thousand hands; a line that is not here takes the values of the
+# one most like it (`lines::LineTable::nearest`).  A solution of another depth has some of them only: the others are skipped.
+srp-utg-bb	R2.5-F-F-F-F-C
+srp-hj-bb	F-R2.5-F-F-F-C
+srp-co-bb	F-F-R2.5-F-F-C
+srp-btn-bb	F-F-F-R2.5-F-C
+srp-btn-sb	F-F-F-R2.5-C-F
+srp-co-btn	F-F-R2.5-C-F-F
+srp-utg-btn	R2.5-F-F-C-F-F
+srp-hj-btn	F-R2.5-F-C-F-F
+srp-sb-bb	F-F-F-F-R3-C
+limp-sb-bb	F-F-F-F-C-X
+iso-sb-bb	F-F-F-F-C-R4-C
+3bp-btn-bb	F-F-F-R2.5-F-R11-C
+3bp-btn-bb9	F-F-F-R2.5-F-R9-C
+3bp-btn-sb	F-F-F-R2.5-R11-F-C
+3bp-btn-sb9	F-F-F-R2.5-R9-F-C
+3bp-co-btn	F-F-R2.5-R7.5-F-F-C
+3bp-co-btn6	F-F-R2.5-R6-F-F-C
+3bp-co-bb	F-F-R2.5-F-F-R11-C
+3bp-co-sb	F-F-R2.5-F-R11-F-C
+3bp-hj-btn	F-R2.5-F-R7.5-F-F-C
+3bp-utg-btn	R2.5-F-F-R7.5-F-F-C
+3bp-utg-bb	R2.5-F-F-F-F-R11-C
+3bp-sb-bb	F-F-F-F-R3-R9-C
+3bp-sb-bb7	F-F-F-F-R3-R7-C
+4bp-btn-bb	F-F-F-R2.5-F-R11-R25.5-C
+4bp-btn-sb	F-F-F-R2.5-R11-F-R25.5-C
+4bp-co-btn	F-F-R2.5-R7.5-F-F-R21-C
+4bp-sb-bb	F-F-F-F-R3-R9-R25-C
+4bp-utg-btn	R2.5-F-F-R7.5-F-F-R21-C
+4bp-co-btn6	F-F-R2.5-R6-F-F-R17-C
+3bp-utg-sb	R2.5-F-F-F-R11-F-C
+3bp-utg-sb9	R2.5-F-F-F-R9-F-C
+3bp-co-sb9	F-F-R2.5-F-R9-F-C
+3bp-co-bb9	F-F-R2.5-F-F-R9-C
+3bp-utg-btn6	R2.5-F-F-R6-F-F-C
+3bp-hj-btn6	F-R2.5-F-R6-F-F-C
+3bp-hj-co6	F-R2.5-R6-F-F-F-C
+3bp-utg-hj6	R2.5-R6-F-F-F-F-C
+3bp-limp-sb-bb	F-F-F-F-C-R4-R15.5-C
+3bp-limp-sb-bb12	F-F-F-F-C-R4-R12.5-C
+4bp-btn-sb9	F-F-F-R2.5-R9-F-R20.5-C
+4bp-utg-btn6	R2.5-F-F-R6-F-F-R17-C
+# three players: the blinds call an open, or the button and the big blind do
+trio-btn-sb-bb	F-F-F-R2.5-C-C
+trio-co-sb-bb	F-F-R2.5-F-C-C
+trio-utg-sb-bb	R2.5-F-F-F-C-C
+trio-co-btn-bb	F-F-R2.5-C-F-C
+trio-utg-btn-bb	R2.5-F-F-C-F-C

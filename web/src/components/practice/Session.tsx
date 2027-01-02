@@ -40,7 +40,7 @@ export interface TableSlot {
 const TABLE_ROOM = "play-table w-full [--least:16rem] [--tall:0.875]";
 
 /** glossary entries shown with the explanation of a preflop question */
-const SPOT_TERM: Partial<Record<SpotType, string>> = { rfi: "rfi", limp: "limp", vsOpen: "3bet", squeeze: "squeeze", vs3bet: "4bet", vsSqueeze: "squeeze", vs4bet: "4bet", vs5bet: "4bet" };
+const SPOT_TERM: Partial<Record<SpotType, string>> = { rfi: "rfi", limp: "limp", vsOpen: "3bet", squeeze: "squeeze", vs3bet: "4bet", vs3betCold: "4bet", vsSqueeze: "squeeze", vs4bet: "4bet", vs5bet: "4bet" };
 const termsFor = (spot: SpotType) => ["ev", "evLoss", "equity", ...(SPOT_TERM[spot] ? [SPOT_TERM[spot]!] : []), "mixed"];
 
 /** the pre-flop drill: the session (lib/practice/useDrillSession.ts) runs the pre-flop game (lib/practice/preflopDrill.ts); this draws it */

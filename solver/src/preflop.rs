@@ -10,6 +10,7 @@ use crate::cards::*;
 use crate::engine::*;
 use crate::eqr::{Aggr, EqrTable};
 use crate::equity::EquityTables;
+use crate::lines::{depth, LineTable};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -59,11 +60,14 @@ pub struct Realization {
     /// REFACTOR_PLAN 3-1: the realisation by hand class, role and aggressor, measured on solved flops (`eqr.rs`,
     /// `gen_eqr`): `R = 1 + k m`.  `None` = the hand-made means and slopes above (the output is then unchanged).
     pub table: Option<Arc<EqrTable>>,
+    /// REFACTOR_PLAN 6-11: what the flop is worth to every hand class, line by line, measured on solved flops.  With it neither
+    /// the hand-made realisation nor `table` is used for a pot that sees a flop.
+    pub lines: Option<Arc<LineTable>>,
 }
 
 impl Default for Realization {
     fn default() -> Self {
-        Realization { ip_mean: 0.10, ip_slope: 0.25, oop_mean: -0.22, oop_slope: 0.32, spr_scale: 3.5, table: None }
+        Realization { ip_mean: 0.10, ip_slope: 0.25, oop_mean: -0.22, oop_slope: 0.32, spr_scale: 3.5, table: None, lines: None }
     }
 }
 
@@ -84,7 +88,22 @@ impl Realization {
     /// falls away from 1 at smaller stack-to-pot ratios (`spr_scale` 2), for the shallow stacks tournaments are played at;
     /// the in-position line is `heads_up`'s, rescaled to be the same as there at 40bb (stack-to-pot ratio 6).
     pub fn tournament() -> Self {
-        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None }
+        Realization { ip_mean: -0.164, ip_slope: 1.12, oop_mean: -0.43, oop_slope: 0.87, spr_scale: 2.0, table: None, lines: None }
+    }
+
+    /// What the `info` of a solution's manifest says about the value of a flop (fields of a JSON object): the numbers of the hand-made model,
+    /// or how many lines were measured and the first line of the table's note
+    pub fn info(&self) -> String {
+        match &self.lines {
+            None => format!(
+                "\"model\":\"169-class CFR+, up to 3-way flops, EQR model\",\"real\":{{\"ipMean\":{},\"ipSlope\":{},\"oopMean\":{},\"oopSlope\":{},\"sprScale\":{}}}",
+                self.ip_mean, self.ip_slope, self.oop_mean, self.oop_slope, self.spr_scale
+            ),
+            Some(t) => {
+                let note: String = t.note.lines().next().unwrap_or("").chars().map(|c| if c == '"' || c == '\\' { '\'' } else { c }).collect();
+                format!("\"model\":\"169-class CFR+, up to 3-way flops, measured flops\",\"lines\":{{\"count\":{},\"note\":\"{}\"}}", t.lines.len(), note)
+            }
+        }
     }
 }
 
@@ -158,6 +177,14 @@ pub struct Config {
     /// could be left with fold against the opener's jam over it, and the never-trained cold 4-bets (their reach falls
     /// to 0) made HJ and CO stop 3-betting at 100bb.  true = the tree before 3-4
     pub cold_play: bool,
+    /// REFACTOR_PLAN 6-11: a 4-bet out of position is this many times the 3-bet, one in position `four_bet_mult` times
+    pub four_bet_oop_mult: f32,
+    /// REFACTOR_PLAN 6-11: a player with less in the pot than the bet before a 3-bet (the blinds, the seats behind) may 4-bet over it,
+    /// not call it (`docs/07` §1).  Without it they only fold, and a 3-bet in position meets nobody but the opener.  So that nobody is
+    /// left with fold as the only answer to an all-in, which spoiled the solutions with cold play before 3-4: over a 4-bet the ones who
+    /// are in (they have opened, called or raised) may go all-in, and an all-in may be called by everybody while only the raiser is in,
+    /// and by the ones who are in as the third player too (the one whose raise the all-in went over before the others).
+    pub cold_four_bet: bool,
     pub real: Realization,
     /// rake in % of the pot of a hand that sees the flop (REFACTOR_PLAN 3-2, `rake.rs`); 0 = no rake
     pub rake_pct: f32,
@@ -194,6 +221,16 @@ impl Config {
     pub fn tournament(n: usize, stack: f32, ante: f32) -> Self {
         Config { seats: n, stack, ante, open: if stack <= 40.0 { 2.0 } else { 2.3 }, real: Realization::tournament(), ..Config::default() }
     }
+
+    /// This game with flops that were measured (REFACTOR_PLAN 6-11): a pot that sees a flop is shared as `lines` says, and the tree is the
+    /// larger one, in which the players behind may 4-bet over a 3-bet and a 4-bet out of position is 2.8 times the 3-bet.  Once a call of a
+    /// 3-bet was worth what it really is, the button 3-bet far too much on the old tree: nobody but the opener could answer (`docs/07` §1)
+    pub fn measured(mut self, lines: Arc<LineTable>) -> Self {
+        self.real.lines = Some(lines);
+        self.cold_four_bet = true;
+        self.four_bet_oop_mult = 2.8;
+        self
+    }
 }
 
 impl Default for Config {
@@ -212,6 +249,8 @@ impl Default for Config {
             shove_3bet_max: 45.0,
             three_bet_small: 0.8,
             cold_play: false,
+            four_bet_oop_mult: 2.3,
+            cold_four_bet: false,
             real: Realization::default(),
             rake_pct: 0.0,
             rake_cap: crate::rake::NO_CAP,
@@ -236,12 +275,15 @@ pub struct NodeMeta {
     pub call_real: Option<(i32, bool, Aggr)>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum ClassDef {
     AllIn,
     /// `kind`: who the aggressor is among the two players (0 OOP, 1 IP), 2 nobody (a limped pot), 3 three-way; 7 when the
     /// realisation has no table (the aggressor does not matter then, one class per SPR bucket as before)
     Flop { kq: i32, kind: u8 },
+    /// REFACTOR_PLAN 6-11: the values of measured lines (`LineTable::like`), brought to this depth (`lines::depth`), and `crowd` of what the hands of
+    /// a range take from each other.  For three players two lists of lines, if no line of three was measured
+    Line { like: Vec<Vec<(usize, f32)>>, spr: f32, crowd: f32, trio: bool },
 }
 
 #[derive(Clone)]
@@ -276,6 +318,8 @@ struct Builder<'a> {
     meta: Vec<NodeMeta>,
     term_type: Vec<u8>,
     class_ids: HashMap<i32, usize>,
+    /// the same for `ClassDef::Line`: by the seats (from the back of the table), the raises, who raised last, the bet and the pots behind (bits)
+    line_ids: HashMap<(Vec<usize>, u8, u8, [u32; 2]), usize>,
     #[allow(dead_code)]
     classes: Vec<ClassDef>,
 }
@@ -304,7 +348,8 @@ impl<'a> Builder<'a> {
                 let base = if ip { c.three_bet_ip_mult * st.cur } else { c.three_bet_ip_mult * st.cur + c.three_bet_oop_add };
                 base + st.callers as f32 * st.cur
             }
-            2 => c.four_bet_mult * st.cur,
+            2 if post_rank(p, self.n) > post_rank(st.last_raiser.unwrap(), self.n) => c.four_bet_mult * st.cur,
+            2 => c.four_bet_oop_mult * st.cur,
             _ => c.stack,
         };
         // the first raise is the configured size (2.3bb stays 2.3bb, REFACTOR_PLAN 5-13); the computed ones go to the half bb
@@ -350,7 +395,6 @@ impl<'a> Builder<'a> {
         live.sort_by_key(|&p| post_rank(p, n));
         let allin = st.cur >= self.cfg.stack - 1e-3;
         if allin {
-            assert_eq!(live.len(), 2);
             let id = *self.class_ids.entry(-1).or_insert_with(|| {
                 self.classes.push(ClassDef::AllIn);
                 self.classes.len() - 1
@@ -359,6 +403,26 @@ impl<'a> Builder<'a> {
         }
         let pot = self.pot(st);
         let spr = (self.cfg.stack - st.cur) / pot;
+        if let Some(lines) = &self.cfg.real.lines {
+            let trio = live.len() == 3;
+            let about = |who: &[usize]| (who.iter().map(|&p| n - 1 - p).collect::<Vec<_>>(), who.iter().position(|&p| st.last_raiser == Some(p)).unwrap_or(who.len()) as u8);
+            let like = |who: &[usize]| {
+                let (seats, kind) = about(who);
+                lines.like(&seats, st.level, st.cur, kind, spr, self.cfg.ante)
+            };
+            let (seats, kind) = about(&live);
+            let id = *self.line_ids.entry((seats, st.level, kind, [st.cur, spr].map(f32::to_bits))).or_insert_with(|| {
+                let mut of = vec![like(&live)];
+                if trio && of[0].is_empty() {
+                    // three players, and no line of three was measured: the lines of the two that each of the others plays against the last
+                    of = [0, 1].map(|p| like(&[live[p], live[2]])).into();
+                }
+                assert!(of.iter().all(|l| !l.is_empty()), "no measured line");
+                self.classes.push(ClassDef::Line { like: of, spr, crowd: lines.crowded_at(spr), trio });
+                self.classes.len() - 1
+            });
+            return (live, id, if trio { 3 } else { 1 });
+        }
         let kq = (self.cfg.real.k(spr) * 32.0).round() as i32;
         let kind: u8 = if self.cfg.real.table.is_none() {
             7
@@ -410,9 +474,16 @@ impl<'a> Builder<'a> {
         }
         // players already matched to the current bet (the raiser included)
         let matched = (0..n).filter(|&q| !st.folded[q] && (st.inv[q] - st.cur).abs() < 1e-4).count();
-        // from the 3-bet on, a player with less in than the bet before this raise only folds (no cold call or raise)
+        // from the 3-bet on, a player with less in than the bet before this raise does not call it, and raises it only with
+        // `cold_four_bet`: a 3-bet always, a 4-bet when he has put in more than a blind
         let cold = st.level >= 2 && !self.cfg.cold_play && st.inv[p] < st.prev - 1e-4;
-        let can_call = if cold {
+        let entered = st.inv[p] > 1.0 + 1e-4;
+        let cold_raise = self.cfg.cold_four_bet && (st.level == 2 || entered);
+        let can_call = if self.cfg.cold_four_bet && st.level >= 2 && st.cur >= self.cfg.stack - 1e-3 {
+            // an all-in: the third place is for a player who is in, and kept for the one whose raise it went over until he has acted
+            let raised = |q: usize| st.inv[q] > st.prev - 1e-4;
+            matched <= if entered && (raised(p) || !st.pending.iter().any(|&q| raised(q))) { 2 } else { 1 }
+        } else if cold {
             false
         } else if st.level == 0 {
             p == sb_seat(n) || p == bb_seat(n)
@@ -444,7 +515,7 @@ impl<'a> Builder<'a> {
             }
             acts.push((ActKind::Call, st.cur, n));
         }
-        let normal = if cold { None } else { self.raise_to(st, p) };
+        let normal = if cold && !cold_raise { None } else { self.raise_to(st, p) };
         // short stacks: a jam is a real option next to the normal raise (open-shove, re-shove over an open)
         let jam_too = st.cur < self.cfg.stack - 1e-3
             && ((st.level == 0 && self.cfg.stack <= self.cfg.open_jam_max) || (st.level == 1 && st.callers == 0 && self.cfg.stack <= self.cfg.shove_3bet_max))
@@ -491,6 +562,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         meta: Vec::new(),
         term_type: Vec::new(),
         class_ids: HashMap::new(),
+        line_ids: HashMap::new(),
         classes: Vec::new(),
     };
     let mut inv = [0f32; MAXP];
@@ -518,17 +590,44 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
     let prior: Vec<f32> = (0..k).map(|c| class_count(c) as f32 / 1326.0).collect();
     let pm = build_pm(k, &compat, &prior);
 
+    // measured lines share a pot by the equity and something for each hand: all pots use the same matrices (`Class::Added`)
+    let added = cfg.real.lines.as_ref().map(|lines| Added {
+        even: (0..k * k).map(|i| pm[i % k * k + i / k] * t.eq[i % k * k + i / k]).collect(),
+        own: lines.own,
+        alike: if lines.crowded() { crate::lines::alike(&lines.alike) } else { vec![0.0; k * k] },
+        cards: (0..k * k).all(|i| t.n[i] == disjoint_pairs(i / k, i % k) as f32),
+    });
     let mut classes = Vec::new();
     for def in &b.classes {
-        match *def {
+        match def {
+            ClassDef::AllIn if added.is_some() => classes.push(Class::Added { above: vec![vec![0.0; k]; 3], crowd: 0.0 }),
             ClassDef::AllIn => {
                 let mut m = vec![0f32; k * k];
                 for i in 0..k * k {
                     m[i] = pm[i] * t.eq[i];
                 }
-                classes.push(Class { a: m.clone(), b: m });
+                classes.push(Class::Table { a: m.clone(), b: m });
             }
-            ClassDef::Flop { kq, kind } => {
+            ClassDef::Line { like, spr, crowd, trio } => {
+                let lines = &cfg.real.lines.as_ref().expect("a line without a table").lines;
+                // what the hands of player `p` are worth by these lines, each as deep as this pot
+                let worth = |like: &[(usize, f32)], p: usize| -> Vec<f32> {
+                    let parts: Vec<(f32, &Vec<f32>)> = like.iter().map(|&(i, part)| (part * depth(*spr) / depth(lines[i].spr), &lines[i].bonus[p])).collect();
+                    (0..k).map(|h| parts.iter().map(|(w, bonus)| w * bonus[h]).sum()).collect()
+                };
+                let above = match (&like[..], trio) {
+                    // (the first of a showdown of two is in position)
+                    ([of], false) => vec![worth(of, 1), worth(of, 0)],
+                    ([of], true) => (0..3).map(|p| worth(of, p)).collect(),
+                    // everybody gets a third of what he would get against each of the others
+                    _ => {
+                        let [oop, ip] = [0, 1].map(|p| worth(&like[0], p).iter().zip(worth(&like[1], p)).map(|(a, b)| (a + b) / 3.0).collect::<Vec<f32>>());
+                        vec![oop.clone(), oop.iter().zip(&ip).map(|(a, b)| (a + b) / 2.0).collect(), ip]
+                    }
+                };
+                classes.push(Class::Added { above, crowd: *crowd });
+            }
+            &ClassDef::Flop { kq, kind } => {
                 let kk = kq as f32 / 32.0;
                 let (a_ip, a_oop) = match kind {
                     0 => (Aggr::Caller, Aggr::Aggressor),
@@ -551,7 +650,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
                         mb[c * k + a] = pm[c * k + a] * (1.0 - s); // rows = OOP, cols = IP
                     }
                 }
-                classes.push(Class { a: ma, b: mb });
+                classes.push(Class::Table { a: ma, b: mb });
             }
         }
     }
@@ -561,6 +660,7 @@ pub fn build_preflop(cfg: &Config, t: &EquityTables) -> Preflop {
         pm: vec![pm; n],
         prior: vec![prior; n],
         classes,
+        added,
         nodes: b.nodes,
         raw_eq: Some(t.eq.clone()),
     };
@@ -633,6 +733,30 @@ pub fn act_name(k: u8) -> &'static str {
         2 => "R",
         _ => "A",
     }
+}
+
+/// How far a solution is from an equilibrium of its own model: the most (bb) that an action played in 30% and more of the cases is worth less
+/// than the best one, over the nodes reached in 2%, 0.1% and 0.01% of the hands (web's solution.test.ts wants less than 0.05 and 0.15), and what
+/// all such choices together cost per hand
+pub fn unsettled(prior: &[Vec<f32>], ev: &[Option<NodeEval>]) -> ([f32; 3], f64) {
+    let (mut gaps, mut loss) = ([0f32; 3], 0f64);
+    for e in ev.iter().flatten() {
+        let k = e.weight.len();
+        let range: Vec<f32> = prior[e.player].iter().zip(&e.weight).map(|(p, w)| p * w).collect();
+        let width: f32 = range.iter().sum();
+        for h in (0..k).filter(|_| width > 0.0) {
+            let best = e.ev.iter().skip(h).step_by(k).fold(f32::MIN, |m, &v| m.max(v));
+            for (f, v) in e.freq.iter().skip(h).step_by(k).zip(e.ev.iter().skip(h).step_by(k)) {
+                loss += (e.reach * range[h] / width * f * (best - v)) as f64;
+                if *f >= 0.3 && e.weight[h] >= 0.05 {
+                    for (gap, _) in gaps.iter_mut().zip([0.02, 0.001, 0.0001]).filter(|(_, from)| e.reach >= *from) {
+                        *gap = gap.max(best - v);
+                    }
+                }
+            }
+        }
+    }
+    (gaps, loss)
 }
 
 pub fn report(pf: &Preflop, ev: &[Option<NodeEval>]) -> String {
@@ -725,6 +849,23 @@ pub fn quantize_freq(f: &[f32]) -> Vec<u8> {
 pub struct ExportStats {
     pub nodes: usize,
     pub bytes: usize,
+}
+
+/// What a call that ends the betting realises of its equity, by hand class (`None`: others act after it).  It is the model's factor;
+/// with measured lines (REFACTOR_PLAN 6-11) it is the share of the pot that the value of the call stands for, over the equity
+/// against the raiser (when three players see the flop a third of the pot is even).
+fn realisation(pf: &Preflop, node: usize, e: &NodeEval) -> Option<Vec<f32>> {
+    let (kq, ip, aggr) = pf.meta[node].call_real?;
+    let k = pf.game.k;
+    if pf.cfg.real.lines.is_none() {
+        return Some((0..k).map(|h| pf.cfg.real.factor_aggr(h, ip, aggr, kq as f32 / 32.0)).collect());
+    }
+    let Kind::Decision { player, children } = &pf.game.nodes[node].kind else { return None };
+    let call = pf.meta[node].actions.iter().position(|a| a.0 == ActKind::Call as u8)?;
+    let end = &pf.game.nodes[children[call]];
+    let even = if matches!(end.kind, Kind::Showdown3 { .. }) { 1.5 } else { 1.0 };
+    let pot = end.pot() - end.rake;
+    Some((0..k).map(|h| even * (e.ev[call * k + h] + end.inv[*player]) / pot / e.eq[h].max(0.01)).collect())
 }
 
 /// Write `manifest.json` and one raw `.bin` per chunk into `dir`.
@@ -846,8 +987,8 @@ pub fn export(
             let na = pf.meta[i].actions.len();
             buf.extend_from_slice(&(new_id[i] as u32).to_le_bytes());
             buf.push(na as u8);
-            let eqr_a = pf.meta[i].call_real;
-            buf.push(if eqr_a.is_some() { 1 } else { 0 });
+            let real = realisation(pf, i, e);
+            buf.push(if real.is_some() { 1 } else { 0 });
             for h in 0..k {
                 buf.push((e.weight[h].clamp(0.0, 1.0) * 255.0).round() as u8);
             }
@@ -870,11 +1011,8 @@ pub fn export(
                     buf.extend_from_slice(&v.to_le_bytes());
                 }
             }
-            if let Some((kq, ip, aggr)) = eqr_a {
-                for h in 0..k {
-                    let r = pf.cfg.real.factor_aggr(h, ip, aggr, kq as f32 / 32.0);
-                    buf.push((r * 100.0).round().clamp(0.0, 255.0) as u8);
-                }
+            for r in real.into_iter().flatten() {
+                buf.push((r * 100.0).round().clamp(0.0, 255.0) as u8);
             }
         }
         total_bytes += buf.len();
@@ -978,6 +1116,147 @@ mod tests {
         assert!(acts(&old, "R2.5-F-F-R7.5-F").iter().any(|a| a.0 >= 2));
     }
 
+    /// REFACTOR_PLAN 6-11: a 4-bet out of position may have a size of its own (2.8 times the 3-bet), one in position keeps 2.3
+    #[test]
+    fn a_4_bet_out_of_position_has_its_own_size() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let raise = |p: &Preflop, key: &str| p.meta[find_key(p, key).unwrap_or_else(|| panic!("no node {}", key))].actions.last().copied();
+        let pf = build_preflop(&Config { four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        // CO against the button's 3-bets, the small blind against the big blind's: out of position
+        assert_eq!(raise(&pf, "F-F-R2.5-R7.5-F-F"), Some((2, 21.0)));
+        assert_eq!(raise(&pf, "F-F-R2.5-R6-F-F"), Some((2, 17.0)));
+        assert_eq!(raise(&pf, "F-F-F-F-R3-R9"), Some((2, 25.0)));
+        // the button against the blinds' 3-bets: in position
+        assert_eq!(raise(&pf, "F-F-F-R2.5-F-R11"), Some((2, 25.5)));
+        assert_eq!(raise(&pf, "F-F-F-R2.5-R9-F"), Some((2, 20.5)));
+        // the 5-bet is all-in as before, and at 40bb a 4-bet to 17 (more than 40% of the stack) is too
+        assert_eq!(raise(&pf, "F-F-R2.5-R7.5-F-F-R21"), Some((3, 100.0)));
+        let short = build_preflop(&Config { stack: 40.0, four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        assert_eq!(raise(&short, "F-F-R2.5-R6-F-F"), Some((3, 40.0)));
+        // without it both are 2.3 times the 3-bet
+        let plain = build_preflop(&Config::default(), &t);
+        assert_eq!(raise(&plain, "F-F-R2.5-R7.5-F-F"), Some((2, 17.5)));
+        assert_eq!(raise(&plain, "F-F-F-F-R3-R9"), Some((2, 20.5)));
+    }
+
+    /// REFACTOR_PLAN 6-11: a game whose flops were measured is played on the larger tree: the players behind may 4-bet over a 3-bet, and a
+    /// 4-bet out of position is 2.8 times the 3-bet.  Everything else stays as the game was
+    #[test]
+    fn a_measured_game_has_the_larger_tree() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        for game in [Config::for_seats(6), Config { stack: 40.0, ..Config::for_seats(2) }, Config::tournament(9, 40.0, 1.0)] {
+            let id = game.solution_id();
+            let by_hand = Config { cold_four_bet: true, four_bet_oop_mult: 2.8, real: Realization { lines: Some(some_lines()), ..game.real.clone() }, ..game.clone() };
+            let measured = game.measured(some_lines());
+            assert_eq!(format!("{:?}", measured), format!("{:?}", by_hand), "{}", id);
+            assert_eq!(measured.solution_id(), id);
+        }
+        let pf = build_preflop(&Config::for_seats(6).measured(some_lines()), &t);
+        assert!(find_key(&pf, "F-F-R2.5-R7.5-F-R21").is_some(), "the big blind 4-bets over the button's 3-bet");
+        assert!(find_key(&pf, "F-F-R2.5-R7.5-F-F-R21").is_some(), "CO 4-bets to 21");
+    }
+
+    /// REFACTOR_PLAN 6-11: with `cold_four_bet` the players who are not in the pot yet may 4-bet over a 3-bet (not call it), and
+    /// nobody is left with fold as the only answer to an all-in
+    #[test]
+    fn players_behind_may_4_bet() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let acts = |p: &Preflop, key: &str| p.meta[find_key(p, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..Config::default() }, &t);
+        let (fold, jam) = ((0u8, 0.0f32), (3u8, 100.0f32));
+        // UTG opens, HJ 3-bets: the button (in position) 4-bets to 17.5, the big blind (out of position) to 21, nobody calls
+        assert_eq!(acts(&pf, "R2.5-R7.5-F"), vec![fold, (2, 17.5)]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F"), vec![fold, (2, 21.0)]);
+        // over the big blind's 4-bet the opener, whose 2.5 is less than the 3-bet, folds or goes all-in, the 3-bettor may call too
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21"), vec![fold, jam]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-F"), vec![fold, (1, 21.0), jam]);
+        // a player who has only a blind in folds to a 4-bet
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-R21"), vec![fold]);
+        // the opener's all-in: the 3-bettor may call it, and the big blind still may when he has (three players all-in)
+        let call = (1u8, 100.0f32);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-A100"), vec![fold, call]);
+        assert_eq!(acts(&pf, "R2.5-R7.5-F-F-F-R21-A100-C"), vec![fold, call]);
+        let end = |key: &str, a: usize| match &pf.game.nodes[find_key(&pf, key).unwrap()].kind {
+            Kind::Decision { children, .. } => children[a],
+            _ => panic!("no decision at {}", key),
+        };
+        let three = end("R2.5-R7.5-F-F-F-R21-A100-C", 1);
+        assert!(matches!(pf.game.nodes[three].kind, Kind::Showdown3 { p: [5, 0, 1], .. }), "the big blind, UTG and HJ");
+        assert_eq!(pf.term_type[three], 2, "all-in");
+        // at 20bb a 3-bet is all-in: a player behind may call it when nobody has, not as the third
+        let short = build_preflop(&Config { stack: 20.0, cold_four_bet: true, ..Config::default() }, &t);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-F"), vec![fold, (1, 20.0)]);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-F-C"), vec![fold, (1, 20.0)]);
+        assert_eq!(acts(&short, "F-F-R2.5-A20-C"), vec![fold]);
+        // without it they only fold (`no_cold_play_of_a_3_bet`)
+        let plain = build_preflop(&Config::default(), &t);
+        assert_eq!(acts(&plain, "R2.5-R7.5-F"), vec![fold]);
+    }
+
+    /// REFACTOR_PLAN 6-11: the player whose raise was moved all-in on can always call, whoever has called before him.  The third place used to go to the
+    /// opener first: with a short stack everybody behind a small 3-bet moves in or calls while nothing is learned yet, the 3-bettor could only fold,
+    /// aces included, gave the 3-bet up, and nobody ever learned how to answer it (at 20bb no solution had a 3-bet below all-in)
+    #[test]
+    fn the_raiser_can_always_call_an_all_in() {
+        /// how often it is the turn of the player whose raise an all-in went over (`raisers`: who has raised so far)
+        fn turns(pf: &Preflop, ni: usize, raisers: &mut Vec<usize>, stack: f32) -> usize {
+            let Kind::Decision { player, children } = &pf.game.nodes[ni].kind else { return 0 };
+            let (inv, actions) = (&pf.game.nodes[ni].inv, &pf.meta[ni].actions);
+            let mut seen = 0;
+            if let [.., before, last] = raisers[..] {
+                if before == *player && inv[last] > stack - 1e-3 {
+                    assert!(actions.contains(&(1, stack)), "{} seats, {}bb: {:?}", pf.game.n_players, stack, inv);
+                    seen = 1;
+                }
+            }
+            for (&c, a) in children.iter().zip(actions) {
+                let raise = a.0 >= 2;
+                raisers.extend(raise.then_some(*player));
+                seen += turns(pf, c, raisers, stack);
+                raisers.truncate(raisers.len() - raise as usize);
+            }
+            seen
+        }
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        for cfg in [Config { stack: 20.0, ..Config::for_seats(6) }, Config::for_seats(6), Config::tournament(9, 20.0, 1.0), Config::tournament(9, 40.0, 1.0)] {
+            let stack = cfg.stack;
+            let pf = build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..cfg }, &t);
+            assert!(turns(&pf, 0, &mut Vec::new(), stack) > 100);
+        }
+        // the opener is in too, and takes the third place when the 3-bettor's turn is over
+        let pf = build_preflop(&Config { stack: 20.0, cold_four_bet: true, ..Config::default() }, &t);
+        let acts = |key: &str| pf.meta[find_key(&pf, key).unwrap_or_else(|| panic!("no node {}", key))].actions.clone();
+        assert_eq!(acts("R2.5-R6-A20-C-F-F"), vec![(0, 0.0)]);
+        assert_eq!(acts("R2.5-R6-A20-C-F-F-F"), vec![(0, 0.0), (1, 20.0)]);
+        assert_eq!(acts("R2.5-R6-A20-F-F-F"), vec![(0, 0.0), (1, 20.0)]);
+        assert_eq!(acts("R2.5-F-F-R6-A20-F-C"), vec![(0, 0.0), (1, 20.0)]);
+    }
+
+    /// REFACTOR_PLAN 6-11: the lines whose flops are measured are lines of the tree the solutions are made with
+    #[test]
+    fn every_measured_line_is_in_the_tree() {
+        let t = EquityTables { eq: vec![0.5; 169 * 169], n: vec![1.0; 169 * 169], samples: 0 };
+        let (six, two, nine, antes) =
+            (include_str!("../data/lines-6max.tsv"), include_str!("../data/lines-2max.tsv"), include_str!("../data/lines-9max.tsv"), include_str!("../data/lines-9max-ante.tsv"));
+        // (a tournament's opens are 2bb at 40bb and 2.3bb at 100bb: every line is in one of the two trees)
+        let lists = [(six, vec![Config::for_seats(6)]), (two, vec![Config::for_seats(2)]), (nine, vec![Config::for_seats(9)]), (antes, vec![Config::tournament(9, 40.0, 1.0), Config::tournament(9, 100.0, 1.0)])];
+        for (lines, games) in lists {
+            let trees: Vec<Preflop> = games.into_iter().map(|c| build_preflop(&Config { cold_four_bet: true, four_bet_oop_mult: 2.8, ..c }, &t)).collect();
+            let mut ids = Vec::new();
+            for line in lines.lines().filter(|l| !l.starts_with('#')) {
+                let (id, path) = line.split_once('\t').unwrap();
+                let (before, last) = path.rsplit_once('-').unwrap();
+                let there = |pf: &Preflop| find_key(pf, before).is_some_and(|n| pf.meta[n].actions.iter().any(|&(k, to)| crate::solution_io::key_token_matches(k, to, last)));
+                assert!(trees.iter().any(there), "{}: no {} with {} seats", id, path, trees[0].cfg.seats);
+                ids.push(id);
+            }
+            let names = ids.len();
+            ids.sort();
+            ids.dedup();
+            assert_eq!(ids.len(), names, "two lines with one name");
+        }
+    }
+
     /// Equity tables in which every pair of classes can meet with its full combo count (so the blocker matrix is the
     /// prior, `P[a][b] = prior[b]`, and the two contestants' views of a pair carry the same weight) and the lower
     /// class number wins 70% (so the all-in shares of the two sides add up to 1 as in the real table).
@@ -1030,8 +1309,9 @@ mod tests {
             fnv(&mut h, format!("{:?} {} {:?} {:?} {}", n.aggressor, n.rake.to_bits(), pf.meta[i].actions, pf.meta[i].call_real, pf.term_type[i]).as_bytes());
         }
         for c in &g.classes {
-            f32s(&mut h, &c.a);
-            f32s(&mut h, &c.b);
+            let Class::Table { a, b } = c else { panic!("no table") };
+            f32s(&mut h, a);
+            f32s(&mut h, b);
         }
         for q in 0..g.n_players {
             f32s(&mut h, &g.pm[q]);
@@ -1169,6 +1449,65 @@ mod tests {
         assert_eq!(acts(&nine, "R2.5-F-F-F"), vec![(0, 0.0), (1, 2.5), (2, 6.0), (2, 7.5)]);
     }
 
+    /// The rule of solution.test.ts: an action played in 30% and more of the cases by a hand that is in the range is nearly the best one
+    #[test]
+    fn what_a_solution_still_loses_is_counted() {
+        let prior = vec![vec![0.25, 0.75]];
+        // hand 0 loses 0.2bb in half of the cases, hand 1 loses 1bb in one of ten: seldom enough not to be a mistake of the solution
+        let node = |reach: f32, weight: [f32; 2]| NodeEval {
+            reach,
+            weight: weight.to_vec(),
+            freq: vec![0.5, 0.1, 0.5, 0.9],
+            ev: vec![1.0, 0.0, 1.2, 1.0],
+            ..NodeEval::default()
+        };
+        let (gaps, loss) = unsettled(&prior, &[None, Some(node(0.01, [1.0, 1.0]))]);
+        assert_eq!(gaps.map(|g| (g * 1000.0).round()), [0.0, 200.0, 200.0]);
+        assert!((loss - 0.01 * (0.25 * 0.5 * 0.2 + 0.75 * 0.1 * 1.0)).abs() < 1e-8, "{}", loss);
+        // a hand that hardly ever gets there
+        let (gaps, _) = unsettled(&prior, &[Some(node(0.5, [0.04, 1.0]))]);
+        assert_eq!(gaps, [0.0; 3]);
+    }
+
+    /// REFACTOR_PLAN 6-11: CFR+ goes round and round, and what everybody played on average is not the best there is against the averages of all the
+    /// others when three players meet or the hands of a range take value from each other.  `Solver::rest` ends where every hand plays an action the
+    /// more rarely, the less it is worth there
+    #[test]
+    fn a_solution_comes_to_rest() {
+        let pf = build_preflop(&Config { seats: 3, ..Config::default() }.measured(some_lines()), &toy_tables());
+        let mut s = Solver::new(&pf.game);
+        s.discount = Some([1.5, 3.0]);
+        (0..600).for_each(|_| s.iterate());
+        s.finalize_avg();
+        let (before, _) = unsettled(&pf.game.prior, &s.evaluate());
+        let alpha = 0.001;
+        s.start_rest(alpha);
+        (0..2000).for_each(|_| s.rest(alpha, 4.0));
+        let ev = s.evaluate();
+        let (after, _) = unsettled(&pf.game.prior, &ev);
+        assert!(before.iter().zip(&after).all(|(b, a)| *a < 0.3 * b), "{:?} -> {:?}", before, after);
+        let (mut mixed, mut pure) = (0, 0);
+        for (ni, e) in ev.iter().enumerate().filter_map(|(ni, e)| e.as_ref().map(|e| (ni, e))).filter(|(_, e)| e.reach > 1e-5) {
+            let (node, k) = (&pf.game.nodes[ni], pf.game.k);
+            let at_stake = node.pot() + 2.0 * node.inv.iter().fold(0f32, |m, &x| m.max(x));
+            for h in 0..k {
+                let (f, v): (Vec<f32>, Vec<f32>) = (e.freq.iter().skip(h).step_by(k).copied().collect(), e.ev.iter().skip(h).step_by(k).copied().collect());
+                let best = (0..f.len()).max_by(|&a, &b| f[a].total_cmp(&f[b])).unwrap();
+                for a in (0..f.len()).filter(|&a| a != best) {
+                    let (rarer, worse) = ((f[best] / f[a]).ln(), (v[best] - v[a]) / (alpha * at_stake));
+                    if f[a] > 1e-4 {
+                        mixed += 1;
+                        assert!((rarer - worse).abs() < 0.1 + 0.05 * worse, "node {} hand {} action {}: {} times e more rarely, worse by {}", ni, h, a, rarer, worse);
+                    } else {
+                        pure += 1;
+                        assert!(worse > 8.0, "node {} hand {} action {} is hardly ever played: {} times e, worse by {}", ni, h, a, rarer, worse);
+                    }
+                }
+            }
+        }
+        assert!(mixed > 1000 && pure > 1000, "{} {}", mixed, pure);
+    }
+
     /// REFACTOR_PLAN 3-6: a solve saved half way (`Solver::save_state`) and resumed in a new solver ends bit for bit where
     /// an uninterrupted one does, with the tremble on (it remembers action values between iterations) and across the
     /// reset of the averages; a state of another game or note is refused and changes nothing
@@ -1213,6 +1552,24 @@ mod tests {
             for (i, (a, b)) in whole.ssum.iter().zip(&second.ssum).enumerate() {
                 assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at {}: sums of node {} differ", stop, i);
             }
+        }
+        // and while it comes to rest: what is played is in the state
+        let mut first = Solver::new(&pf.game);
+        start(&mut first);
+        run(&mut first, 0, 12);
+        first.finalize_avg();
+        first.start_rest(0.001);
+        (0..3).for_each(|_| first.rest(0.001, 2.0));
+        first.save_state(&path, "toy", 2, 3).unwrap();
+        let mut second = Solver::new(&pf.game);
+        assert_eq!(second.load_state(&path, "toy").unwrap(), (2, 3));
+        second.go_on_resting(0.001);
+        for s in [&mut first, &mut second] {
+            (0..3).for_each(|_| s.rest(0.001, 2.0));
+        }
+        assert_eq!(first.avg.len(), second.avg.len());
+        for (i, (a, b)) in first.avg.iter().zip(&second.avg).enumerate() {
+            assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at rest: node {} differs", i);
         }
         // another note, or another tree: refused, nothing changed
         let mut fresh = Solver::new(&pf.game);
@@ -1363,6 +1720,7 @@ mod tests {
             let dir = dir.to_str().unwrap().to_string();
             export(&pf, &ev, &dir, "test", "{}", 0.0).unwrap();
             let m = std::fs::read_to_string(format!("{}/manifest.json", dir)).unwrap();
+            assert_eq!(crate::solution_io::table(&dir).unwrap(), crate::lines::Table { seats: cfg.seats, stack: cfg.stack, ante: cfg.ante });
             std::fs::remove_dir_all(&dir).ok();
             m
         };
@@ -1501,5 +1859,241 @@ mod tests {
         assert_eq!(aggr, Aggr::Caller);
         let want = (1.0 + (kq as f32 / 32.0) * tab.get(0, false, Aggr::Caller)).max(0.05);
         assert_eq!(cfg.real.factor_aggr(0, false, aggr, kq as f32 / 32.0), want);
+    }
+
+    /// a table of measured lines (REFACTOR_PLAN 6-11): the caller out of position gets less, the raiser in position more, and the
+    /// strong classes (low numbers) more of both
+    fn some_lines() -> Arc<LineTable> {
+        let line = |id: &str, seats: [usize; 2], level, bet, kind, spr, less: f32| crate::lines::LineValues {
+            id: id.into(),
+            seats: seats.into(),
+            level,
+            bet,
+            kind,
+            spr,
+            ante: 0.0,
+            bonus: vec![(0..169).map(|c| 0.1 - 0.001 * c as f32 - less).collect(), (0..169).map(|c| 0.2 - 0.002 * c as f32).collect()],
+        };
+        let lines = vec![
+            line("srp-btn-bb", [0, 2], 1, 2.5, 1, 97.5 / 5.5, 0.05),
+            line("srp-co-btn", [3, 2], 1, 2.5, 0, 97.5 / 6.5, 0.02),
+            line("3bp-btn-bb", [0, 2], 2, 11.0, 0, 89.0 / 22.5, 0.0),
+            line("limp-sb-bb", [1, 0], 0, 1.0, 2, 99.0 / 2.0, 0.01),
+        ];
+        Arc::new(LineTable { lines, own: 0.0, alike: [0.0; 17], note: String::new() })
+    }
+
+    /// REFACTOR_PLAN 6-11: a pot that sees a flop is shared as its line says (the equity, moved by what the two classes are worth), a
+    /// shallower one with less of it, one that was not measured by the lines like it, a three-way pot by the lines of three, or if there are none by the
+    /// lines of its pairs; the payouts add up to the pot
+    #[test]
+    fn measured_lines_share_the_pots_that_see_a_flop() {
+        let t = toy_tables();
+        let lines = some_lines();
+        let mut cfg = Config::default();
+        cfg.real.lines = Some(lines.clone());
+        let pf = build_preflop(&cfg, &t);
+        let k = pf.game.k;
+        let class_after = |pf: &Preflop, key: &str| {
+            let n = find_key(pf, key).unwrap_or_else(|| panic!("no node {}", key));
+            let Kind::Decision { children, .. } = &pf.game.nodes[n].kind else { panic!("no decision") };
+            let c = children[pf.meta[n].actions.iter().position(|a| a.0 == 1).expect("no call")];
+            match pf.game.nodes[c].kind {
+                Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. } => (class, pf.term_type[c]),
+                _ => panic!("{}: no flop", key),
+            }
+        };
+        let share = |pf: &Preflop, class: usize, a: usize, c: usize| match &pf.game.classes[class] {
+            Class::Added { above, .. } => t.eq[a * k + c] + above[0][a] - above[1][c],
+            Class::Table { .. } => panic!("a table"),
+        };
+        let near = |x: f32, y: f32| assert!((x - y).abs() < 1e-5, "{} is not {}", x, y);
+        let of = |l: usize, a: usize, c: usize| lines.lines[l].bonus[1][a] - lines.lines[l].bonus[0][c];
+        // BTN opens, BB calls: the line itself; BB 3-bets and BTN calls: the other
+        for (key, l) in [("F-F-F-R2.5-F", 0), ("F-F-F-R2.5-F-R11", 2)] {
+            let (class, kind) = class_after(&pf, key);
+            assert_eq!(kind, 1);
+            for (a, c) in [(0, 168), (90, 3), (77, 77)] {
+                near(share(&pf, class, a, c), t.eq[a * k + c] + of(l, a, c));
+            }
+        }
+        // CO opens, BTN and BB call: BTN is in position against both.  97.5 behind for a pot of 8 instead of 5.5
+        let less = |spr: f32, of: usize| crate::lines::depth(spr) / crate::lines::depth(lines.lines[of].spr);
+        let (class, kind) = class_after(&pf, "F-F-R2.5-C-F");
+        assert_eq!(kind, 3);
+        let above = |pf: &Preflop, class: usize| match &pf.game.classes[class] {
+            Class::Added { above, .. } => above.clone(),
+            Class::Table { .. } => panic!("a table"),
+        };
+        // a third of what each gets against the two others: BB is out of position twice, CO once
+        let a = above(&pf, class);
+        for h in [0, 40, 168] {
+            let [oop, ip] = [0, 1].map(|p| [0, 1].map(|l| less(97.5 / 8.0, l) * lines.lines[l].bonus[p][h]).iter().sum::<f32>());
+            near(a[0][h], oop / 3.0);
+            near(a[1][h], (oop + ip) / 6.0);
+            near(a[2][h], ip / 3.0);
+        }
+        // a measured line of three is taken as it is, also by the blinds' calls of a CO open, who do not raise either
+        let mut measured = (*lines).clone();
+        let bonus = (0..3).map(|p| (0..169).map(|c| 0.01 * p as f32 - 0.0001 * c as f32).collect()).collect();
+        measured.lines.push(crate::lines::LineValues { id: "srp-co-btn-bb".into(), seats: vec![0, 3, 2], level: 1, bet: 2.5, kind: 1, spr: 97.5 / 8.0, ante: 0.0, bonus });
+        let mut with = Config::default();
+        with.real.lines = Some(Arc::new(measured));
+        let pf3 = build_preflop(&with, &t);
+        for (key, pot) in [("F-F-R2.5-C-F", 8.0), ("F-F-R2.5-F-C", 7.5)] {
+            let (class, kind) = class_after(&pf3, key);
+            assert_eq!(kind, 3);
+            let (a, more) = (above(&pf3, class), crate::lines::depth(97.5 / pot) / crate::lines::depth(97.5 / 8.0));
+            (0..3).for_each(|p| near(a[p][100], more * (0.01 * p as f32 - 0.01)));
+        }
+        near(share(&pf3, class_after(&pf3, "F-F-F-R2.5-F").0, 90, 3), t.eq[90 * k + 3] + of(0, 90, 3)); // (two players: as before)
+        // 20bb: 17.5 behind
+        let mut short = Config { stack: 20.0, ..Config::default() };
+        short.real.lines = Some(lines.clone());
+        let pf20 = build_preflop(&short, &t);
+        let (class, _) = class_after(&pf20, "F-F-F-R2.5-F");
+        let less = less(17.5 / 5.5, 0);
+        assert!(less > 0.9 && less < 0.95, "{}", less);
+        near(share(&pf20, class, 0, 168), t.eq[168] + less * of(0, 0, 168));
+
+        for pf in [&pf, &pf20, &pf3] {
+            let (g, s) = (&pf.game, Solver::new(&pf.game));
+            for (i, node) in g.nodes.iter().enumerate().filter(|(_, n)| !matches!(n.kind, Kind::Decision { .. })) {
+                let out = s.terminal_values(i);
+                let paid: f64 = (0..g.n_players).map(|q| (0..k).map(|h| g.prior[q][h] as f64 * (out[q * k + h] + node.inv[q]) as f64).sum::<f64>()).sum();
+                assert!((paid - node.pot() as f64).abs() < 1e-4 * node.pot() as f64, "node {}: {} paid out of a pot of {}", i, paid, node.pot());
+            }
+        }
+    }
+
+    /// With the blockers of real cards the marginals are added up by the ranks (`cards::unblocked`), without their matrix: the solution and its
+    /// values are the same
+    #[test]
+    fn real_blockers_are_added_up_by_the_ranks() {
+        let k = NUM_CLASSES;
+        let t = EquityTables { n: (0..k * k).map(|i| disjoint_pairs(i / k, i % k) as f32).collect(), ..toy_tables() };
+        let mut cfg = Config { seats: 3, stack: 20.0, ..Config::default() };
+        cfg.real.lines = Some(Arc::new(LineTable { own: 0.01, alike: [0.1; 17], ..(*some_lines()).clone() }));
+        let solved = |by_ranks: bool| {
+            let mut pf = build_preflop(&cfg, &t);
+            let added = pf.game.added.as_mut().unwrap();
+            assert!(added.cards);
+            added.cards = by_ranks;
+            let mut s = Solver::new(&pf.game);
+            (0..10).for_each(|_| s.iterate());
+            s.finalize_avg();
+            s.evaluate().into_iter().flatten().collect::<Vec<_>>()
+        };
+        let (fast, plain) = (solved(true), solved(false));
+        for (i, (f, p)) in fast.iter().zip(&plain).enumerate() {
+            assert!((f.reach - p.reach).abs() < 1e-4, "decision {}: reached {} / {}", i, f.reach, p.reach);
+            for (x, y) in f.ev.iter().zip(&p.ev).chain(f.freq.iter().zip(&p.freq)) {
+                assert!((x - y).abs() < 2e-3 || f.reach < 1e-3, "decision {} (reached {}): {} by the ranks, {} by the matrix", i, f.reach, x, y);
+            }
+        }
+        // hands do not block each other in the toy tables
+        assert!(!build_preflop(&cfg, &toy_tables()).game.added.unwrap().cards);
+    }
+
+    /// Who has folded loses what he has put in, whatever the others do below: with measured lines he is settled where he folds (`Solver::settled`)
+    /// instead of being carried to every end of the hand, and nobody's value changes by it
+    #[test]
+    fn who_has_folded_is_settled_there() {
+        let t = toy_tables();
+        let mut cfg = Config { cold_four_bet: true, ..Config::for_seats(4) };
+        assert!(Solver::new(&build_preflop(&cfg, &t).game).settled.is_empty(), "without lines everything stays as it was, bit for bit");
+        cfg.real.lines = Some(Arc::new(LineTable { own: 0.01, alike: [0.1; 17], ..(*some_lines()).clone() }));
+        let pf = build_preflop(&cfg, &t);
+        let near = |what: &str, a: &[f32], b: &[f32]| {
+            assert_eq!(a.len(), b.len(), "{}", what);
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                assert!((a - b).abs() < 2e-3, "{} {}: {} settled, {} carried along", what, i, a, b);
+            }
+        };
+        let (mut settled, mut carried) = (Solver::new(&pf.game), Solver::new(&pf.game));
+        carried.settled.clear();
+        // the button folds first: the small blind may not have folded, and at the end only the winner has not
+        let after = find_key(&pf, "F-F").unwrap();
+        assert_eq!((settled.settled[0], settled.settled[after]), (0, 0b0011));
+        settled.iterate();
+        carried.iterate();
+        for (i, (a, b)) in settled.regret.iter().zip(&carried.regret).enumerate() {
+            near(&format!("the regrets of node {}", i), a, b);
+        }
+        (0..5).for_each(|_| settled.iterate());
+        settled.finalize_avg();
+        carried.avg = settled.avg.clone();
+        near("the values", &settled.root_values(), &carried.root_values());
+        near("the best answers' gains", &settled.br_gaps(), &carried.br_gaps());
+        let decisions = settled.evaluate().into_iter().zip(carried.evaluate());
+        for (i, (a, b)) in decisions.enumerate().filter_map(|(i, x)| Some((i, (x.0?, x.1?)))) {
+            // (what a hand wins is divided by the chance to get there)
+            if a.reach > 1e-6 {
+                near(&format!("what node {} is worth", i), &a.ev, &b.ev);
+            }
+        }
+    }
+
+    /// the hands of a range take as much from each other when two others see the flop as when one does
+    #[test]
+    fn a_range_is_as_crowded_in_a_pot_of_three() {
+        let mut lines = (*some_lines()).clone();
+        lines.own = 0.02;
+        let mut cfg = Config { seats: 3, ..Config::default() };
+        cfg.real.lines = Some(Arc::new(lines));
+        let pf = build_preflop(&cfg, &toy_tables());
+        // BB calls the open of BTN, and SB has folded or called
+        let crowd = |key: &str| {
+            let Kind::Decision { children, .. } = &pf.game.nodes[find_key(&pf, key).unwrap()].kind else { panic!("{} is no decision", key) };
+            let (Kind::Showdown { class, .. } | Kind::Showdown3 { class, .. }) = pf.game.nodes[children[1]].kind else { panic!("the call after {} sees no flop", key) };
+            let Class::Added { crowd, .. } = pf.game.classes[class] else { panic!("not a measured line") };
+            crowd
+        };
+        assert_eq!((crowd("R2.5-F"), crowd("R2.5-C")), (1.0, 1.0));
+    }
+
+    /// a solution's manifest says where the value of a flop comes from: the numbers of the hand-made model, or the table of measured lines
+    #[test]
+    fn the_manifest_says_what_a_flop_is_worth() {
+        let mut real = Realization::default();
+        assert_eq!(
+            real.info(),
+            r#""model":"169-class CFR+, up to 3-way flops, EQR model","real":{"ipMean":0.1,"ipSlope":0.25,"oopMean":-0.22,"oopSlope":0.32,"sprScale":3.5}"#
+        );
+        real.lines = Some(Arc::new(LineTable { note: "a \"test\"\nand more\n".into(), ..(*some_lines()).clone() }));
+        assert_eq!(real.info(), r#""model":"169-class CFR+, up to 3-way flops, measured flops","lines":{"count":4,"note":"a 'test'"}"#);
+    }
+
+    /// with measured lines, what the app shows as the realisation of a call that ends the betting is what the solution's own value of
+    /// the call says: the share of the pot it gets, for the equity it has against the raiser
+    #[test]
+    fn the_realisation_shown_is_the_value_of_the_call() {
+        let t = toy_tables();
+        let mut cfg = Config { seats: 3, ..Config::default() };
+        cfg.real.lines = Some(some_lines());
+        let pf = build_preflop(&cfg, &t);
+        let mut s = Solver::new(&pf.game);
+        (0..50).for_each(|_| s.iterate());
+        s.finalize_avg();
+        let ev = s.evaluate();
+        // BB calls the open of BTN: 5.5 in the pot, 2.5 of it BB's
+        let n = find_key(&pf, "R2.5-F").unwrap();
+        let e = ev[n].as_ref().unwrap();
+        let shown = realisation(&pf, n, e).expect("the call ends the betting");
+        for h in [0, 50, 168] {
+            let call = e.ev[pf.game.k + h];
+            assert!((shown[h] - (call + 2.5) / 5.5 / e.eq[h]).abs() < 1e-4, "class {}: {} shown, the call is worth {}", h, shown[h], call);
+        }
+        // both of the others call: a third of the pot is even
+        let n = find_key(&pf, "R2.5-C").unwrap();
+        let e = ev[n].as_ref().unwrap();
+        let call = e.ev[pf.game.k + 20];
+        assert!((realisation(&pf, n, e).unwrap()[20] - (call + 2.5) / 7.5 * 1.5 / e.eq[20]).abs() < 1e-4);
+        // a call that lets others act has none, and without lines it is the model's factor
+        assert!(realisation(&pf, find_key(&pf, "R2.5").unwrap(), ev[find_key(&pf, "R2.5").unwrap()].as_ref().unwrap()).is_none());
+        let plain = build_preflop(&Config { seats: 3, ..Config::default() }, &t);
+        let n = find_key(&plain, "R2.5-F").unwrap();
+        let (kq, ip, aggr) = plain.meta[n].call_real.unwrap();
+        assert_eq!(realisation(&plain, n, e).unwrap()[7], plain.cfg.real.factor_aggr(7, ip, aggr, kq as f32 / 32.0));
     }
 }

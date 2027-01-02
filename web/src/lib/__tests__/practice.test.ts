@@ -5,6 +5,7 @@ import { DEFAULT_FILTER, candidateNodes, pickHand, pickNode } from "../practice/
 import { sessionStats } from "../practice/session";
 import { classByName } from "../poker/hands";
 import { mulberry32 } from "../util/rng";
+import { spotType } from "../solution/tree";
 import { ActionKind, Terminal } from "../solution/types";
 
 const m = loadManifest();
@@ -96,6 +97,20 @@ describe("practice engine", () => {
     const h = pickHand(sol, { ...DEFAULT_FILTER, hands: "pairs" }, rnd, () => undefined, Date.now());
     expect(classByName("AA") <= h || true).toBe(true);
     expect(Math.floor(h / 13)).toBe(h % 13); // pairs only
+  });
+
+  it("asks what comes up at least once in 3,000 hands; of a kind that is rarer, the dozen most common positions", () => {
+    const reach = (ids: number[]) => ids.map((id) => m.nodes[id].reach);
+    const all = candidateNodes(m, DEFAULT_FILTER);
+    expect(Math.min(...reach(all))).toBeGreaterThanOrEqual(3e-4);
+    expect(all.length).toBeGreaterThan(80);
+    // a raise after a 4-bet: hardly any of them is that common
+    const rare = m.nodes.filter((n) => spotType(m, n.id) === "vs5bet" && n.actions.length > 1).map((n) => n.reach).sort((a, b) => b - a);
+    expect(rare.filter((r) => r >= 3e-4).length).toBeLessThan(12);
+    const asked = candidateNodes(m, { ...DEFAULT_FILTER, spots: ["vs5bet"] });
+    expect(asked.length).toBeGreaterThanOrEqual(12);
+    // (one that is just as common as the twelfth comes along)
+    expect(reach(asked).sort((a, b) => b - a)).toEqual(rare.filter((r) => r >= rare[11]));
   });
 
   it("at 40bb every question for the big blind facing an open has five options (what e2e/sizes.spec.ts relies on)", () => {

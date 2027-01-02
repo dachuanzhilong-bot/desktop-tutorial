@@ -12,6 +12,9 @@
 //!   cargo run --release --bin gen_preflop -- --eqr EQR.tsv --out out/pre-eqr  (the realisation of `gen_eqr`, REFACTOR_PLAN 3-1)
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
 //!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
+//!   cargo run --release --bin gen_preflop -- --lines TABLE   (REFACTOR_PLAN 6-11: a flop is worth what was measured, `measure_lines` and
+//!                                          `fit_lines`; with the larger tree of `Config::measured` and another way of solving:
+//!                                          `--iters 600 --polish 600 --discount 1.5,3 --rest 3000`)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -23,6 +26,14 @@ fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// `--name X,Y`
+fn pair(args: &[String], name: &str, default: &str) -> Option<[f32; 2]> {
+    let text: String = arg(args, name, default.into());
+    let of = |x: Option<&str>| x.and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("{} X,Y, not {}", name, text));
+    let mut parts = text.split(',');
+    (!text.is_empty()).then(|| [of(parts.next()), of(parts.next())])
+}
+
 fn main() {
     // denormal floats make the CFR loops ~10x slower once reaches get tiny: flush them to zero
     #[cfg(target_arch = "x86_64")]
@@ -32,7 +43,10 @@ fn main() {
         _mm_setcsr(_mm_getcsr() | 0x8040);
     }
     let args: Vec<String> = std::env::args().collect();
-    let iters: u32 = arg(&args, "--iters", 2000);
+    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`, `fit_lines`)
+    let lines_path: String = arg(&args, "--lines", String::new());
+    let measured = !lines_path.is_empty();
+    let iters: u32 = arg(&args, "--iters", if measured { 600 } else { 2000 });
     let samples: u32 = arg(&args, "--eq-samples", 60_000);
     let threads: usize = arg(&args, "--threads", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
     // rake (REFACTOR_PLAN 3-2): `--rake-pct 5 --rake-cap 3` = 5% of the pot of a hand that sees the flop, at most 3bb.
@@ -45,8 +59,14 @@ fn main() {
     let explore: f32 = arg(&args, "--explore", 0.2);
     let lambda: f32 = arg(&args, "--lambda", 3.0);
     // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
-    // (docs/07 §3).  The data shipped before 3-4 used 4,000.
-    let polish: u32 = arg(&args, "--polish", 32000);
+    // (docs/07 §3).  The data shipped before 3-4 used 4,000.  With `--lines` it is only the start of what follows it
+    let polish: u32 = arg(&args, "--polish", if measured { 600 } else { 32000 });
+    // `--discount 1.5,3` forgets what was learned long ago (`Solver::discount`); the default with `--lines`
+    let discount = pair(&args, "--discount", if measured { "1.5,3" } else { "" });
+    // after the polish so many steps of `Solver::rest` (`--rest-at ALPHA,STEP`; a step of 3 is too large for 200bb, 1.5 was stable everywhere);
+    // none for the solutions made without `--lines`
+    let rest: u32 = arg(&args, "--rest", if measured { 3000 } else { 0 });
+    let [rest_alpha, rest_step] = pair(&args, "--rest-at", "0.0005,1.5").unwrap();
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
@@ -60,6 +80,12 @@ fn main() {
     if ante > 0.0 {
         cfg = Config::tournament(seats, cfg.stack, ante);
     }
+    if measured {
+        let text = std::fs::read_to_string(&lines_path).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        let lines = tessera_solver::lines::LineTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
+        eprintln!("{} measured lines: {}", lines.lines.len(), lines_path);
+        cfg = cfg.measured(std::sync::Arc::new(lines));
+    }
     cfg.open = arg(&args, "--open", cfg.open);
     // the small blind's open (default 3bb, as the shipped 6-seat solutions; heads-up 2.5bb, the button's open, REFACTOR_PLAN 3-6)
     cfg.sb_open = arg(&args, "--sb-open", cfg.sb_open);
@@ -68,6 +94,9 @@ fn main() {
     // REFACTOR_PLAN 3-4: the smaller 3-bet, a fraction of the normal one (default 0.8); `--three-bet-small 0` = one size
     cfg.three_bet_small = arg(&args, "--three-bet-small", cfg.three_bet_small);
     cfg.cold_play = args.iter().any(|x| x == "--cold-play");
+    // the size of a 4-bet out of position (times the 3-bet) and 4-bets by players behind: 2.3 as in position and no, with `--lines` 2.8 and yes
+    cfg.four_bet_oop_mult = arg(&args, "--four-bet-oop", cfg.four_bet_oop_mult);
+    cfg.cold_four_bet |= args.iter().any(|x| x == "--cold-four-bet");
     cfg.rake_pct = rake_pct;
     cfg.rake_cap = rake_cap;
     let id = cfg.solution_id();
@@ -110,17 +139,20 @@ fn main() {
     let mut solver = tessera_solver::engine::Solver::new(&pf.game);
     solver.explore = explore;
     solver.lambda = lambda;
+    solver.discount = discount;
     // REFACTOR_PLAN 3-6: `--checkpoint FILE` saves the training state every `--checkpoint-every` iterations (and at the
     // switch to the polish) and resumes from FILE when it is there, so a long solve (9 seats: about 6 hours) survives a
     // restart. The solve is deterministic: a resumed run ends bit for bit where an uninterrupted one does (test in
     // engine.rs). The state is only taken for the same tree and settings (`note`).
     let checkpoint: String = arg(&args, "--checkpoint", String::new());
     let checkpoint_every: u32 = arg(&args, "--checkpoint-every", 500).max(1);
-    let note = format!("{} iters {} polish {} samples {} seed {} explore {} lambda {} {:?}", id, iters, polish, samples, seed, explore, lambda, cfg);
+    let faded = discount.map(|d| format!(" discount {:?}", d)).unwrap_or_default();
+    let rests = if rest > 0 { format!(" rest {} at {},{}", rest, rest_alpha, rest_step) } else { String::new() };
+    let note = format!("{} iters {} polish {}{} samples {} seed {} explore {} lambda {}{} {:?}", id, iters, polish, rests, samples, seed, explore, lambda, faded, cfg);
     let (mut phase, mut done) = (0u32, 0u32);
     if !checkpoint.is_empty() && std::path::Path::new(&checkpoint).exists() {
         (phase, done) = solver.load_state(&checkpoint, &note).unwrap_or_else(|e| panic!("{}", e));
-        eprintln!("resumed from {}: {} {}", checkpoint, if phase == 0 { "iteration" } else { "polish" }, done);
+        eprintln!("resumed from {}: {} {}", checkpoint, ["iteration", "polish", "rest"][phase as usize], done);
     }
     let save = |solver: &tessera_solver::engine::Solver, phase: u32, step: u32| {
         if !checkpoint.is_empty() {
@@ -128,54 +160,67 @@ fn main() {
         }
     };
     let t1 = Instant::now();
-    let mut last_gap = (f32::NAN, f32::NAN);
+    // the most, and on average, that a player could still gain by answering `avg` better (bb)
+    let gaps = |solver: &mut tessera_solver::engine::Solver, what: String| {
+        let gaps = solver.br_gaps();
+        let (max, mean) = (gaps.iter().cloned().fold(0.0, f32::max), gaps.iter().sum::<f32>() / gaps.len() as f32);
+        eprintln!("{}  best-response gain  max {:.4} bb  mean {:.4} bb", what, max, mean);
+        (max, mean)
+    };
     if phase == 0 {
         for i in done + 1..=iters {
             solver.iterate();
             if i % log_every == 0 || i == iters {
                 solver.finalize_avg();
-                let gaps = solver.br_gaps();
-                let max = gaps.iter().cloned().fold(0.0, f32::max);
-                let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-                last_gap = (max, mean);
-                eprintln!("iter {:5}  {:6.1}s  best-response gain  max {:.4} bb  mean {:.4} bb", i, t1.elapsed().as_secs_f32(), max, mean);
+                gaps(&mut solver, format!("iter {:5}  {:6.1}s", i, t1.elapsed().as_secs_f32()));
             }
             if i % checkpoint_every == 0 && i < iters {
                 save(&solver, 0, i);
             }
         }
-        // final phase: no trembles, fresh averaging from the trained regrets
-        solver.explore = 0.0;
+        // second phase: no trembles, fresh averaging from the trained regrets
         solver.reset_average();
-        done = 0;
-        save(&solver, 1, 0);
-    } else {
-        solver.explore = 0.0;
+        (phase, done) = (1, 0);
+        save(&solver, phase, done);
     }
-    for i in done + 1..=polish {
-        solver.iterate();
-        if i % 100 == 0 {
-            solver.finalize_avg();
-            let gaps = solver.br_gaps();
-            let max = gaps.iter().cloned().fold(0.0, f32::max);
-            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-            last_gap = (max, mean);
-            eprintln!("polish {:4}  best-response gain  max {:.4} bb  mean {:.4} bb", i, max, mean);
+    solver.explore = 0.0;
+    if phase == 1 {
+        for i in done + 1..=polish {
+            solver.iterate();
+            if i % 100 == 0 {
+                solver.finalize_avg();
+                gaps(&mut solver, format!("polish {:4}", i));
+            }
+            if i % checkpoint_every == 0 && i < polish {
+                save(&solver, 1, i);
+            }
         }
-        if i % checkpoint_every == 0 && i < polish {
-            save(&solver, 1, i);
-        }
-    }
-    if last_gap.0.is_nan() {
-        // resumed after the last line that measured it
         solver.finalize_avg();
-        let gaps = solver.br_gaps();
-        last_gap = (gaps.iter().cloned().fold(0.0, f32::max), gaps.iter().sum::<f32>() / gaps.len() as f32);
+        if rest > 0 {
+            solver.start_rest(rest_alpha);
+            (phase, done) = (2, 0);
+            save(&solver, phase, done);
+        }
+    } else {
+        solver.go_on_resting(rest_alpha);
     }
-    solver.finalize_avg();
+    if phase == 2 {
+        for i in done + 1..=rest {
+            solver.rest(rest_alpha, rest_step);
+            if i % 100 == 0 {
+                gaps(&mut solver, format!("rest {:4}  {:6.1}s", i, t1.elapsed().as_secs_f32()));
+            }
+            if i % checkpoint_every == 0 && i < rest {
+                save(&solver, 2, i);
+            }
+        }
+    }
+    let last_gap = gaps(&mut solver, "the end".into());
     let values = solver.root_values();
     let ev = solver.evaluate();
     println!("{}", report(&pf, &ev));
+    let (gaps, loss) = unsettled(&pf.game.prior, &ev);
+    println!("an action played in 30% and more of the cases is worth at most {:.3} / {:.3} / {:.3} bb less than the best one (nodes reached in 2% / 0.1% / 0.01% of the hands); all of it costs {:.5} bb per hand", gaps[0], gaps[1], gaps[2], loss);
     if let Some(i) = args.iter().position(|a| a == "--dump") {
         let path = args[i + 1].clone();
         let hands: Vec<String> = args[i + 2].split(',').map(|s| s.to_string()).collect();
@@ -199,8 +244,14 @@ fn main() {
         return;
     }
     let info = format!(
-        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},\"model\":\"169-class CFR+, up to 3-way flops, EQR model\",\"real\":{{\"ipMean\":{},\"ipSlope\":{},\"oopMean\":{},\"oopSlope\":{},\"sprScale\":{}}}}}",
-        iters, polish, samples, last_gap.0, last_gap.1, cfg.real.ip_mean, cfg.real.ip_slope, cfg.real.oop_mean, cfg.real.oop_slope, cfg.real.spr_scale
+        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{}{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},{}}}",
+        iters,
+        polish,
+        if rest > 0 { format!(",\"rest\":{}", rest) } else { String::new() },
+        samples,
+        last_gap.0,
+        last_gap.1,
+        cfg.real.info()
     );
     let st = export(&pf, &ev, &out, &id, &info, min_reach).expect("export failed");
     eprintln!("exported {} decision nodes, {:.2} MB raw -> {}", st.nodes, st.bytes as f64 / 1e6, out);

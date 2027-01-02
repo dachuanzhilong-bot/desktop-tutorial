@@ -1,0 +1,11 @@
+# The lines whose flops are measured for the solutions of a full table (REFACTOR_PLAN 6-11), as in lines-6max.tsv.  Once three have folded the hand is
+# one of six players, so only what the first seats play is here (their names have a 9: the 6-seat lines are in the same table)
+srp9-utg-bb	R2.5-F-F-F-F-F-F-F-C
+srp9-utg2-bb	F-F-R2.5-F-F-F-F-F-C
+srp9-utg-btn	R2.5-F-F-F-F-F-C-F-F
+3bp9-utg-hj	R2.5-F-F-F-R7.5-F-F-F-F-C
+3bp9-utg-btn	R2.5-F-F-F-F-F-R7.5-F-F-C
+3bp9-utg-bb	R2.5-F-F-F-F-F-F-F-R11-C
+# three players
+trio9-utg-sb-bb	R2.5-F-F-F-F-F-F-C-C
+trio9-utg-btn-bb	R2.5-F-F-F-F-F-C-F-C

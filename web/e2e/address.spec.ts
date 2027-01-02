@@ -166,6 +166,21 @@ test("pre-flop, the position asked for last is the one that is shown, whatever i
   await expect.poll(() => new URL(page.url()).hash).toBe("#d=40&p=F-F-F");
 });
 
+// The browser changes the address first, and the screen hears of it a moment later. If the screen moved in that moment it wrote its
+// own position there: a page loaded again right then opened the old position (seen in CI).
+test("an address that has just come in is not written over: a reload opens it", async ({ page }) => {
+  await page.goto("/study/#d=100&p=root&h=0");
+  await expect(page.getByTestId("hand-panel")).toContainText("AA");
+  await page.evaluate(async () => {
+    location.hash = "#d=100&p=root&h=168";
+    document.querySelectorAll<HTMLElement>(".cell")[14].click(); // KK
+    for (let i = 0; i < 10; i++) await null; // the screen has moved, and nobody has told it of the address yet
+    location.reload();
+  });
+  await expect(page.getByTestId("hand-panel")).toContainText("22");
+  await expect.poll(() => new URL(page.url()).hash).toBe("#d=100&p=root&h=168");
+});
+
 // The back button from another screen changed the address, and that screen stayed.
 test("the back button leads to an address that was followed before the screen was ready", async ({ page }) => {
   const late = await gate(page, /\/solutions\//);

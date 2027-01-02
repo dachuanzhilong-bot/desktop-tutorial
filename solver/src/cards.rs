@@ -70,6 +70,52 @@ pub fn class_count(cls: usize) -> usize {
     }
 }
 
+/// How many combos of a class (as on the chart: row and column 0 = ace, suited above the diagonal) have one given card of the rank of its row:
+/// three of an offsuit hand and one of a suited one; a pair counts half by its row and half by its column
+const WITH_A_CARD: [[f32; 13]; 13] = {
+    let mut n = [[1.0; 13]; 13];
+    let mut i = 0;
+    while i < 13 {
+        let mut j = 0;
+        while j < i {
+            n[i][j] = 3.0;
+            j += 1;
+        }
+        n[i][i] = 1.5;
+        i += 1;
+    }
+    n
+};
+
+/// `out[a]` = how much of `x` (a weight for each class, the same for all its combos) an opponent can hold when one holds a hand of class `a`,
+/// as a share of his 1,225 combos: all of it, less what has the first card, less what has the second, and the hand itself, which was
+/// taken off twice.  The same as the matrix of `disjoint_pairs` times `x`, in a fraction of the time
+pub fn unblocked(x: &[f32], out: &mut [f32]) {
+    let (x, out) = (&x.as_chunks::<13>().0[..13], &mut out.as_chunks_mut::<13>().0[..13]);
+    // by rank: the combos with one given card of it
+    let mut with = [0f32; 13];
+    for (x, n) in x.iter().zip(&WITH_A_CARD) {
+        with.iter_mut().zip(x).zip(n).for_each(|((w, x), n)| *w += x * n);
+    }
+    for i in 0..13 {
+        // (two sums, for the speed)
+        let (mut even, mut odd) = (0f32, 0f32);
+        for j in 0..6 {
+            even += x[i][2 * j] * WITH_A_CARD[i][2 * j];
+            odd += x[i][2 * j + 1] * WITH_A_CARD[i][2 * j + 1];
+        }
+        with[i] += even + odd + x[i][12] * WITH_A_CARD[i][12];
+    }
+    // every combo has two cards, and every rank four
+    let all = 2.0 * with.iter().sum::<f32>();
+    for i in 0..13 {
+        let but = all - with[i];
+        for j in 0..13 {
+            out[i][j] = (but - with[j] + x[i][j]) * (1.0 / 1225.0);
+        }
+    }
+}
+
 /// All concrete two-card combos of a class.
 pub fn class_combos(cls: usize) -> Vec<(u8, u8)> {
     let (hi, lo, suited, pair) = class_info(cls);
@@ -143,5 +189,22 @@ mod tests {
         assert_eq!(class_name(1), "AKs");
         assert_eq!(class_name(13), "AKo");
         assert_eq!(class_name(168), "22");
+    }
+
+    #[test]
+    fn unblocked_is_the_matrix_of_the_pairs_that_fit() {
+        let mut rng = crate::rng::Rng::new(3);
+        let k = NUM_CLASSES;
+        let pairs: Vec<f64> = (0..k * k).map(|i| disjoint_pairs(i / k, i % k) as f64 / class_count(i / k) as f64 / 1225.0).collect();
+        for range in 0..4 {
+            // all hands, a wide range, a narrow one, one class
+            let x: Vec<f32> = (0..k).map(|c| [1.0, rng.unit() as f32, if rng.below(20) == 0 { rng.unit() as f32 } else { 0.0 }, (c == 14) as u8 as f32][range]).collect();
+            let mut out = vec![f32::NAN; k];
+            unblocked(&x, &mut out);
+            for a in 0..k {
+                let want: f64 = (0..k).map(|b| pairs[a * k + b] * x[b] as f64).sum();
+                assert!((out[a] as f64 - want).abs() < 2e-6 * want.max(0.05), "range {}, {}: {} is not {}", range, class_name(a), out[a], want);
+            }
+        }
     }
 }

@@ -226,6 +226,25 @@ test.describe("a solution that is slow to come, or does not", () => {
     expect(crashes).toEqual([]);
   });
 
+  // (the picture is made of the chart: with no chart yet, a tap did nothing at all)
+  test("Study: Save as image and Print wait for a position that is still on its way", async ({ page }) => {
+    let arrive = () => {};
+    const arrived = new Promise<void>((done) => (arrive = done));
+    // the part of the solution that holds the answers to a BTN open
+    await page.route("**/solutions/cash6max-100bb/chunk-3.bin.gz**", async (route) => {
+      await arrived;
+      await route.continue();
+    });
+    await page.goto("/study/#d=100&p=F-F-F-R2.5-F");
+    await expect(page.getByTestId("study-pot")).toContainText("BB");
+    await expect(page.locator(".cell")).toHaveCount(0);
+    const buttons = [page.getByTestId("chart-image"), page.getByTestId("chart-print")];
+    for (const b of buttons) await expect(b).toBeDisabled();
+    arrive();
+    await expect(page.locator(".cell")).toHaveCount(169);
+    for (const b of buttons) await expect(b).toBeEnabled();
+  });
+
   // The picker said 40bb above the chart of 100bb, and nothing else told them apart but the small line of its name.
   test("Study: a depth that cannot be loaded is not covered by the chart of the one before", async ({ page }) => {
     await page.route("**/solutions/cash6max-40bb/**", (route) => route.abort());

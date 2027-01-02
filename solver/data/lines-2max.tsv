@@ -1,0 +1,10 @@
+# The lines whose flops are measured for the heads-up solutions (REFACTOR_PLAN 6-11), as in lines-6max.tsv
+limp	C-X
+iso	C-R4-C
+srp	R2.5-C
+3bp	R2.5-R11-C
+3bp9	R2.5-R9-C
+3bp-limp	C-R4-R12-C
+3bp-limp9	C-R4-R9.5-C
+4bp	R2.5-R11-R25.5-C
+4bp9	R2.5-R9-R20.5-C

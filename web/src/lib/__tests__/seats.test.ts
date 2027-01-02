@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { POSITIONS } from "../icm/model";
+import { candidateNodes, DEFAULT_FILTER, pickNode } from "../practice/sampler";
 import { allSeats, bbSeat, buttonSeat, postflopRank, sbSeat, seatNames, seatSpot, tableLayout } from "../solution/seats";
 import { actionLabel, BB_SEAT, history, initialState, lineText, rfiNode, SB_SEAT, SEATS, spotType, stateAt } from "../solution/tree";
 import { ActionKind, Terminal } from "../solution/types";
@@ -168,6 +169,49 @@ describe("9 players: seats 7 (SB) and 8 (BB) post the blinds", () => {
     expect(actionLabel(m.nodes[8].actions[0], 8, stateAt(m, 8), t)).toBe("act.check");
     expect(actionLabel(m.nodes[7].actions[1], 7, stateAt(m, 7), t)).toBe("act.limp");
     expect(lineText(m, 9, t)).toBe("UTG act.raise 2.5");
+  });
+});
+
+describe("behind an open and a 3-bet: a decision of its own (REFACTOR_PLAN 6-11)", () => {
+  // 0 UTG: open 2.5 -> 1
+  // 1 HJ: 3-bet 7.5 -> 2 | call -> 7
+  // 2 CO (has put nothing in): fold -> 3 | 4-bet 17.5
+  // 3 BTN folds, 4 SB folds, 5 BB (only its blind): fold -> 6 | 4-bet
+  // 6 UTG, which opened, against the 3-bet: fold | 4-bet
+  // 7 CO after open and call: squeeze 12 -> 8
+  // 8 BTN behind the squeeze: fold | raise
+  const m = fakeManifest(seatNames(6), [
+    [0, [[Raise, 2.5, 1]]],
+    [1, [[Call, 2.5, 7], [Raise, 7.5, 2]]],
+    [2, [[Fold, 0, 3], [Raise, 17.5, -1, Terminal.Fold]]],
+    [3, [[Fold, 0, 4]]],
+    [4, [[Fold, 0, 5]]],
+    [5, [[Fold, 0, 6], [Raise, 17.5, -1, Terminal.Fold]]],
+    [0, [[Fold, 0, -1], [Raise, 21, -1, Terminal.Fold]]],
+    [2, [[Raise, 12, 8]]],
+    [3, [[Fold, 0, -1], [Raise, 30, -1, Terminal.Fold]]],
+  ]);
+
+  it("spotType: who has only posted a blind or nothing is not the one that got 3-bet", () => {
+    expect([2, 5].map((id) => spotType(m, id))).toEqual(["vs3betCold", "vs3betCold"]);
+    expect(spotType(m, 6)).toBe("vs3bet");
+    expect(spotType(m, 8), "a squeeze is a squeeze for everybody").toBe("vsSqueeze");
+  });
+
+  it("the free practice asks them a quarter as often as others that come up as often: nearly every hand folds", () => {
+    const even = { ...m, nodes: m.nodes.map((n) => ({ ...n, reach: 0.01 })) };
+    const nodes = candidateNodes(even, DEFAULT_FILTER);
+    expect(nodes).toEqual([1, 2, 5, 6, 8]);
+    // the picker's weights, from where the next node begins on [0, 1)
+    const first = (f: typeof DEFAULT_FILTER, id: number) => {
+      let n = 0;
+      for (let i = 0; i < 1000; i++) if (pickNode(even, nodes, f, () => (i + 0.5) / 1000) === id) n++;
+      return n / 1000;
+    };
+    expect(first(DEFAULT_FILTER, 2) / first(DEFAULT_FILTER, 6)).toBeCloseTo(0.25, 1);
+    // but they are asked as they come when they are what one wants to practise
+    const only = { ...DEFAULT_FILTER, spots: ["vs3betCold" as const] };
+    expect(candidateNodes(even, only)).toEqual([2, 5]);
   });
 });
 

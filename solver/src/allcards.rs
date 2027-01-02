@@ -2718,6 +2718,60 @@ mod tests {
         SolverOptions { fold_suits: true, update: Update::AltDcfr, ..opts }
     }
 
+    /// What a hand wins against the other range does not hang on its own range (REFACTOR_PLAN 6-11): `values_of_every_hand` over
+    /// the range is the best response's value, taking hands out of the range changes nothing, and the solver goes on as if it had
+    /// not been asked.  `values_of_the_ranges` is `root_values`, hand by hand.
+    #[test]
+    fn the_value_of_a_hand_does_not_need_it_in_the_range() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(0);
+        let ranges = class_ranges();
+        let opts = || folded(SolverOptions { half_from: 2, no_average_from: 3, ..on_demand(2) });
+        let (mut s, mut never_asked) = (solve(&tree, &ranges, opts(), 6), solve(&tree, &ranges, opts(), 6));
+        assert!(s.suits().is_some());
+        let base = s.root_values();
+        let average = s.values_of_the_ranges();
+        for p in 0..2 {
+            let [value, mass, equity] = s.values_of_every_hand(p);
+            let mean = |v: &[f32]| (0..NC).map(|h| (ranges[p][h] * mass[h] * v[h]) as f64).sum::<f64>() / (0..NC).map(|h| (ranges[p][h] * mass[h]) as f64).sum::<f64>();
+            let best = (base[p] + s.best_response_delta(p, base)) as f64;
+            assert!((mean(&value) - best).abs() < 1e-3, "player {}: {} over the range, best response {}", p, mean(&value), best);
+            assert!((mean(&average[p]) - base[p] as f64).abs() < 1e-3, "player {}: {} over the range, {} at the root", p, mean(&average[p]), base[p]);
+            assert!((0..NC).all(|h| ranges[p][h] == 0.0 || mass[h] == 0.0 || value[h] >= average[p][h] - 1e-3), "a best response wins at least as much");
+            let outside = (0..NC).filter(|&h| ranges[p][h] == 0.0 && mass[h] > 0.0).count();
+            assert!(outside > 400 && (0..NC).all(|h| (0.0..=1.0).contains(&equity[h])), "{} hands outside", outside);
+
+            // the same opponent, met by a third of the classes less
+            let mut less = ranges.clone();
+            (0..NC).filter(|&h| crate::cards::class_of(ct().cards[h].0, ct().cards[h].1) % 3 == 0).for_each(|h| less[p][h] = 0.0);
+            let mut narrow = solve(&tree, &less, opts(), 0);
+            let mut swap = |narrow: &mut Solver| {
+                for (i, n) in tree.nodes.iter().enumerate() {
+                    if matches!(n.kind, PKind::Decision { player, .. } if player as usize != p) {
+                        std::mem::swap(&mut narrow.regret[i], &mut s.regret[i]);
+                        std::mem::swap(&mut narrow.ssum[i], &mut s.ssum[i]);
+                    }
+                }
+            };
+            swap(&mut narrow);
+            let again = narrow.values_of_every_hand(p);
+            swap(&mut narrow);
+            assert!(again == [value, mass, equity], "player {}: other values with a narrower range", p);
+        }
+        s.iterate();
+        never_asked.iterate();
+        assert_eq!(s.root_values().map(f32::to_bits), never_asked.root_values().map(f32::to_bits));
+    }
+
+    /// The solver that `values_of_every_hand` asks holds no tables of its own beside those of the solve (REFACTOR_PLAN 6-11: with
+    /// a whole range on one side they are bigger than the solve's, and nothing reads them).
+    #[test]
+    fn a_solver_that_borrows_its_tables_makes_none() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(0);
+        let opts = || folded(SolverOptions { half_from: 2, ..on_demand(1) });
+        assert!(Solver::with_options(&tree, &class_ranges(), opts()).strategy_bytes() > 0);
+        assert_eq!(Solver::without_tables(&tree, &class_ranges(), opts()).strategy_bytes(), 0);
+    }
+
     /// The folded solver's iterations are those of the whole tree's solver up to rounding: the same strategies at every flop
     /// and turn node (the images too), and the same way down of the exploitability, in 3/5 of the memory.  Alternating DCFR
     /// is compared after two iterations: from the third on rounding decides ties between actions, and where it ends hangs

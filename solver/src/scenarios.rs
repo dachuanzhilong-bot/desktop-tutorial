@@ -112,6 +112,22 @@ pub fn class_range(sol: &PfSolution, key: &str) -> Vec<f32> {
     sol.range_at(node, ai).unwrap_or_else(|| panic!("the preflop solution has no range at {}", key))
 }
 
+/// The range that a line's flops are measured with (REFACTOR_PLAN 6-11; None if the solution has no such line): the hands that take its last
+/// action, and if that is a raise those that raise to another size there too: hardly anybody may use one of them, and they are one range to the
+/// solver (`engine::Added`)
+pub fn range_to_measure(sol: &PfSolution, key: &str) -> Option<Vec<f32>> {
+    const RAISE: u8 = 2;
+    let (node, ai) = sol.line_end(key)?;
+    let kinds: Vec<u8> = sol.nodes[node as usize].actions.iter().map(|a| a.kind).collect();
+    let mut range = vec![0f32; 169];
+    for (i, &kind) in kinds.iter().enumerate() {
+        if i == ai || (kind == RAISE && kinds[ai] == RAISE) {
+            range.iter_mut().zip(sol.range_at(node, i)?).for_each(|(all, r)| *all += r);
+        }
+    }
+    Some(range)
+}
+
 /// the combo ranges [OOP, IP] of a scenario, cut out of the preflop solution
 pub fn combo_ranges(sol: &PfSolution, sc: &Scenario) -> [Vec<f32>; 2] {
     [expand(&class_range(sol, sc.oop)), expand(&class_range(sol, sc.ip))]
@@ -145,7 +161,7 @@ mod tests {
             for h in 0..169 {
                 freq[(h % na) * 169 + h] = 1.0;
             }
-            map.insert(id as u32, PfData { na, weight: vec![1.0; 169], freq });
+            map.insert(id as u32, PfData { na, weight: vec![1.0; 169], freq, ev: vec![0.0; na * 169] });
         }
         PfSolution { nodes, data: vec![map] }
     }
@@ -170,6 +186,40 @@ mod tests {
         // the range of a line is the hands that take its last action
         let r = class_range(&s, "F-F-F-R2.5-F-R11");
         assert_eq!((0..169).filter(|&h| r[h] > 0.0).collect::<Vec<_>>(), (0..169).filter(|h| h % 4 == 3).collect::<Vec<_>>());
+    }
+
+    /// REFACTOR_PLAN 6-11: only lines that are played are worth measuring
+    #[test]
+    fn how_often_a_line_is_played_counts_the_combos_of_its_last_action() {
+        let mut s = tiny();
+        s.nodes[5].reach = 0.25;
+        let combos = |c: usize| if c / 13 == c % 13 { 6.0 } else if c / 13 < c % 13 { 4.0 } else { 12.0 };
+        // every fourth class takes the last of the big blind's four actions; half as many of its hands get there
+        let of = |takes: &dyn Fn(usize) -> f32| (0..169).map(|c| combos(c) * takes(c)).sum::<f32>();
+        let want = 0.25 * of(&|c| (c % 4 == 3) as u8 as f32) / 1326.0;
+        assert!((s.played("F-F-F-R2.5-F-R11").unwrap() - want).abs() < 1e-6);
+        s.data[0].get_mut(&5).unwrap().weight = (0..169).map(|c| if c % 4 == 3 { 0.5 } else { 1.0 }).collect();
+        let want = 0.25 * of(&|c| 0.5 * (c % 4 == 3) as u8 as f32) / of(&|c| if c % 4 == 3 { 0.5 } else { 1.0 });
+        assert!((s.played("F-F-F-R2.5-F-R11").unwrap() - want).abs() < 1e-6);
+        assert_eq!(s.played("F-F-F-R2.5-F-R10"), None);
+    }
+
+    /// REFACTOR_PLAN 6-11: hardly anybody 3-bets to 9, and who does says nothing about the pots of that size
+    #[test]
+    fn the_flops_of_a_raise_are_measured_with_all_its_sizes() {
+        let s = tiny();
+        let hands = |key: &str| {
+            let r = range_to_measure(&s, key).unwrap();
+            assert!(r.iter().all(|&x| x == 0.0 || x == 1.0));
+            (0..169).filter(|&h| r[h] > 0.0).collect::<Vec<_>>()
+        };
+        let every = |n: usize, of: &[usize]| (0..169).filter(|h| of.contains(&(h % n))).collect::<Vec<_>>();
+        assert_eq!(hands("F-F-F-R2.5-F-R9"), every(4, &[2, 3]));
+        assert_eq!(hands("F-F-F-R2.5-F-R11"), every(4, &[2, 3]));
+        assert_eq!(hands("F-F-F-R2.5-F-C"), every(4, &[1]));
+        // an all-in is no size of the open: no bet follows it
+        assert_eq!(hands("F-F-F-R2.5"), every(3, &[1]));
+        assert!(range_to_measure(&s, "F-F-F-R3").is_none());
     }
 
     #[test]
