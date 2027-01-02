@@ -204,10 +204,26 @@ pub fn regret_match(regret: &[f32], na: usize, k: usize, sigma: &mut [f32]) {
     }
 }
 
+/// Every action is played in proportion to `exp(worth / alpha)`, by action and hand
+fn soft_best(worth: &[f32], k: usize, alpha: f32, out: &mut [f32]) {
+    let mut sum = vec![0f32; k];
+    for (to, from) in out.chunks_exact_mut(k).zip(worth.chunks_exact(k)) {
+        for ((x, w), s) in to.iter_mut().zip(from).zip(&mut sum) {
+            *x = (w / alpha).exp();
+            *s += *x;
+        }
+    }
+    for to in out.chunks_exact_mut(k) {
+        to.iter_mut().zip(&sum).for_each(|(x, s)| *x /= s);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Mode {
     /// the regrets there are times `keep` and what is new; the strategy goes into the average `counts` times
     Train { keep: f32, counts: f32 },
+    /// `Solver::rest`; `ahead`: how much of the last change of the values is expected once more
+    Rest { alpha: f32, step: f32, ahead: f32 },
     Eval,
     Br(usize),
 }
@@ -475,6 +491,39 @@ impl<'g> Solver<'g> {
             Some([alpha, gamma]) => (t.powf(alpha) / (t.powf(alpha) + 1.0), t.powf(gamma)),
         };
         self.walk(0, &mut st, &mut out, Mode::Train { keep, counts }, &mut none);
+    }
+
+    /// From here `rest` moves the average strategy (needs `finalize_avg`).  What the training has learned is given up: `regret` holds what every
+    /// action is worth lately, by what is at stake, next to the best one.  `alpha` is that of the first `rest`
+    pub fn start_rest(&mut self, alpha: f32) {
+        for (worth, avg) in self.regret.iter_mut().zip(&self.avg) {
+            worth.iter_mut().zip(avg).for_each(|(w, x)| *w = alpha * x.max(1e-3).ln());
+        }
+        self.iters = 0;
+        self.go_on_resting(alpha);
+    }
+
+    /// What is played, from a state saved between two `rest`s (`load_state`); `alpha` is that of the last one
+    pub fn go_on_resting(&mut self, alpha: f32) {
+        let k = self.g.k;
+        self.avg = self.regret.iter().map(|worth| vec![0f32; worth.len()]).collect();
+        for (avg, worth) in self.avg.iter_mut().zip(&self.regret) {
+            soft_best(worth, k, alpha, avg);
+        }
+    }
+
+    /// One step to the strategies that stand still.  CFR+ goes round and round an equilibrium, and only the average of what was played comes near it.
+    /// Where three players meet, or the hands of a range take value from each other, that average is not the best there is against the averages of
+    /// the others, however long it runs: single decisions stay 0.1 to 0.8 bb apart.  Here everybody plays `avg`, and every hand turns to what is worth
+    /// more against the others' `avg`, until it plays an action that is worth less by `alpha` of what is at stake (the pot, and twice the largest bet)
+    /// e times more rarely.  What an action is worth is the mean of about the last `1 / (alpha x step)` iterations, and the next one is expected to
+    /// change as much as the last one did: without that the circles do not get smaller.
+    pub fn rest(&mut self, alpha: f32, step: f32) {
+        self.iters += 1;
+        let ahead = if self.iters == 1 { 0.0 } else { 1.0 };
+        let mut st = self.fresh_state();
+        let mut out = vec![0f32; self.g.n_players * self.g.k];
+        self.walk(0, &mut st, &mut out, Mode::Rest { alpha, step, ahead }, &mut Vec::new());
     }
 
     /// Freeze the average strategy (falls back to the current regret-matching
@@ -877,6 +926,25 @@ impl<'g> Solver<'g> {
                         self.ssum[ni][i] += counts * old_r[h] * sigma[i];
                     }
                 }
+            }
+            Mode::Rest { alpha, step, ahead } => {
+                let at_stake = node.pot() + 2.0 * node.inv.iter().fold(0f32, |m, &x| m.max(x));
+                let rate = alpha * step / (1.0 + alpha * step);
+                let worth = &mut self.regret[ni];
+                // (a hand that the others never let get here keeps what it has)
+                for h in (0..k).filter(|&h| z[h] > 1e-12) {
+                    let mut most = f32::MIN;
+                    for a in 0..na {
+                        let i = a * k + h;
+                        let now = child_p[i] / z[h];
+                        let last = std::mem::replace(&mut self.qlast[ni][i], now);
+                        worth[i] += rate * ((now + ahead * (now - last)) / at_stake - worth[i]);
+                        most = most.max(worth[i]);
+                    }
+                    // (nothing is played less than once in e^12 times)
+                    (0..na).for_each(|a| worth[a * k + h] = (worth[a * k + h] - most).max(-12.0 * alpha));
+                }
+                soft_best(worth, k, alpha, &mut self.avg[ni]);
             }
             Mode::Eval => {
                 if ev.len() == g.nodes.len() {

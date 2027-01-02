@@ -13,7 +13,8 @@
 //!   cargo run --release --bin gen_preflop -- --three-bet-small 0 --cold-play   (the tree before REFACTOR_PLAN 3-4: one 3-bet size, cold calls;
 //!                                          with --polish 4000, and --iters 6000 off 100bb, the data shipped before it)
 //!   cargo run --release --bin gen_preflop -- --lines TABLE   (REFACTOR_PLAN 6-11: a flop is worth what was measured, `measure_lines` and
-//!                                          `fit_lines`; with the larger tree of `Config::measured` and `--discount 1.5,3`)
+//!                                          `fit_lines`; with the larger tree of `Config::measured` and another way of solving:
+//!                                          `--iters 600 --polish 600 --discount 1.5,3 --rest 3000`)
 use std::time::Instant;
 use tessera_solver::{equity, preflop::*, rake};
 
@@ -25,6 +26,14 @@ fn arg<T: std::str::FromStr>(args: &[String], name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// `--name X,Y`
+fn pair(args: &[String], name: &str, default: &str) -> Option<[f32; 2]> {
+    let text: String = arg(args, name, default.into());
+    let of = |x: Option<&str>| x.and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("{} X,Y, not {}", name, text));
+    let mut parts = text.split(',');
+    (!text.is_empty()).then(|| [of(parts.next()), of(parts.next())])
+}
+
 fn main() {
     // denormal floats make the CFR loops ~10x slower once reaches get tiny: flush them to zero
     #[cfg(target_arch = "x86_64")]
@@ -34,7 +43,10 @@ fn main() {
         _mm_setcsr(_mm_getcsr() | 0x8040);
     }
     let args: Vec<String> = std::env::args().collect();
-    let iters: u32 = arg(&args, "--iters", 2000);
+    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`, `fit_lines`)
+    let lines_path: String = arg(&args, "--lines", String::new());
+    let measured = !lines_path.is_empty();
+    let iters: u32 = arg(&args, "--iters", if measured { 600 } else { 2000 });
     let samples: u32 = arg(&args, "--eq-samples", 60_000);
     let threads: usize = arg(&args, "--threads", std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4));
     // rake (REFACTOR_PLAN 3-2): `--rake-pct 5 --rake-cap 3` = 5% of the pot of a hand that sees the flop, at most 3bb.
@@ -47,17 +59,14 @@ fn main() {
     let explore: f32 = arg(&args, "--explore", 0.2);
     let lambda: f32 = arg(&args, "--lambda", 3.0);
     // 32,000 since REFACTOR_PLAN 3-4: the smallest polish that passes the equilibrium test of solution.test.ts at 100bb
-    // (docs/07 §3).  The data shipped before 3-4 used 4,000.
-    let polish: u32 = arg(&args, "--polish", 32000);
-    // REFACTOR_PLAN 6-11: what the flop is worth, line by line (`measure_lines`, `fit_lines`)
-    let lines_path: String = arg(&args, "--lines", String::new());
+    // (docs/07 §3).  The data shipped before 3-4 used 4,000.  With `--lines` it is only the start of what follows it
+    let polish: u32 = arg(&args, "--polish", if measured { 600 } else { 32000 });
     // `--discount 1.5,3` forgets what was learned long ago (`Solver::discount`); the default with `--lines`
-    let discount: String = arg(&args, "--discount", if lines_path.is_empty() { "" } else { "1.5,3" }.into());
-    let discount = (!discount.is_empty()).then(|| {
-        let of = |x: Option<&str>| x.and_then(|x| x.parse().ok()).unwrap_or_else(|| panic!("--discount ALPHA,GAMMA, not {}", discount));
-        let mut parts = discount.split(',');
-        [of(parts.next()), of(parts.next())]
-    });
+    let discount = pair(&args, "--discount", if measured { "1.5,3" } else { "" });
+    // after the polish so many steps of `Solver::rest` (`--rest-at ALPHA,STEP`; a step of 3 is too large for 200bb, 1.5 was stable everywhere);
+    // none for the solutions made without `--lines`
+    let rest: u32 = arg(&args, "--rest", if measured { 3000 } else { 0 });
+    let [rest_alpha, rest_step] = pair(&args, "--rest-at", "0.0005,1.5").unwrap();
     let min_reach: f32 = arg(&args, "--min-reach", 2e-7);
     let report_only: bool = args.iter().any(|a| a == "--report");
 
@@ -71,7 +80,7 @@ fn main() {
     if ante > 0.0 {
         cfg = Config::tournament(seats, cfg.stack, ante);
     }
-    if !lines_path.is_empty() {
+    if measured {
         let text = std::fs::read_to_string(&lines_path).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
         let lines = tessera_solver::lines::LineTable::from_text(&text).unwrap_or_else(|e| panic!("{}: {}", lines_path, e));
         eprintln!("{} measured lines: {}", lines.lines.len(), lines_path);
@@ -138,11 +147,12 @@ fn main() {
     let checkpoint: String = arg(&args, "--checkpoint", String::new());
     let checkpoint_every: u32 = arg(&args, "--checkpoint-every", 500).max(1);
     let faded = discount.map(|d| format!(" discount {:?}", d)).unwrap_or_default();
-    let note = format!("{} iters {} polish {} samples {} seed {} explore {} lambda {}{} {:?}", id, iters, polish, samples, seed, explore, lambda, faded, cfg);
+    let rests = if rest > 0 { format!(" rest {} at {},{}", rest, rest_alpha, rest_step) } else { String::new() };
+    let note = format!("{} iters {} polish {}{} samples {} seed {} explore {} lambda {}{} {:?}", id, iters, polish, rests, samples, seed, explore, lambda, faded, cfg);
     let (mut phase, mut done) = (0u32, 0u32);
     if !checkpoint.is_empty() && std::path::Path::new(&checkpoint).exists() {
         (phase, done) = solver.load_state(&checkpoint, &note).unwrap_or_else(|e| panic!("{}", e));
-        eprintln!("resumed from {}: {} {}", checkpoint, if phase == 0 { "iteration" } else { "polish" }, done);
+        eprintln!("resumed from {}: {} {}", checkpoint, ["iteration", "polish", "rest"][phase as usize], done);
     }
     let save = |solver: &tessera_solver::engine::Solver, phase: u32, step: u32| {
         if !checkpoint.is_empty() {
@@ -150,51 +160,62 @@ fn main() {
         }
     };
     let t1 = Instant::now();
-    let mut last_gap = (f32::NAN, f32::NAN);
+    // the most, and on average, that a player could still gain by answering `avg` better (bb)
+    let gaps = |solver: &mut tessera_solver::engine::Solver, what: String| {
+        let gaps = solver.br_gaps();
+        let (max, mean) = (gaps.iter().cloned().fold(0.0, f32::max), gaps.iter().sum::<f32>() / gaps.len() as f32);
+        eprintln!("{}  best-response gain  max {:.4} bb  mean {:.4} bb", what, max, mean);
+        (max, mean)
+    };
     if phase == 0 {
         for i in done + 1..=iters {
             solver.iterate();
             if i % log_every == 0 || i == iters {
                 solver.finalize_avg();
-                let gaps = solver.br_gaps();
-                let max = gaps.iter().cloned().fold(0.0, f32::max);
-                let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-                last_gap = (max, mean);
-                eprintln!("iter {:5}  {:6.1}s  best-response gain  max {:.4} bb  mean {:.4} bb", i, t1.elapsed().as_secs_f32(), max, mean);
+                gaps(&mut solver, format!("iter {:5}  {:6.1}s", i, t1.elapsed().as_secs_f32()));
             }
             if i % checkpoint_every == 0 && i < iters {
                 save(&solver, 0, i);
             }
         }
-        // final phase: no trembles, fresh averaging from the trained regrets
-        solver.explore = 0.0;
+        // second phase: no trembles, fresh averaging from the trained regrets
         solver.reset_average();
-        done = 0;
-        save(&solver, 1, 0);
-    } else {
-        solver.explore = 0.0;
+        (phase, done) = (1, 0);
+        save(&solver, phase, done);
     }
-    for i in done + 1..=polish {
-        solver.iterate();
-        if i % 100 == 0 {
-            solver.finalize_avg();
-            let gaps = solver.br_gaps();
-            let max = gaps.iter().cloned().fold(0.0, f32::max);
-            let mean = gaps.iter().sum::<f32>() / gaps.len() as f32;
-            last_gap = (max, mean);
-            eprintln!("polish {:4}  best-response gain  max {:.4} bb  mean {:.4} bb", i, max, mean);
+    solver.explore = 0.0;
+    if phase == 1 {
+        for i in done + 1..=polish {
+            solver.iterate();
+            if i % 100 == 0 {
+                solver.finalize_avg();
+                gaps(&mut solver, format!("polish {:4}", i));
+            }
+            if i % checkpoint_every == 0 && i < polish {
+                save(&solver, 1, i);
+            }
         }
-        if i % checkpoint_every == 0 && i < polish {
-            save(&solver, 1, i);
-        }
-    }
-    if last_gap.0.is_nan() {
-        // resumed after the last line that measured it
         solver.finalize_avg();
-        let gaps = solver.br_gaps();
-        last_gap = (gaps.iter().cloned().fold(0.0, f32::max), gaps.iter().sum::<f32>() / gaps.len() as f32);
+        if rest > 0 {
+            solver.start_rest(rest_alpha);
+            (phase, done) = (2, 0);
+            save(&solver, phase, done);
+        }
+    } else {
+        solver.go_on_resting(rest_alpha);
     }
-    solver.finalize_avg();
+    if phase == 2 {
+        for i in done + 1..=rest {
+            solver.rest(rest_alpha, rest_step);
+            if i % 100 == 0 {
+                gaps(&mut solver, format!("rest {:4}  {:6.1}s", i, t1.elapsed().as_secs_f32()));
+            }
+            if i % checkpoint_every == 0 && i < rest {
+                save(&solver, 2, i);
+            }
+        }
+    }
+    let last_gap = gaps(&mut solver, "the end".into());
     let values = solver.root_values();
     let ev = solver.evaluate();
     println!("{}", report(&pf, &ev));
@@ -223,9 +244,10 @@ fn main() {
         return;
     }
     let info = format!(
-        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},{}}}",
+        "{{\"solver\":\"tessera-cfr+\",\"iterations\":{},\"polish\":{}{},\"eqSamples\":{},\"brGainMax\":{:.5},\"brGainMean\":{:.5},{}}}",
         iters,
         polish,
+        if rest > 0 { format!(",\"rest\":{}", rest) } else { String::new() },
         samples,
         last_gap.0,
         last_gap.1,

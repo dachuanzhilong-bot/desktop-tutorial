@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 n=$1; last=$((n - 1))
 OUT=${OUT:-out/pre-loop}; BIN=${BIN:-target/release}
-SOLVE_ARGS=${SOLVE_ARGS:---seats 6 --stack 100 --iters 800 --polish 1200}
+SOLVE_ARGS=${SOLVE_ARGS:---seats 6 --stack 100 --iters 400 --polish 400 --rest 600 --rest-at 0.001,1.5}  # (the last solve: without the last four)
 DEEP_FLOPS=${DEEP_FLOPS:-8}; FLOPS=${FLOPS:-12}; KEEP=${KEEP:-0.7}; EXTRA_ROUNDS=${EXTRA_ROUNDS:-}
 MIN_PLAYED=${MIN_PLAYED:-0.0008}  # a line that is played less often than that is not measured
 TARGET=${TARGET:-5}  # how exactly a flop is solved (G1 in % of the pot)

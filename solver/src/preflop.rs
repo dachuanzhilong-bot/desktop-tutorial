@@ -1468,6 +1468,45 @@ mod tests {
         assert_eq!(gaps, [0.0; 3]);
     }
 
+    /// REFACTOR_PLAN 6-11: CFR+ goes round and round, and what everybody played on average is not the best there is against the averages of all the
+    /// others when three players meet or the hands of a range take value from each other.  `Solver::rest` ends where every hand plays an action the
+    /// more rarely, the less it is worth there
+    #[test]
+    fn a_solution_comes_to_rest() {
+        let pf = build_preflop(&Config { seats: 3, ..Config::default() }.measured(some_lines()), &toy_tables());
+        let mut s = Solver::new(&pf.game);
+        s.discount = Some([1.5, 3.0]);
+        (0..600).for_each(|_| s.iterate());
+        s.finalize_avg();
+        let (before, _) = unsettled(&pf.game.prior, &s.evaluate());
+        let alpha = 0.001;
+        s.start_rest(alpha);
+        (0..2000).for_each(|_| s.rest(alpha, 4.0));
+        let ev = s.evaluate();
+        let (after, _) = unsettled(&pf.game.prior, &ev);
+        assert!(before.iter().zip(&after).all(|(b, a)| *a < 0.3 * b), "{:?} -> {:?}", before, after);
+        let (mut mixed, mut pure) = (0, 0);
+        for (ni, e) in ev.iter().enumerate().filter_map(|(ni, e)| e.as_ref().map(|e| (ni, e))).filter(|(_, e)| e.reach > 1e-5) {
+            let (node, k) = (&pf.game.nodes[ni], pf.game.k);
+            let at_stake = node.pot() + 2.0 * node.inv.iter().fold(0f32, |m, &x| m.max(x));
+            for h in 0..k {
+                let (f, v): (Vec<f32>, Vec<f32>) = (e.freq.iter().skip(h).step_by(k).copied().collect(), e.ev.iter().skip(h).step_by(k).copied().collect());
+                let best = (0..f.len()).max_by(|&a, &b| f[a].total_cmp(&f[b])).unwrap();
+                for a in (0..f.len()).filter(|&a| a != best) {
+                    let (rarer, worse) = ((f[best] / f[a]).ln(), (v[best] - v[a]) / (alpha * at_stake));
+                    if f[a] > 1e-4 {
+                        mixed += 1;
+                        assert!((rarer - worse).abs() < 0.1 + 0.05 * worse, "node {} hand {} action {}: {} times e more rarely, worse by {}", ni, h, a, rarer, worse);
+                    } else {
+                        pure += 1;
+                        assert!(worse > 8.0, "node {} hand {} action {} is hardly ever played: {} times e, worse by {}", ni, h, a, rarer, worse);
+                    }
+                }
+            }
+        }
+        assert!(mixed > 1000 && pure > 1000, "{} {}", mixed, pure);
+    }
+
     /// REFACTOR_PLAN 3-6: a solve saved half way (`Solver::save_state`) and resumed in a new solver ends bit for bit where
     /// an uninterrupted one does, with the tremble on (it remembers action values between iterations) and across the
     /// reset of the averages; a state of another game or note is refused and changes nothing
@@ -1512,6 +1551,24 @@ mod tests {
             for (i, (a, b)) in whole.ssum.iter().zip(&second.ssum).enumerate() {
                 assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at {}: sums of node {} differ", stop, i);
             }
+        }
+        // and while it comes to rest: what is played is in the state
+        let mut first = Solver::new(&pf.game);
+        start(&mut first);
+        run(&mut first, 0, 12);
+        first.finalize_avg();
+        first.start_rest(0.001);
+        (0..3).for_each(|_| first.rest(0.001, 2.0));
+        first.save_state(&path, "toy", 2, 3).unwrap();
+        let mut second = Solver::new(&pf.game);
+        assert_eq!(second.load_state(&path, "toy").unwrap(), (2, 3));
+        second.go_on_resting(0.001);
+        for s in [&mut first, &mut second] {
+            (0..3).for_each(|_| s.rest(0.001, 2.0));
+        }
+        assert_eq!(first.avg.len(), second.avg.len());
+        for (i, (a, b)) in first.avg.iter().zip(&second.avg).enumerate() {
+            assert!(a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits()), "stopped at rest: node {} differs", i);
         }
         // another note, or another tree: refused, nothing changed
         let mut fresh = Solver::new(&pf.game);

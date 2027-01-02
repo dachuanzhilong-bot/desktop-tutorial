@@ -68,13 +68,19 @@ pub struct Found {
 }
 
 /// A tree with one bet size gives strong hands less of a deep pot than the one the app's flops are solved with (`--sizes plan`), and the range in
-/// position 0.3% too much.  Added to the share, by the share, `[out of position, in position]` (from 28 deep line-flops solved with both trees and
-/// the same ranges; in 28 of 3-bet pots there was nothing to correct)
-const MORE_SIZES: [[(f64, f64); 6]; 2] = [
-    [(0.0, -0.0068), (0.5, -0.0006), (1.0, 0.0094), (1.5, 0.0515), (2.0, 0.1116), (3.0, 0.2296)],
-    [(0.0, -0.0163), (0.5, -0.0135), (1.0, 0.0095), (1.5, 0.0394), (2.0, 0.0894), (3.0, 0.1588)],
+/// position 0.3% too much.  By the pots behind: what is added to the share of a hand that gets `SHARES` of the pot, `[out of position, in position]`
+/// (from line-flops solved with both trees and the same ranges: 42 with 40 bb, 28 with 100 bb; in 28 of 3-bet pots there was nothing to correct)
+const MORE_SIZES: [(f64, [[f64; 6]; 2]); 3] = [
+    (5.0, [[0.0; 6]; 2]),
+    (6.8, [[-0.0053, 0.0131, 0.0094, 0.0212, 0.0359, 0.0373], [-0.0241, -0.0009, 0.0012, 0.0030, 0.0109, 0.0077]]),
+    (17.0, [[-0.0068, -0.0006, 0.0094, 0.0515, 0.1116, 0.2296], [-0.0163, -0.0135, 0.0095, 0.0394, 0.0894, 0.1588]]),
 ];
-const DEEP: f32 = 10.0;
+const SHARES: [f64; 6] = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0];
+
+fn more_sizes(player: usize, behind: f64, share: f64) -> f64 {
+    let by_share = |added: &[f64; 6]| between(&std::array::from_fn::<_, 6, _>(|i| (SHARES[i], added[i])), share);
+    between(&MORE_SIZES.map(|(spr, added)| (spr, by_share(&added[player]))), behind)
+}
 
 /// Three players are solved on 8 turn and 6 river cards.  Whoever knows which cards can come plays weak hands too well: strong hands get less than on
 /// all cards and weak ones more, and so do strong and weak ranges.  Added to the share, by the share; and to all hands of a range that much of what it
@@ -177,8 +183,9 @@ pub fn read(text: &str, sol: &PfSolution, lines: &[(String, AtTheFlop)], round: 
         if meets <= 0.0 {
             continue;
         }
-        if !plan_tree && m.ranges.len() == 2 && m.at.stack / m.at.pot > DEEP {
-            (share, best) = (share + between(&MORE_SIZES[p], share), best + between(&MORE_SIZES[p], best));
+        if !plan_tree && m.ranges.len() == 2 {
+            let behind = (m.at.stack / m.at.pot) as f64;
+            (share, best) = (share + more_sizes(p, behind, share), best + more_sizes(p, behind, best));
         }
         let mut lead = 0.0;
         if few_cards && m.ranges.len() == 3 {
@@ -873,6 +880,35 @@ mod tests {
         assert!(read(&text, &sol, &[], 3).is_err(), "a line nobody named");
         assert!(read(&text.replace("\tequity\tall_w", "\tequity\tall"), &sol, &lines, 3).is_err(), "a missing column");
         assert!(read(&text.replace("\t0.62\t", "\tx\t"), &sol, &lines, 3).is_err(), "no number");
+    }
+
+    /// the bet sizes that the small tree does not have are worth the more, the deeper the pot is
+    #[test]
+    fn the_missing_bet_sizes_count_with_the_depth() {
+        let a = |kind: u8, to: f32, child: i32| crate::solution_io::PfAction { kind, to, child };
+        let n = |actor: u8, actions: Vec<crate::solution_io::PfAction>| crate::solution_io::PfNode { actor, reach: 1.0, chunk: 0, actions };
+        // the button raises, the big blind calls: both go on with every hand
+        let nodes = vec![n(0, vec![a(0, 0.0, -1), a(2, 2.5, 1)]), n(1, vec![a(0, 0.0, -1), a(1, 2.5, -1)])];
+        let data = || crate::solution_io::PfData { na: 2, weight: vec![1.0; K], freq: (0..2 * K).map(|i| (i / K) as f32).collect(), ev: vec![0.0; 2 * K] };
+        let sol = PfSolution { nodes, data: vec![(0..2).map(|i| (i, data())).collect()] };
+        // a hand that gets nothing and one that gets one and a half pots, out of position and in it
+        let row = |role: &str, c: usize, share: f64| format!("srp\tAs7d2c\t{}\t{}\tx\t3\t1\t{}\t0.5\t1\t{}\t0.5{}\n", role, c, share, share, "\t0".repeat(16));
+        let rows: String = ["OOP", "IP"].iter().flat_map(|role| [(0, 0.0), (1, 1.5)].map(|(c, share)| row(role, c, share))).collect();
+        let text = format!("line\tflop\trole\tclass\tname\tcombos\tw\tshare\tequity\tall_w\tall_share\tall_equity\t{}\n{}", PARTS[..16].join("\t"), rows);
+        // (what the two get more than was measured)
+        let more = |stack: f32, p: usize| -> [f64; 2] {
+            let lines = vec![("srp".to_string(), at_the_flop("R2.5-C", 2, stack, 0.0).unwrap())];
+            let m = read(&text, &sol, &lines, 0).unwrap().remove(0);
+            [m.hands[p][0].more + 0.5, m.hands[p][1].more + 0.5 - 1.5]
+        };
+        for p in 0..2 {
+            assert!(more(20.0, p).iter().all(|x| x.abs() < 1e-9), "3.5 pots behind, as after a 3-bet: nothing is missing {:?}", more(20.0, p));
+            let strong: Vec<f64> = [20.0, 34.0, 40.0, 60.0, 80.0, 100.0].iter().map(|&s| more(s, p)[1]).collect();
+            assert!(strong.windows(2).all(|w| w[1] > w[0]), "the more behind, the more a strong hand gets: {:?}", strong);
+            assert!(more(100.0, p)[1] > 0.03 && more(40.0, p)[1] < 0.5 * more(100.0, p)[1], "at 40 bb less than half of it: {:?}", strong);
+            assert_eq!(more(100.0, p), more(200.0, p), "deeper pots than were compared are taken like the deepest of them");
+            assert!(more(40.0, p)[0] < 0.0, "a hand that gets nothing bluffs less well");
+        }
     }
 
     /// three players are solved on so few turn and river cards that weak hands and weak ranges know too well what can come

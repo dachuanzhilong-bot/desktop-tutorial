@@ -8,6 +8,7 @@ srp-btn-bb	F-F-F-R2.5-F-C
 srp-btn-sb	F-F-F-R2.5-C-F
 srp-co-btn	F-F-R2.5-C-F-F
 srp-utg-btn	R2.5-F-F-C-F-F
+srp-hj-btn	F-R2.5-F-C-F-F
 srp-sb-bb	F-F-F-F-R3-C
 limp-sb-bb	F-F-F-F-C-X
 iso-sb-bb	F-F-F-F-C-R4-C
@@ -35,6 +36,9 @@ iso-sb-bb	F-F-F-F-C-R4-C
 3bp-co-sb9	F-F-R2.5-F-R9-F-C
 3bp-co-bb9	F-F-R2.5-F-F-R9-C
 3bp-utg-btn6	R2.5-F-F-R6-F-F-C
+3bp-hj-btn6	F-R2.5-F-R6-F-F-C
+3bp-hj-co6	F-R2.5-R6-F-F-F-C
+3bp-utg-hj6	R2.5-R6-F-F-F-F-C
 3bp-limp-sb-bb	F-F-F-F-C-R4-R15.5-C
 3bp-limp-sb-bb12	F-F-F-F-C-R4-R12.5-C
 4bp-btn-sb9	F-F-F-R2.5-R9-F-R20.5-C
