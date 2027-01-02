@@ -577,7 +577,7 @@ pub fn fit(measured: &[Measured], eq: &EquityTables, keep: f64) -> (LineTable, V
             noise: fitted.iter().map(|f| f.1).collect(),
             classes: fitted.iter().map(|f| f.2).collect(),
         });
-        table.lines.push(LineValues { id: id.to_string(), seats: at.seats.clone(), level: at.level, bet: at.bet, kind: at.kind, spr: at.stack / at.pot, bonus });
+        table.lines.push(LineValues { id: id.to_string(), seats: at.seats.clone(), level: at.level, bet: at.bet, kind: at.kind, spr: at.stack / at.pot, ante: at.ante, bonus });
     }
     (table, found)
 }

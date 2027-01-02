@@ -167,6 +167,8 @@ pub struct AtTheFlop {
     pub keys: Vec<String>,
     pub pot: f32,
     pub stack: f32,
+    /// of all players together
+    pub ante: f32,
     /// as in `LineValues`
     pub seats: Vec<usize>,
     pub level: u8,
@@ -214,6 +216,7 @@ pub fn at_the_flop(line: &str, seats: usize, stack: f32, ante: f32) -> Option<At
         keys: live.iter().map(|&p| keys[p].clone().unwrap()).collect(),
         pot: paid.iter().sum::<f32>() + ante,
         stack: stack - bet,
+        ante,
         seats: live.iter().map(|&p| seats - 1 - p).collect(),
         level,
         bet,
@@ -272,6 +275,8 @@ pub struct LineValues {
     /// which of the players raised last; their number, if nobody did
     pub kind: u8,
     pub spr: f32,
+    /// the antes of all players together, in bb
+    pub ante: f32,
     /// by player and class
     pub bonus: Vec<Vec<f32>>,
 }
@@ -283,7 +288,14 @@ pub fn crowd(spr: f32) -> f32 {
     (spr / 3.0).min(1.0)
 }
 
-/// The lines that were measured; a line that was not takes the values of the one most like it (`nearest`).
+/// How much of what it is worth above its equity a hand still has with `spr` pots behind (1 = with endless chips): with nothing behind, a pot is
+/// shared by the equity alone.  From the 27 lines that were measured at 40bb and at 100bb: each gives the gap between the players at the other depth
+/// within 0.9% of the pot (root mean square; 3.1% with the hand-made model's `Realization::k`, which takes too much away from the 3-bet pots)
+pub fn depth(spr: f32) -> f32 {
+    spr / (spr + 1.0 / 3.0)
+}
+
+/// The lines that were measured; a line that was not takes the values of the ones like it (`like`).
 #[derive(Clone, Debug, Default)]
 pub struct LineTable {
     pub lines: Vec<LineValues>,
@@ -300,21 +312,32 @@ impl LineTable {
         self.own > 0.0 || self.alike.iter().any(|&w| w > 0.0)
     }
 
-    /// `crowd` in 64ths, if there is anything to take
-    pub fn crowded_at(&self, spr: f32) -> i32 {
-        if self.crowded() { (64.0 * crowd(spr)).round() as i32 } else { 0 }
+    /// `crowd`, if there is anything to take
+    pub fn crowded_at(&self, spr: f32) -> f32 {
+        if self.crowded() { crowd(spr) } else { 0.0 }
     }
 
-    /// The measured line most like this one, with as many players: the same aggressor and number of raises first, then the seats and the depth.
-    pub fn nearest(&self, seats: &[usize], level: u8, bet: f32, kind: u8, spr: f32) -> Option<&LineValues> {
+    /// The measured lines that a pot takes its values from, and the part of each (they add up to 1): its own line alone, if it was measured;
+    /// otherwise the ones like it, with as many players, the more the more they are like it.  The same aggressor and number of raises count most,
+    /// then the seats, the depth and the antes.
+    pub fn like(&self, seats: &[usize], level: u8, bet: f32, kind: u8, spr: f32, ante: f32) -> Vec<(usize, f32)> {
+        // (how unlike the ranges and the play of two depths are; `depth` is how the values change)
         let k = |s: f32| 1.0 - (-s / 3.5f32).exp();
         // the blinds are far from the other seats: they defend much wider
         let seat = |a: usize, b: usize| 0.5 * a.abs_diff(b) as f32 + if (a < 2) != (b < 2) { 2.5 } else { 0.0 };
         let far = |l: &LineValues| {
             let seats: f32 = l.seats.iter().zip(seats).map(|(&a, &b)| seat(a, b)).sum();
-            6.0 * (l.kind != kind) as u8 as f32 + 4.0 * l.level.abs_diff(level) as f32 + seats + 4.0 * (k(l.spr) - k(spr)).abs() + 0.05 * (l.bet - bet).abs()
+            let antes = ((l.ante > 0.0) != (ante > 0.0)) as u8 as f32;
+            6.0 * (l.kind != kind) as u8 as f32 + 4.0 * l.level.abs_diff(level) as f32 + seats + 4.0 * (k(l.spr) - k(spr)).abs() + antes + 0.05 * (l.bet - bet).abs()
         };
-        self.lines.iter().filter(|l| l.seats.len() == seats.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
+        let of: Vec<(usize, f32)> = self.lines.iter().enumerate().filter(|(_, l)| l.seats.len() == seats.len()).map(|(i, l)| (i, far(l))).collect();
+        let near = of.iter().map(|x| x.1).fold(f32::INFINITY, f32::min);
+        // (the nearer the nearest one is, the sooner the others stop to count)
+        let reach = near.clamp(1e-4, 0.5);
+        let mut like: Vec<(usize, f32)> = of.iter().map(|&(i, far)| (i, ((near - far) / reach).exp())).filter(|x| x.1 > 0.05).collect();
+        let all: f32 = like.iter().map(|x| x.1).sum();
+        like.iter_mut().for_each(|x| x.1 /= all);
+        like
     }
 
     /// The text that `from_text` reads
@@ -324,14 +347,15 @@ impl LineTable {
         PARTS.iter().zip(self.alike).filter(|(_, w)| *w > 0.0).for_each(|(p, w)| s.push_str(&format!("alike\t{}\t{:.4}\n", p, w)));
         for l in &self.lines {
             let seats = l.seats.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(",");
-            s.push_str(&format!("line\t{}\t{}\t{}\t{}\t{}\t{:.4}\n", l.id, seats, l.level, l.bet, l.kind, l.spr));
+            let ante = if l.ante > 0.0 { format!("\t{}", l.ante) } else { String::new() };
+            s.push_str(&format!("line\t{}\t{}\t{}\t{}\t{}\t{:.4}{}\n", l.id, seats, l.level, l.bet, l.kind, l.spr, ante));
             (0..NUM_CLASSES).for_each(|c| s.push_str(&format!("{}\t{}{}\n", l.id, c, l.bonus.iter().map(|b| format!("\t{:.5}", b[c])).collect::<String>())));
         }
         s
     }
 
-    /// Text form (tabs between): `# ...` comments, `own x`, `alike part x`, `line id seats level bet kind spr` per line (`seats`: "0,2"), then `id
-    /// class` and the value for each player per class.
+    /// Text form (tabs between): `# ...` comments, `own x`, `alike part x`, `line id seats level bet kind spr` per line (`seats`: "0,2"; then the
+    /// `ante`, if there is one), then `id class` and the value for each player per class.
     pub fn from_text(text: &str) -> Result<LineTable, String> {
         let mut t = LineTable::default();
         for l in text.lines().filter(|l| !l.trim().is_empty()) {
@@ -358,7 +382,8 @@ impl LineTable {
                     return Err(bad());
                 }
                 let bonus = vec![vec![f32::NAN; 169]; seats.len()];
-                t.lines.push(LineValues { id: f[1].to_string(), seats, level: n(3)? as u8, bet: n(4)?, kind: n(5)? as u8, spr: n(6)?, bonus });
+                let ante = if f.len() > 7 { n(7)? } else { 0.0 };
+                t.lines.push(LineValues { id: f[1].to_string(), seats, level: n(3)? as u8, bet: n(4)?, kind: n(5)? as u8, spr: n(6)?, ante, bonus });
                 continue;
             }
             let line = t.lines.iter_mut().find(|x| x.id == f[0]).ok_or_else(bad)?;
@@ -555,10 +580,10 @@ mod tests {
         }
     }
 
-    /// a pot no line was measured for takes the line most like it: who raised last counts most, then how often it was raised, then
-    /// the seats (the blinds are unlike the others), the depth and the size of the bet
+    /// A pot no line was measured for takes the values of the lines like it, the more the more they are like it: who raised last counts most, then
+    /// how often it was raised, then the seats (the blinds are unlike the others), the depth, the antes and the size of the bet
     #[test]
-    fn a_pot_without_its_own_line_takes_the_most_similar_one() {
+    fn a_pot_without_its_own_line_takes_the_ones_like_it() {
         let t = LineTable::from_text(&line_text(&[
             ("srp-utg-bb", "0,5 1 2.5 1 17.7"),
             ("srp-btn-bb", "0,2 1 2.5 1 17.7"),
@@ -572,21 +597,40 @@ mod tests {
             ("srp-co-btn-bb", "0,3,2 1 2.5 1 12.2"),
         ]))
         .unwrap();
-        let like = |oop, ip, level, bet, kind, spr| t.nearest(&[oop, ip], level, bet, kind, spr).unwrap().id.as_str();
-        assert_eq!(like(0, 2, 1, 2.5, 1, 17.7), "srp-btn-bb", "its own line");
-        assert_eq!(like(0, 3, 1, 2.5, 1, 17.7), "srp-btn-bb", "CO against BB: one seat from BTN, two from UTG");
-        assert_eq!(like(0, 7, 1, 2.5, 1, 17.7), "srp-utg-bb", "the first seat of nine");
-        assert_eq!(like(0, 3, 1, 2.5, 1, 4.0), "srp-btn-bb-20bb", "a short stack");
-        assert_eq!(like(5, 2, 1, 2.5, 0, 15.0), "srp-co-btn", "UTG opens and BTN calls");
-        assert_eq!(like(1, 3, 2, 11.0, 0, 3.9), "3bp-btn-bb", "SB 3-bets CO: a raiser out of position");
-        assert_eq!(like(5, 4, 2, 7.5, 1, 5.6), "3bp-co-btn", "HJ 3-bets UTG");
-        assert_eq!(like(1, 0, 1, 4.0, 1, 12.0), "srp-btn-bb", "BB raises a limp: raised once, by the player in position");
-        assert_eq!(like(1, 2, 3, 25.5, 1, 1.5), "4bp-btn-bb", "BTN 4-bets SB");
-        assert_eq!(like(0, 1, 0, 1.0, 2, 49.5), "limp-sb-bb", "nobody raised");
-        let like = |seats: [usize; 3], kind| t.nearest(&seats, 1, 2.5, kind, 12.0).unwrap().id.as_str();
-        assert_eq!(like([0, 5, 2], 1), "srp-co-btn-bb", "three players, the raiser between the others");
-        assert_eq!(like([1, 0, 5], 2), "srp-btn-sb-bb", "UTG opens and both blinds call");
-        assert!(LineTable::default().nearest(&[0, 2], 1, 2.5, 1, 17.7).is_none());
+        let of = |t: &LineTable, seats: &[usize], level, bet, kind, spr, ante| -> Vec<(String, f32)> {
+            let mut like: Vec<(String, f32)> = t.like(seats, level, bet, kind, spr, ante).into_iter().map(|(i, w)| (t.lines[i].id.clone(), w)).collect();
+            assert!((like.iter().map(|l| l.1).sum::<f32>() - 1.0).abs() < 1e-5, "{:?}", like);
+            like.sort_by(|a, b| b.1.total_cmp(&a.1));
+            like
+        };
+        let most = |oop, ip, level, bet, kind, spr| of(&t, &[oop, ip], level, bet, kind, spr, 0.0).swap_remove(0).0;
+        assert_eq!(most(0, 2, 1, 2.5, 1, 17.7), "srp-btn-bb", "its own line");
+        assert_eq!(most(0, 3, 1, 2.5, 1, 17.7), "srp-btn-bb", "CO against BB: one seat from BTN, two from UTG");
+        assert_eq!(most(0, 7, 1, 2.5, 1, 17.7), "srp-utg-bb", "the first seat of nine");
+        assert_eq!(most(0, 3, 1, 2.5, 1, 4.0), "srp-btn-bb-20bb", "a short stack");
+        assert_eq!(most(5, 2, 1, 2.5, 0, 15.0), "srp-co-btn", "UTG opens and BTN calls");
+        assert_eq!(most(1, 3, 2, 11.0, 0, 3.9), "3bp-btn-bb", "SB 3-bets CO: a raiser out of position");
+        assert_eq!(most(5, 4, 2, 7.5, 1, 5.6), "3bp-co-btn", "HJ 3-bets UTG");
+        assert_eq!(most(1, 0, 1, 4.0, 1, 12.0), "srp-btn-bb", "BB raises a limp: raised once, by the player in position");
+        assert_eq!(most(1, 2, 3, 25.5, 1, 1.5), "4bp-btn-bb", "BTN 4-bets SB");
+        assert_eq!(most(0, 1, 0, 1.0, 2, 49.5), "limp-sb-bb", "nobody raised");
+        let most = |seats: [usize; 3], kind| of(&t, &seats, 1, 2.5, kind, 12.0, 0.0).swap_remove(0).0;
+        assert_eq!(most([0, 5, 2], 1), "srp-co-btn-bb", "three players, the raiser between the others");
+        assert_eq!(most([1, 0, 5], 2), "srp-btn-sb-bb", "UTG opens and both blinds call");
+
+        // a line that was measured is taken alone; between two lines both count, the nearer one more, and nothing that is unlike them
+        assert_eq!(of(&t, &[0, 2], 1, 2.5, 1, 17.7, 0.0), [("srp-btn-bb".to_string(), 1.0)]);
+        let co = of(&t, &[0, 3], 1, 2.5, 1, 17.7, 0.0);
+        assert_eq!(co.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["srp-btn-bb", "srp-utg-bb"]);
+        assert!(co[0].1 > 0.65 && co[1].1 > 0.15, "{:?}", co);
+        // (also between two depths)
+        let deep = |spr| of(&t, &[0, 2], 1, 2.5, 1, spr, 0.0).iter().find(|l| l.0 == "srp-btn-bb").map_or(0.0, |l| l.1);
+        assert!(deep(10.0) > 0.9 && deep(4.0) < 0.1 && deep(7.0) > deep(5.0), "{} {} {} {}", deep(10.0), deep(7.0), deep(5.0), deep(4.0));
+        // with antes the ranges are wider: the next seat with antes says more than the same seat without
+        let antes = LineTable::from_text(&line_text(&[("btn", "0,2 1 2 1 6.9"), ("btn with antes", "0,2 1 2 1 6.9 1"), ("co", "0,3 1 2 1 6.9"), ("utg with antes", "0,5 1 2 1 6.9 1")])).unwrap();
+        assert_eq!(of(&antes, &[0, 3], 1, 2.0, 1, 6.9, 1.0)[0].0, "btn with antes");
+        assert_eq!(of(&antes, &[0, 3], 1, 2.0, 1, 6.9, 0.0), [("co".to_string(), 1.0)]);
+        assert!(LineTable::default().like(&[0, 2], 1, 2.5, 1, 17.7, 0.0).is_empty());
     }
 
     /// Every list in `data/` reads at its table, and the same line of two tables has two names
