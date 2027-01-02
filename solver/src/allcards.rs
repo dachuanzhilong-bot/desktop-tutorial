@@ -2762,6 +2762,16 @@ mod tests {
         assert_eq!(s.root_values().map(f32::to_bits), never_asked.root_values().map(f32::to_bits));
     }
 
+    /// The solver that `values_of_every_hand` asks holds no tables of its own beside those of the solve (REFACTOR_PLAN 6-11: with
+    /// a whole range on one side they are bigger than the solve's, and nothing reads them).
+    #[test]
+    fn a_solver_that_borrows_its_tables_makes_none() {
+        let (tree, _) = trees_with_suits_alike().swap_remove(0);
+        let opts = || folded(SolverOptions { half_from: 2, ..on_demand(1) });
+        assert!(Solver::with_options(&tree, &class_ranges(), opts()).strategy_bytes() > 0);
+        assert_eq!(Solver::without_tables(&tree, &class_ranges(), opts()).strategy_bytes(), 0);
+    }
+
     /// The folded solver's iterations are those of the whole tree's solver up to rounding: the same strategies at every flop
     /// and turn node (the images too), and the same way down of the exploitability, in 3/5 of the memory.  Alternating DCFR
     /// is compared after two iterations: from the third on rounding decides ties between actions, and where it ends hangs

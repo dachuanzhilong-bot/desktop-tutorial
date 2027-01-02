@@ -925,6 +925,16 @@ impl<'a> Solver<'a> {
     }
 
     pub fn with_options(tree: &'a Tree, ranges: &[Vec<f32>; 2], opts: SolverOptions) -> Self {
+        Self::built(tree, ranges, opts, true)
+    }
+
+    /// A solver whose regrets and strategy sums are all empty: for a walk over tables that another solver lends it
+    /// (`values_of_every_hand`).
+    pub(crate) fn without_tables(tree: &'a Tree, ranges: &[Vec<f32>; 2], opts: SolverOptions) -> Self {
+        Self::built(tree, ranges, opts, false)
+    }
+
+    fn built(tree: &'a Tree, ranges: &[Vec<f32>; 2], opts: SolverOptions, tables: bool) -> Self {
         let prior = starting_prior(tree, ranges);
         let (supports, support_of) = decision_supports(tree, &prior);
         let suits = if opts.fold_suits { Suits::new(tree, &prior) } else { None };
@@ -938,7 +948,7 @@ impl<'a> Solver<'a> {
                 let (na, k) = (children.len(), supports[sid as usize].len());
                 let keep = n.street < opts.no_average_from;
                 let half = n.street >= opts.half_from;
-                let solved = !suits.as_ref().is_some_and(|s| s.is_image(i));
+                let solved = tables && !suits.as_ref().is_some_and(|s| s.is_image(i));
                 has_avg.push(keep);
                 regret.push(if solved { Row::zeros(na, k, half) } else { Row::default() });
                 ssum.push(if keep && solved { Row::zeros(na, k, half) } else { Row::default() });
@@ -1313,7 +1323,7 @@ impl<'a> Solver<'a> {
         let mut ranges = self.prior.clone();
         ranges[p] = vec![1.0; NC];
         let opts = SolverOptions { threads: self.threads, avg_on_demand_from: 2, half_from: 2, fold_suits: self.suits.is_some(), ..Default::default() };
-        let mut every = Solver::with_options(self.tree, &ranges, opts);
+        let mut every = Solver::without_tables(self.tree, &ranges, opts);
         assert_eq!(every.suits.is_some(), self.suits.is_some(), "the opponent's range leaves the same suits alike");
         // the opponent plays what this solver has learnt; the best response reads nothing of p's own
         let theirs: Vec<usize> = (0..self.tree.nodes.len()).filter(|&i| matches!(&self.tree.nodes[i].kind, PKind::Decision { player, .. } if *player as usize != p)).collect();
